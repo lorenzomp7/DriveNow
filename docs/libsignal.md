@@ -125,7 +125,14 @@ verifica che l'adapter non cambi lo stato delle luci. L'inizializzazione upstrea
 esegue inoltre 500 passi per individuare le fasi, prima del reset del controllo.
 Non allena agenti e non scarica dati o modelli durante l'esecuzione.
 
-Il workflow `LibSignal integration` ripete questa verifica e i test del ponte.
+Con `--committed committed` (o `certain`) lo script usa invece un agente a regole
+(`RuleAgent`: verde tra `--min-green` e `--max-green`, default 5 e 30 s) e
+`LibSignalAdvisor(timing=...)` con `--yellow` (default 0, come LibSignal); conta i secondi
+di finestre certe smentite dal colore vero (`false_green_s`, deve restare 0) e i gialli
+visti. Esito del 01/12/2026, 600 passi: 0 s di verde promesso falso in entrambi i modi,
+0 gialli dopo l'avvio; dettagli in [ppo-semafori.md](ppo-semafori.md).
+
+Il workflow `LibSignal integration` ripete queste verifiche e i test del ponte.
 La prova locale ha prodotto 1.865 campioni veicolo; è un controllo di
 compatibilità, **non un benchmark di traffico**. CityFlow, addestramento RL e
 confronti prestazionali non sono inclusi. Il percorso TraCI è verificato dal

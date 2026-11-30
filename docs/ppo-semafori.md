@@ -132,8 +132,36 @@ Cosa dice:
 Limiti: una sola rete (2×2) e tre semi; quota DriveNow 0 % o 100 %, non intermedia (con
 quote intermedie l'equipaggiamento in SUMO viene ancora dal generatore casuale, punto 9);
 l'agente reagisce alle auto DriveNow, quindi «PPO con consiglio» confronta anche due
-comportamenti diversi dell'agente. Non provato qui: `tools/libsignal_smoke.py` con
-`CommittedSignalSource` (richiede l'ambiente LibSignal di `docs/libsignal.md`).
+comportamenti diversi dell'agente.
+
+Il benchmark usa `AgentWorld` (lo stato si legge dal programma XML che l'agente comanda),
+non `LibSignalAdvisor`. Ricontrollato il 01/12/2026 con le sole righe «verde 5-60 s»
+(`--cases ppo:rules:none ppo:rules:certain ppo:rules:committed`, semi 1-3, torch 2.15.0 da
+PyPI): numeri identici alla tabella, 0 s di verde promesso falso.
+
+### Con LibSignal (punto 59 e punto 7)
+
+In `LibSignalAdvisor` «certe + probabili» è il default quando si passano le regole
+dell'agente (`timing=AgentTiming(...)`); «solo certe» resta come `mode="certain"`. Con
+LibSignal lo stato si legge dai colori, perché LibSignal usa un proprio programma
+([libsignal.md](libsignal.md)). Prova con `tools/libsignal_smoke.py --committed`, LibSignal
+`127af9f`, rete 1×1, 600 passi, agente a regole (verde 5-30 s; cambia quando gli ingressi
+in rosso hanno più auto ferme di quelli in verde), giallo 0 s, una sola corsa per modo:
+
+| Modo | Cambi | Gialli visti | Finestre certe | Finestre probabili | Consigli con semaforo | Verde promesso falso |
+|---|---|---|---|---|---|---|
+| certe + probabili | 27 | 0 | 0 | 336 | 365 | 0 s |
+| solo certe | 27 | 0 | 40 | 0 | 698 | 0 s |
+
+È una prova di compatibilità, non un benchmark: dice che il ponte funziona con il vero
+`World` di LibSignal e che nessuna finestra certa è stata smentita, non quanto il consiglio
+aiuti. Conferma anche che LibSignal, dopo l'avvio, cambia verde senza giallo. Con
+`--yellow 3` (un giallo che non c'è) la stessa prova dà ancora 0 s, perché con un verde
+massimo di 30 s l'attesa del verde non dà mai una finestra certa: l'errore sul giallo lo
+mostrano i test (`tests/test_committed.py`), non questa prova.
+
+Resta del punto 7: lo stesso calcolo per `AdaptivePlan` nel simulatore interno (dopo il
+punto 23) e i programmi con più di due verdi (punto 61).
 
 ## Verifica
 
