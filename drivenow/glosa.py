@@ -74,7 +74,7 @@ class Advice:
       ``free``  nothing to manage: drive at the limit.
 
     Notes include ``unknown:<node>`` when a light without data ends the look-ahead: no light
-    beyond it was used.
+    beyond it was used; ``far:<node>`` when the next light is beyond the activation distance.
     """
 
     kind: str
@@ -208,6 +208,7 @@ def effective_windows(
     margins: Margins,
     queue_len: int = 0,
     earliest: float = 0.0,
+    margin: Optional[float] = None,
 ) -> List[Window]:
     """Shrink raw green windows by margins, queue discharge and a leader.
 
@@ -219,17 +220,22 @@ def effective_windows(
     The queue only delays a window that starts in the future. If the light is
     already green the queue is already moving; the moving leader constraint
     (``earliest``) covers it.
+
+    ``margin`` (s), when given, replaces both green-edge margins: a wider one for a forecast
+    than for a certain timing. With a queue the larger of the margin and the queue delay counts.
     """
+    after = margins.after_green_start if margin is None else margin
+    before = margins.before_green_end if margin is None else margin
     out: List[Window] = []
     for start, end in windows:
         if start > 0:
-            s = start + margins.after_green_start
+            s = start + after
             if queue_len > 0:
-                s = start + margins.startup_lost_time + queue_len * margins.queue_headway
+                s = start + max(after, margins.startup_lost_time + queue_len * margins.queue_headway)
         else:
             s = start
         s = max(s, earliest)
-        e = end - margins.before_green_end
+        e = end - before
         if e > s and e > 0:
             out.append((s, e))
     return out
@@ -267,6 +273,8 @@ class Control:
     kind ``unknown``: a traffic light of which nothing is known (no data, no forecast, out of
     order). It may be red, so nothing beyond it is used: no light behind it can promise a green.
     It is crossed at no more than ``entry_speed`` (``math.inf``: no cap of its own).
+    kind ``far``: a traffic light beyond the distance from which the advice is active. It ends
+    the look-ahead like ``unknown`` but caps nothing: the car drives freely until it is nearer.
     """
 
     kind: str
@@ -278,6 +286,7 @@ class Control:
     entry_speed: float = 0.0
     certain: bool = True   # a signal whose timing is only suspected: see ``advise``
     shown_distance: Optional[float] = None  # where it really is, when ``distance`` is an equivalent
+    margin: Optional[float] = None  # s from both edges of each green (None: ``Margins``); see effective_windows
 
 
 def recommend(
@@ -327,7 +336,7 @@ def advise(
     res = _advise(controls, v0, speed_limit, profile, margins, max_signals)
     first = None
     for c in controls:
-        if c.kind in ("yield", "gap", "unknown"):
+        if c.kind in ("yield", "gap", "unknown", "far"):
             break
         if c.kind == "signal":
             first = c
@@ -376,6 +385,9 @@ def _advise(
     for c in controls:
         if c.kind == "limit":
             continue
+        if c.kind == "far":
+            notes.append(f"far:{c.node}")   # beyond the activation distance: not advised yet
+            break
         if c.kind == "unknown":
             # A light without data: it may be red. Never advise for the lights beyond it.
             notes.append(f"unknown:{c.node}")
@@ -408,7 +420,7 @@ def _advise(
         return Advice("free", None, speed_limit, speed_limit, notes=notes)
 
     def bands_for(c: Control) -> List[Band]:
-        wins = effective_windows(c.windows, margins, c.queue_len, c.earliest)
+        wins = effective_windows(c.windows, margins, c.queue_len, c.earliest, c.margin)
 
         def arr(v: float, d: float = c.distance) -> float:
             return arrival_time(d, v0, v, profile)

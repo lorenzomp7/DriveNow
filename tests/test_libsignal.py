@@ -113,11 +113,13 @@ def test_observed_source_learns_only_past_protected_greens():
     for t in range(1, 721):
         light.getRedYellowGreenState = lambda _, t=t: 'G' if t % 60 < 25 else 'r'
         source.observe(t)
-    windows, label = source('a','b',720)
+    got = source('a','b',720)
+    windows, label = got[0], got[1]
     assert windows and label.startswith('learned:')
+    assert len(got) == 6 and got[5] is True  # a learned forecast (advisor windows_fn contract)
     assert source('a','b',721) is None  # do not reuse a stale forecast at a new time
     for t in range(721, 750):
         light.getRedYellowGreenState = lambda _: 'y'
         source.observe(t)
-    got, _ = source('a','b',749)
+    got = source('a','b',749)[0]
     assert not any(a <= 0 < b for a,b in got)  # yellow is never observed as green

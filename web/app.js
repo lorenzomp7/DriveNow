@@ -283,6 +283,7 @@ function draw() {
       const isSignal = nodes.get(e.to).kind === "signal";
       for (const target of [70, 190]) {
         if (target > e.len - 10) continue;
+        if (e.len - f[0][0] < target - 20) continue;   // beyond the activation distance: no band
         let best = f[0];
         for (const row of f) if (Math.abs(e.len - row[0] - target) < Math.abs(e.len - best[0] - target)) best = row;
         const [, lo, hi] = best;
@@ -372,7 +373,7 @@ function gaugePoint(v, max) {
   const th = Math.PI * (1 - Math.min(Math.max(v / max, 0), 1));
   return [110 + 90 * Math.cos(th), 115 - 90 * Math.sin(th)];
 }
-const NEXT_NAME = { signal: "Semaforo", unknown: "Semaforo senza dati", roundabout: "Rotonda", yield: "Precedenza", queue: "Coda", works: "Cantiere", closure: "Strada chiusa", crossing: "Strisce pedonali" };
+const NEXT_NAME = { signal: "Semaforo", unknown: "Semaforo senza dati", far: "Semaforo", roundabout: "Rotonda", yield: "Precedenza", queue: "Coda", works: "Cantiere", closure: "Strada chiusa", crossing: "Strisce pedonali" };
 const COLOR_NAME = { G: "verde", y: "giallo", r: "rosso" };
 
 let lastAnnounce = { id: null, n: 0 };
@@ -442,6 +443,8 @@ function updateHud() {
     texts.cap = `Cantiere tra ${nd} m con limite a ${ng} km/h: alza il piede, non superare ${hi} km/h e ci arriverai alla velocità giusta senza frenare.`;
   if (nk === "crossing")
     texts[kind] = `Strisce pedonali tra ${nd} m: non accelerare, potrebbe attraversare qualcuno.`;
+  if (nk === "far" && kind === "free")
+    texts.free = `Semaforo tra ${nd} m: guida normalmente, il consiglio parte più vicino.`;
   if (nk === "unknown" && (kind === "free" || kind === "cap"))
     texts[kind] = `Semaforo senza dati tra ${nd} m: guida secondo il semaforo` + (kind === "cap" ? `; non superare ${hi} km/h.` : ".");
   if (nk === "closure" && (kind === "cap" || kind === "stop"))

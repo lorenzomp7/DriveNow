@@ -156,7 +156,8 @@ class ObservedSignalSource:
             return None
         if stream not in self.cache:
             windows = self.predictor.green_windows(stream, time, self.horizon)
-            self.cache[stream] = None if windows is None else (windows, f'learned:{stream}')
+            # A learned forecast: [5] of the advisor's windows_fn contract.
+            self.cache[stream] = None if windows is None else (windows, f'learned:{stream}', True, None, None, True)
             if windows is not None:
                 self.forecasts += 1
                 self.nonempty_forecasts += bool(windows)

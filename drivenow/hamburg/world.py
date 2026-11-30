@@ -164,7 +164,8 @@ class HamburgWorld(ProbeReports, SumoWorld):
                 w = self.probe.green_windows(edge, t, 120)
                 if w is None:
                     return None
-                return w, "probe:" + edge, self.probe.timing(edge, t).level == "confirmed"
+                # Learned from the cars: a forecast ([5] of the windows_fn contract, see advisor.py).
+                return w, "probe:" + edge, self.probe.timing(edge, t).level == "confirmed", None, None, True
             return None
         key = (ds, int(t * 2))
         if key in self._wcache:
@@ -180,7 +181,9 @@ class HamburgWorld(ProbeReports, SumoWorld):
             self._wcache[key] = w
         if w is None:
             return None  # nothing known about this light: no advice for it, rather than "never green"
-        return w, str(ds)
+        if self.forecast == "oracle":
+            return w, str(ds)   # the recorded future: an upper bound, not a forecast
+        return w, str(ds), True, None, None, True   # a statistical forecast ([5], see advisor.py)
 
     def along_corridor(self, route) -> bool:
         """At least 60% of the trip's length is on the main road."""

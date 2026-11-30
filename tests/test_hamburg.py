@@ -201,6 +201,15 @@ def test_willy_brandt_advice_never_looks_past_a_light_without_data():
                 assert adv.kind not in ("go", "slow", "stop"), adv
                 assert any(n.startswith("unknown:") for n in adv.notes)
         assert seen_unknown > 0
+        # N°37: Hamburg's statistical forecast is flagged as a forecast ([5]); the oracle is not.
+        sig = next(s for e in w.edge_ds if (s := w._windows(e, None, w.t)) is not None)
+        assert len(sig) == 6 and sig[5] is True and sig[2] is True
+        w.forecast = "oracle"
+        w._wcache.clear()
+        sig = next(s for e in w.edge_ds if (s := w._windows(e, None, w.t)) is not None)
+        assert len(sig) == 2
+        w.forecast = "predict"
+        w._wcache.clear()
         w.advisor.unknown_lights = "ignore"
         for veh in w.vehicles.values():
             if veh.route:

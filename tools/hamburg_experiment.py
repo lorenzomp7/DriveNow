@@ -56,14 +56,22 @@ ap.add_argument("--unknown-lights", choices=["block", "ignore"], default="block"
                 help="a light without data: block the advice for the lights beyond it (default) or skip it (old)")
 ap.add_argument("--unknown-kmh", type=float, default=None,
                 help="km/h: cap the speed at which a light without data is crossed (default: no cap)")
+ap.add_argument("--activation", type=float, default=None,
+                help="m: a light is advised only from this distance (default: no limit, the old behaviour)")
+ap.add_argument("--forecast-margin", type=float, default=None,
+                help="s from both edges of a forecast green (default: the usual 1 s)")
+ap.add_argument("--likely-margin", type=float, default=None,
+                help="s from both edges of a suspected (not certain) green (default: the usual 1 s)")
 a = ap.parse_args()
 w = HamburgWorld(scenario=a.scenario, penetration=0.0 if a.mode == "none" else a.penetration, forecast="oracle" if a.mode == "oracle" else "predict",
-                 seed=a.seed, label=f"exp_{a.seed}_{a.mode}_{a.threshold}_{a.scenario}_{a.no_gaps}_{a.no_left_gaps}_{a.inconsiderate}_{a.no_learn}_{a.no_queue}_{a.replan}_{a.learner}_{a.confirm_cycles}_{a.no_confirm_clean}_{a.slow_traffic}_{a.slow_standing_only}_{a.slow_min_gap}_{a.slow_min_kmh}_{a.follow_shown}_{a.display_up}_{a.vehicle_mix}_{a.profiles}_{a.turns}_{a.commit}_{a.gps}_{a.gps_max_sigma}_{a.gps_sigma}_{a.gps_delay}_{a.occupancy}_{a.penetration}_{a.unknown_lights}_{a.unknown_kmh}", scale=a.scale,
+                 seed=a.seed, label=f"exp_{a.seed}_{a.mode}_{a.threshold}_{a.scenario}_{a.no_gaps}_{a.no_left_gaps}_{a.inconsiderate}_{a.no_learn}_{a.no_queue}_{a.replan}_{a.learner}_{a.confirm_cycles}_{a.no_confirm_clean}_{a.slow_traffic}_{a.slow_standing_only}_{a.slow_min_gap}_{a.slow_min_kmh}_{a.follow_shown}_{a.display_up}_{a.vehicle_mix}_{a.profiles}_{a.turns}_{a.commit}_{a.gps}_{a.gps_max_sigma}_{a.gps_sigma}_{a.gps_delay}_{a.occupancy}_{a.penetration}_{a.unknown_lights}_{a.unknown_kmh}_{a.activation}_{a.forecast_margin}_{a.likely_margin}", scale=a.scale,
                  threshold=a.threshold, road_events=a.road_events, warmup=a.warmup * 60,
                  demand=a.demand, official_limits=a.official_limits, crossings=a.crossings)
 w.advisor.gap_aware = not a.no_gaps
 w.advisor.unknown_lights = a.unknown_lights
 w.advisor.unknown_entry = None if a.unknown_kmh is None else a.unknown_kmh / 3.6
+w.advisor.activation = a.activation
+w.advisor.forecast_margin, w.advisor.likely_margin = a.forecast_margin, a.likely_margin
 # How often the advice stopped at a light without data (N°1) or at the activation distance (N°4).
 note_counts = {"advice": 0, "unknown": 0, "far": 0}
 _advise = w.advisor.advise
@@ -148,7 +156,8 @@ if w.queue_errors:
     res["loops"] = [{"thing": th, "emulated": em, "recorded": rec} for th, em, rec in w.loop_counts()]
 res["unequipped"] = w.stats[False].summary() if a.mode != "none" else None
 res["warmup_min"] = a.warmup
-res["unknown_lights"], res["unknown_kmh"] = a.unknown_lights, a.unknown_kmh
+res["unknown_lights"], res["unknown_kmh"], res["activation"] = a.unknown_lights, a.unknown_kmh, a.activation
+res["forecast_margin"], res["likely_margin"] = a.forecast_margin, a.likely_margin
 res["advice_notes"] = note_counts
 res["measured"] = {"drivenow": w.measured[True].summary() if a.mode != "none" else None,
                    "others": w.measured[False].summary()}

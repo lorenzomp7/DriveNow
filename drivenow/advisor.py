@@ -28,7 +28,12 @@ Occupancy = Dict[str, List[Tuple[float, float]]]  # edge -> [(pos, speed), ...] 
 
 # Optional signal source: (approach edge, next edge or None, time) -> (green windows, group label),
 # or None when that movement has no known signal. Used instead of the nodes' fixed plans.
-# It may add a third item, false when the windows are only a suspected timing.
+# Optional further items, in this order (shared contract, a source may stop after any of them):
+#   [2] certain: bool, false when the windows are only a suspected timing (default True);
+#   [3] quality: forecast quality in [0, 1] or None (informative);
+#   [4] sure windows: the certain part of the windows when they also hold probable greens, or None;
+#   [5] forecast: bool, true when the windows are a statistical or learned forecast rather than a
+#       plan, SPaT or commitment (they then get ``Advisor.forecast_margin``; default False).
 WindowsFn = Callable[[str, Optional[str], float], Optional[Tuple[List[Tuple[float, float]], str]]]
 
 STOPPED = 2.0  # m/s; slower than this counts as queued
@@ -44,6 +49,30 @@ class NextControl:
     group: str = ""
     # The next lights on the route, nearest first: (node, signal group, distance, approach edge).
     lights: List[Tuple[str, str, float, str]] = field(default_factory=list)
+
+
+def _common_signal(a, b):
+    """Two answers of a signal source for the ways out of one light: the green they share.
+
+    Keeps every item of the shared contract: certain only if both are, quality the lower one,
+    sure windows intersected (or None), forecast if either is.
+    """
+    n = max(len(a), len(b))
+    out = [intersect_windows(a[0], b[0]), a[1]]
+    if n > 2:
+        out.append((a[2] if len(a) > 2 else True) and (b[2] if len(b) > 2 else True))
+    if n > 3:
+        qa, qb = (a[3] if len(a) > 3 else None), (b[3] if len(b) > 3 else None)
+        out.append(min(q for q in (qa, qb) if q is not None) if qa is not None or qb is not None else None)
+    if n > 4:
+        sa, sb = (a[4] if len(a) > 4 else None), (b[4] if len(b) > 4 else None)
+        if sa is None and sb is None:
+            out.append(None)
+        else:
+            out.append(intersect_windows(sa if sa is not None else a[0], sb if sb is not None else b[0]))
+    if n > 5:
+        out.append(bool((a[5] if len(a) > 5 else False) or (b[5] if len(b) > 5 else False)))
+    return tuple(out)
 
 
 class Advisor:
@@ -111,6 +140,15 @@ class Advisor:
         # such a light is crossed, in m/s (None: no cap of its own).
         self.unknown_lights = "block"
         self.unknown_entry: Optional[float] = None
+        # Distance in m from which a light is advised (and its countdown shown): beyond it the
+        # car drives freely and the panel says only how far the light is. None: no limit other
+        # than ``lookahead`` (the old behaviour).
+        self.activation: Optional[float] = None
+        # Margin in s from both edges of a green (instead of ``margins``' 1 s): for windows that are a
+        # forecast, and for windows that are only a suspected timing ("probable", ``certain`` false).
+        # None: the usual margins (the old behaviour).
+        self.forecast_margin: Optional[float] = None
+        self.likely_margin: Optional[float] = None
         self.profile = profile
         self.margins = margins
         self.horizon = horizon
@@ -295,20 +333,24 @@ class Advisor:
             if node.kind == BORDER:
                 break
             sig = None
-            if node.kind == SIGNAL and blocked:
-                pass   # beyond a light without data: nothing about this light is used
+            far = node.kind == SIGNAL and not blocked and self.activation is not None and dist > self.activation
+            if node.kind == SIGNAL and (blocked or far):
+                pass   # beyond a light without data or too far: nothing about this light is used
             elif node.kind == SIGNAL:
                 sig = self._signal(edge.id, route[k + 1] if k + 1 < len(route) else None, t)
                 if first_light and turn_options and sig is not None:
                     for way in turn_options:
                         other = self._signal(edge.id, way, t)
                         if other is not None:
-                            sig = (intersect_windows(sig[0], other[0]), sig[1],
-                                   (sig[2] if len(sig) > 2 else True) and (other[2] if len(other) > 2 else True))
+                            sig = _common_signal(sig, other)
             if node.kind == SIGNAL:
                 first_light = False
             if node.kind == SIGNAL and blocked:
                 pass
+            elif far:
+                controls.append(Control("far", dist, node.id))
+                first = first or NextControl("far", node.id, dist)
+                blocked = True
             elif node.kind == SIGNAL and sig is None and self.unknown_lights == "block":
                 entry = self.unknown_entry if self.unknown_entry is not None else math.inf
                 controls.append(Control("unknown", dist, node.id, entry_speed=entry))
@@ -326,7 +368,8 @@ class Advisor:
                 if queue and windows and windows[0][0] <= 0:
                         # Green now, but the queue in front is still pulling away.
                         earliest = max(earliest, self.margins.startup_lost_time + queue * self.margins.queue_headway)
-                controls.append(Control("signal", dist, node.id, windows, queue, earliest, certain=certain))
+                controls.append(Control("signal", dist, node.id, windows, queue, earliest, certain=certain,
+                                        margin=self._margin(sig)))
                 if certain:
                     signal_queues.append((dist, stopped))
                 first = first or NextControl("signal", node.id, dist, group)
@@ -428,6 +471,15 @@ class Advisor:
                                 first.lights if first is not None else [])
         return adv, first
 
+    def _margin(self, sig) -> Optional[float]:
+        """Green-edge margin for a signal source's answer: wider for forecasts and suspected timings."""
+        m: Optional[float] = None
+        if len(sig) > 5 and sig[5] and self.forecast_margin is not None:
+            m = self.forecast_margin
+        if len(sig) > 2 and not sig[2] and self.likely_margin is not None:
+            m = max(m or 0.0, self.likely_margin)
+        return m
+
     def _crossing_ahead(self, route: Sequence[str], idx: int, pos: float) -> Optional[float]:
         """Metres to the next zebra crossing on the route, within ``crossing_hold``."""
         start = -pos
@@ -471,7 +523,7 @@ class Advisor:
             if sig is not None:
                 raw = sig[0]
                 queue = sum(1 for _, v in occupancy.get(edge.id, []) if v < STOPPED)
-                wins = effective_windows(raw, self.margins, queue)
+                wins = effective_windows(raw, self.margins, queue, margin=self._margin(sig))
                 for s in positions:
                     d = edge.length - s
                     best = None
@@ -489,5 +541,10 @@ class Advisor:
                     samples.append([round(s, 1), None, round(cap * 3.6)])
             else:
                 continue
+            if self.activation is not None:
+                # Beyond the activation distance nothing is advised: keep the band only from
+                # there on (and always the sample nearest the line).
+                near = [x for x in samples if edge.length - x[0] <= self.activation]
+                samples = near or samples[-1:]
             out[edge.id] = samples
         return out

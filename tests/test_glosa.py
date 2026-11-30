@@ -696,3 +696,152 @@ def test_lights_without_data_everywhere_keep_the_old_free_advice():
     a, nc = adv.advise(route, 0, 0.0, 50 * KMH, 0.0, {})
     assert a.kind == "free" and a.target == pytest.approx(50 * KMH)
     assert nc.kind == "unknown"
+
+
+# -- N°4: distance from which the advice is active ------------------------------------
+
+def test_far_light_ends_the_chain():
+    v = 50 * KMH
+    controls = [Control("signal", 200.0, "S", windows=[(20.0, 60.0)]), Control("far", 450.0, "F")]
+    a = advise(controls, v, v, P, max_signals=2)
+    assert a.controls_used == 1 and "far:F" in a.notes
+    a = advise([Control("far", 600.0, "F")], v, v, P)
+    assert a.kind == "free" and a.notes == ["far:F"] and a.target == pytest.approx(v)
+
+
+def test_far_light_is_not_advised_until_within_activation():
+    from drivenow.advisor import Advisor
+    from drivenow.network import demo_city
+
+    net = demo_city()
+    route = ["W0>J00", "J00>J10", "J10>J20"]
+    adv = Advisor(net)
+    adv.activation = 150.0
+    c, nc = adv.controls_ahead(route, 0, 0.0, 0.0, {}, 50 * KMH)   # J00 at 210 m
+    assert [x.kind for x in c] == ["far"] and nc.kind == "far" and nc.lights == []
+    a, nc = adv.advise(route, 0, 0.0, 50 * KMH, 0.0, {})
+    assert a.kind == "free" and "far:J00" in a.notes and nc.kind == "far"
+    c, nc = adv.controls_ahead(route, 0, 100.0, 0.0, {}, 50 * KMH)   # J00 at 110 m
+    assert c[0].kind == "signal" and nc.kind == "signal"
+    a, _ = adv.advise(route, 0, 100.0, 50 * KMH, 0.0, {})
+    assert a.kind in ("go", "slow", "stop")
+
+
+def test_chain_stops_at_the_activation_distance():
+    from drivenow.advisor import Advisor
+    from drivenow.network import demo_city
+
+    net = demo_city()
+    route = ["W0>J00", "J00>J10", "J10>J20"]
+    adv = Advisor(net, max_signals=2)
+    adv.activation = 300.0
+    c, nc = adv.controls_ahead(route, 0, 0.0, 0.0, {}, 50 * KMH)    # J00 210 m, J10 450 m
+    assert [x.kind for x in c] == ["signal", "far"]
+    assert [l[0] for l in nc.lights] == ["J00"]
+    a, _ = adv.advise(route, 0, 0.0, 50 * KMH, 0.0, {})
+    assert a.controls_used <= 1
+
+
+def test_no_activation_means_no_far_controls():
+    from drivenow.advisor import Advisor
+    from drivenow.network import demo_city
+
+    net = demo_city()
+    route = ["W0>J00", "J00>J10", "J10>J20"]
+    adv = Advisor(net, max_signals=3)
+    for pos in (0.0, 50.0, 150.0, 200.0):
+        c, _ = adv.controls_ahead(route, 0, pos, 0.0, {}, 50 * KMH)
+        assert all(x.kind != "far" for x in c)
+
+
+def test_far_comes_before_unknown():
+    """A light without data beyond the activation distance is 'far', not 'unknown'."""
+    from drivenow.advisor import Advisor
+    from drivenow.network import demo_city
+
+    net = demo_city()
+    route = ["W0>J00", "J00>J10", "J10>J20"]
+    adv = Advisor(net, windows_fn=lambda e, n, t: None)
+    adv.activation = 150.0
+    c, nc = adv.controls_ahead(route, 0, 0.0, 0.0, {}, 50 * KMH)
+    assert [x.kind for x in c] == ["far"] and nc.kind == "far"
+
+
+def test_speed_field_only_within_activation():
+    from drivenow.advisor import Advisor
+    from drivenow.network import demo_city
+
+    net = demo_city()
+    full = Advisor(net).speed_field(0.0, {})
+    adv = Advisor(net)
+    adv.activation = 100.0
+    field = adv.speed_field(0.0, {})
+    assert set(field) == set(full)              # every controlled approach is still drawn ...
+    for e, samples in field.items():
+        assert samples                          # ... with at least the sample next to its line
+        L = net.edges[e].length
+        assert all(L - s[0] <= 100.0 for s in samples) or len(samples) == 1
+
+
+# -- N°37: margin from the edges of the green, by source of the data ----------------------
+
+def test_margin_7s_rejects_an_arrival_5s_before_the_green_ends():
+    v = 50 * KMH
+    d = v * 20.0                       # at the limit, the car arrives in 20 s
+    plain = advise([Control("signal", d, "S", windows=[(-10.0, 25.0)])], v, v, P)
+    assert plain.kind == "go"          # 1 s margin: 20 s is inside (-10, 24)
+    wide = advise([Control("signal", d, "S", windows=[(-10.0, 25.0)], margin=7.0)], v, v, P)
+    assert wide.kind == "stop"         # 7 s margin: only up to 18 s, out of reach at the limit
+    assert wide.eta is None or not (18.0 < wide.eta < 25.0)
+
+
+def test_margin_also_applies_after_the_green_starts():
+    assert effective_windows([(5.0, 60.0)], Margins(), margin=7.0) == [(12.0, 53.0)]
+    v = 50 * KMH
+    a = advise([Control("signal", v * 10.0, "S", windows=[(5.0, 60.0)], margin=7.0)], v, v, P)
+    assert a.eta is None or a.eta >= 12.0 - 1e-6     # an arrival at 10 s is not accepted
+
+
+def test_queue_and_margin_take_the_larger():
+    m = Margins()
+    assert effective_windows([(10.0, 60.0)], m, queue_len=1, margin=7.0)[0][0] == pytest.approx(17.0)
+    assert effective_windows([(10.0, 60.0)], m, queue_len=3, margin=7.0)[0][0] == pytest.approx(18.0)
+    assert effective_windows([(10.0, 60.0)], m, queue_len=1)[0][0] == pytest.approx(14.0)   # as before
+    assert effective_windows([(10.0, 60.0)], m)[0] == (11.0, 59.0)                          # as before
+
+
+def test_forecast_windows_get_the_forecast_margin():
+    from drivenow.advisor import Advisor
+    from drivenow.network import demo_city
+
+    net = demo_city()
+    route = ["W0>J00", "J00>J10"]
+    w = [(0.0, 60.0)]
+    cases = [
+        ((w, "g"), (None, None)),                                # a plan or SPaT: 1 s as always
+        ((w, "g", True, None, None, True), (5.0, 5.0)),          # a forecast
+        ((w, "g", False), (None, 7.0)),                          # a suspected timing
+        ((w, "g", False, None, None, True), (5.0, 7.0)),         # a suspected forecast: the wider
+        ((w, "g", True, 0.93, None, False), (None, None)),       # quality alone is no forecast flag
+    ]
+    for sig, (only_forecast, both) in cases:
+        adv = Advisor(net, windows_fn=lambda e, n, t, sig=sig: sig if e == "W0>J00" else None)
+        c, _ = adv.controls_ahead(route, 0, 0.0, 0.0, {}, 50 * KMH)
+        assert c[0].margin is None, sig                      # defaults: no change at all
+        adv.forecast_margin = 5.0
+        c, _ = adv.controls_ahead(route, 0, 0.0, 0.0, {}, 50 * KMH)
+        assert c[0].margin == only_forecast, sig
+        adv.likely_margin = 7.0
+        c, _ = adv.controls_ahead(route, 0, 0.0, 0.0, {}, 50 * KMH)
+        assert c[0].margin == both, sig
+
+
+def test_common_green_keeps_the_forecast_flag():
+    net, adv, straight, turn = _turn_advisor()
+    greens = {straight: [(0.0, 30.0)], turn: [(0.0, 70.0)]}
+    adv.windows_fn = lambda e, n, t: ((greens.get(n, [(0.0, 100.0)]), "g", True, None, None, True)
+                                      if e == "W0>J00" else None)
+    adv.forecast_margin = 5.0
+    ways = [n for n in net.edges["W0>J00"].next_edges if net.turn("W0>J00", n) != "t"]
+    c, _ = adv.controls_ahead(["W0>J00", straight], 0, 0.0, 0.0, {}, 0.0, ways)
+    assert c[0].windows == [(0.0, 30.0)] and c[0].margin == 5.0
