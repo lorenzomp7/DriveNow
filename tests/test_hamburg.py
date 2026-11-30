@@ -115,6 +115,27 @@ def test_sumo_runs_the_recorded_lights(scenario):
         snap = w.snapshot()
         assert snap["vehicles"] and snap["signals"]
         assert any(row[11] == "signal" for row in snap["vehicles"])
+        # N°2: every group carries the live quality of its forecast (None until it is known).
+        for groups in snap["signals"].values():
+            for g in groups.values():
+                assert len(g) == 5
+                assert g[4] is None or 0.0 <= g[4] <= 1.0
+        # The advice's source: (windows, group, certain, quality, sure windows), or None if hidden.
+        seen = 0
+        for e in list(w.edge_ds)[:20]:
+            sig = w._windows(e, None, w.t)
+            if sig is None:
+                continue
+            seen += 1
+            assert len(sig) == 5
+            q = sig[3]
+            if q is not None:
+                assert q >= w.quality_monitor.minimum
+                assert sig[2] == (q >= w.quality_monitor.certain_at)
+            else:
+                assert sig[2] is False
+        assert seen
+        assert sum(w.forecast_calls.values()) > 0
     finally:
         w.close()
 
@@ -170,3 +191,88 @@ def test_open_street_data_in_the_hamburg_simulation():
         assert plain._route_file.endswith("routes.rou.xml")
     finally:
         plain.close()
+
+
+# -- N°2: quality of the forecast measured live ---------------------------------
+
+def plan_change(before=25, after=10, C=60, a=(5, 40), b=(40, 55)):
+    """``before`` cycles with green ``a``, then ``after`` cycles with green ``b``."""
+    rows = []
+    for k in range(before + after):
+        t0 = 1000 + k * C
+        g0, g1 = a if k < before else b
+        rows += [(t0, 0, 2), (t0 + g0, 3, 1), (t0 + g1, 2, 1), (t0 + g1 + 3, 1, 1)]
+    return SignalHistory(rows), 1000 + before * C
+
+
+def test_quality_is_high_for_a_steady_cycle():
+    from drivenow.hamburg.signals import QualityMonitor
+    h = synthetic()
+    p = CyclePredictor(h, {1: 2}, lookback_cycles=10, threshold=0.8)
+    m = QualityMonitor(h, p.green_windows)
+    q = m.quality(1, 1000 + 25 * 60)
+    assert q is not None and q >= 0.95
+    assert m.status(q) == "certain"
+
+
+def test_quality_drops_after_a_plan_change_and_the_light_is_hidden():
+    from drivenow.hamburg.signals import QualityMonitor
+    h, tc = plan_change()
+    p = CyclePredictor(h, {1: 2}, lookback_cycles=20, threshold=0.8)
+    m = QualityMonitor(h, p.green_windows)
+    assert m.status(m.quality(1, tc - 1)) == "certain"
+    hidden_at = next((t for t in range(tc, tc + 121) if m.status(m.quality(1, t)) == "hidden"), None)
+    assert hidden_at is not None, "the quality never fell below 0.5 within 120 s of the plan change"
+    # A source that hides the light: the advisor no longer has a signal control for it.
+    from drivenow.advisor import Advisor
+    from drivenow.network import demo_city
+    net = demo_city()
+
+    def windows(edge, nxt, t):
+        if edge != "W0>J00":
+            return None
+        q = m.quality(1, hidden_at)
+        if m.status(q) == "hidden":
+            return None
+        return p.green_windows(1, hidden_at, 120), "1", m.status(q) == "certain", q, None
+
+    adv = Advisor(net, windows_fn=windows)
+    controls, _ = adv.controls_ahead(["W0>J00", "J00>J10"], 0, 0.0, 0.0, {}, 50 / 3.6)
+    assert not [c for c in controls if c.kind == "signal" and c.node == "J00"]
+
+
+def test_quality_skips_unknown_states_and_needs_enough_samples():
+    from drivenow.hamburg.signals import QualityMonitor
+    h = synthetic()
+    p = CyclePredictor(h, {1: 2}, lookback_cycles=10, threshold=0.8)
+    t = 1000 + 25 * 60
+    # Forecasts only for the last 30 s: too few samples to judge.
+    m = QualityMonitor(h, lambda ds, s, hz: p.green_windows(ds, s, hz) if s >= t - 30 else None)
+    assert m.quality(1, t) is None
+    assert m.status(None) == "uncertain"
+    # A signal whose state is unknown (code 9) the whole time: nothing to compare with.
+    rows = [(1000 + k * 60, 0, 2) for k in range(30)] + [(1000, 9, 1)]
+    h9 = SignalHistory(rows)
+    m9 = QualityMonitor(h9, lambda ds, s, hz: [(0.0, 3.0)])
+    assert m9.quality(1, t) is None
+
+
+def test_quality_uses_only_the_past():
+    from drivenow.hamburg.signals import QualityMonitor
+    h, tc = plan_change()
+    t = tc + 50
+    past = SignalHistory([(tt, c, ds) for ds in h.times for tt, c in zip(h.times[ds], h.codes[ds]) if tt <= t])
+    full = QualityMonitor(h, CyclePredictor(h, {1: 2}).green_windows).quality(1, t)
+    trunc = QualityMonitor(past, CyclePredictor(past, {1: 2}).green_windows).quality(1, t)
+    assert full == trunc
+
+
+def test_quality_is_incremental_and_restarts_when_time_goes_back():
+    from drivenow.hamburg.signals import QualityMonitor
+    h, tc = plan_change()
+    p = CyclePredictor(h, {1: 2})
+    m = QualityMonitor(h, p.green_windows)
+    seq = [m.quality(1, t) for t in range(tc - 10, tc + 60, 7)]
+    fresh = [QualityMonitor(h, p.green_windows).quality(1, t) for t in range(tc - 10, tc + 60, 7)]
+    assert seq == fresh
+    assert m.quality(1, tc - 200) == QualityMonitor(h, p.green_windows).quality(1, tc - 200)

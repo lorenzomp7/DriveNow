@@ -250,6 +250,26 @@ tempo in cui il semaforo è stato verde nell'ultima mezz'ora. Se non si sa
 proprio nulla, DriveNow non dà consigli per quel semaforo, invece di
 considerarlo sempre rosso.
 
+**Qualità misurata in tempo reale (punto 2 del Piano).** Come fa il
+previsore di PrioBike, per ogni segnale DriveNow controlla ogni secondo se la
+previsione fatta un secondo prima era giusta, usando solo dati già passati.
+La quota di secondi giusti negli ultimi 120 s è la qualità del momento
+(`QualityMonitor` in `drivenow/hamburg/signals.py`):
+
+- da 0,9 in su la previsione è considerata certa;
+- tra 0,5 e 0,9 è «incerta»: il consiglio la usa solo per piccoli cambi di
+  velocità, come per gli orari ancora sospetti imparati dalle auto;
+- sotto 0,5 il semaforo è trattato come un semaforo senza dati: nessun
+  consiglio, nessun conto alla rovescia, e sulla mappa un cerchio grigio con
+  «?». Nel pannello compare «previsione affidabile al 93%» oppure
+  «previsione troppo incerta».
+
+Con meno di 60 secondi confrontabili (stato ignoto, nessuna previsione) la
+qualità è sconosciuta: mai certa, ma non basta da sola a nascondere il
+semaforo. Le soglie si cambiano con `--quality-certain` e `--quality-min` di
+`tools/hamburg_experiment.py`; `--no-quality` torna al comportamento di prima.
+L'oracolo non ha la misura di qualità, perché è il dato vero.
+
 Ecco quanto la previsione indovina lo stato reale nell'ora di prova
 (Willy-Brandt-Straße):
 

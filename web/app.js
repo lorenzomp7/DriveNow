@@ -250,23 +250,25 @@ function draw() {
       if (!st) continue;
       const dim = tiers !== null && !tier;  // not on the chosen vehicle's way
       const col = st[0] === "G" ? C.go : st[0] === "y" ? "#facc15" : C.stop;
-      const sure = st[3] !== false;  // false: a timing learnt from the cars, still only suspected
+      const sure = st[3] !== false;  // false: a timing learnt from the cars, or a forecast often wrong lately
+      const poor = typeof st[4] === "number" && st[4] < 0.5;  // forecast too unreliable: not used at all
       const r = Math.max(2.6 * m, 3.5) * (tier && tier[0] === 1 ? 1.5 : 1);
       ctx.globalAlpha = dim ? 0.3 : 1;
       ctx.beginPath(); ctx.arc(sx, sy, r, 0, 7);
-      if (sure) { ctx.fillStyle = col; ctx.fill(); }
+      if (poor) { ctx.strokeStyle = "#8b949e"; ctx.lineWidth = 1.6; ctx.stroke(); }
+      else if (sure) { ctx.fillStyle = col; ctx.fill(); }
       else { ctx.strokeStyle = col; ctx.lineWidth = 1.6; ctx.stroke(); }
       if (tier && tier[0] === 1) {
         ctx.strokeStyle = "#e6edf3"; ctx.lineWidth = 1.5;
         ctx.beginPath(); ctx.arc(sx, sy, r + 2.5, 0, 7); ctx.stroke();
       }
       ctx.globalAlpha = 1;
-      if (!dim && m > 0.75 && st[1] !== null) {
+      if (!dim && m > 0.75 && (st[1] !== null || poor)) {
         ctx.font = "600 10px ui-sans-serif, system-ui, sans-serif";
-        ctx.fillStyle = col; ctx.textAlign = "center"; ctx.textBaseline = "middle";
+        ctx.fillStyle = poor ? "#8b949e" : col; ctx.textAlign = "center"; ctx.textBaseline = "middle";
         const [, , h] = pointAt(e, e.len);
         const ox = Math.cos(h + Math.PI / 2) * -9, oy = -Math.sin(h + Math.PI / 2) * -9;
-        ctx.fillText((sure ? "" : "~") + Math.ceil(st[1]) + "s", sx + ox, sy + oy);
+        ctx.fillText(poor ? "?" : (sure ? "" : "~") + Math.ceil(st[1]) + "s", sx + ox, sy + oy);
       }
     } else if ((node.kind === "priority" && !node.major.includes(e.id)) || node.kind === "roundabout") {
       ctx.strokeStyle = "#e6edf3"; ctx.lineWidth = 1.5;
@@ -374,6 +376,11 @@ function gaugePoint(v, max) {
 }
 const NEXT_NAME = { signal: "Semaforo", roundabout: "Rotonda", yield: "Precedenza", queue: "Coda", works: "Cantiere", closure: "Strada chiusa", crossing: "Strisce pedonali" };
 const COLOR_NAME = { G: "verde", y: "giallo", r: "rosso" };
+// Live quality of a recorded light's forecast (Hamburg): share of the last 120 s it was right.
+function qualityText(q) {
+  if (typeof q !== "number") return "";
+  return q < 0.5 ? " · previsione troppo incerta: nessun consiglio" : ` · previsione affidabile al ${Math.round(q * 100)}%`;
+}
 
 let lastAnnounce = { id: null, n: 0 };
 function updateHud() {
@@ -451,9 +458,10 @@ function updateHud() {
 
   let light = "—";
   if (nk === "signal" && frame.signals[nn] && frame.signals[nn][ng]) {
-    const [st, dt, nx] = frame.signals[nn][ng];
+    const [st, dt, nx, , q] = frame.signals[nn][ng];
     light = dt === null ? COLOR_NAME[st] : `${COLOR_NAME[st]}, ${COLOR_NAME[nx]} tra ${Math.ceil(dt)} s`;
     if (unsure) light += " (stima incerta)";
+    light += qualityText(q);
   }
   $("light").textContent = light;
 
@@ -462,9 +470,10 @@ function updateHud() {
   const ahead = v[16] || [];
   const second = nk === "signal" ? ahead[1] : ahead[0];
   if (second && frame.signals[second[0]] && frame.signals[second[0]][second[1]]) {
-    const [st2, dt2, nx2, sure2] = frame.signals[second[0]][second[1]];
+    const [st2, dt2, nx2, sure2, q2] = frame.signals[second[0]][second[1]];
     light2 = `tra ${second[2]} m: ${COLOR_NAME[st2]}` + (dt2 === null ? "" : `, ${COLOR_NAME[nx2]} tra ${Math.ceil(dt2)} s`);
-    if (sure2 === false) light2 += " (stima incerta)";
+    if (sure2 === false && !(typeof q2 === "number" && q2 < 0.5)) light2 += " (stima incerta)";
+    light2 += qualityText(q2);
   }
   $("light2").textContent = light2;
 

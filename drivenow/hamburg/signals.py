@@ -17,11 +17,12 @@ import bisect
 import csv
 import gzip
 import math
-from collections import defaultdict
+from collections import defaultdict, deque
 from dataclasses import dataclass
-from typing import Dict, List, Optional, Sequence, Tuple
+from typing import Callable, Deque, Dict, List, Optional, Sequence, Tuple
 
 GREEN = {3, 6}
+KNOWN = {1, 2, 3, 4, 6}   # states a forecast can be checked against (0 dark, 5 flashing amber, 9 unknown: no)
 Window = Tuple[float, float]
 
 
@@ -237,3 +238,66 @@ class CyclePredictor:
         if start is not None:
             out.append((start, horizon + 1.0))
         return out
+
+
+class QualityMonitor:
+    """How often the forecast was right in the last ``window`` seconds, per signal.
+
+    As PrioBike's predictor does: every second ``s`` compare what the forecast
+    made one second earlier (with the data up to ``s - 1``) said about ``s``
+    with the state actually recorded at ``s``. Only the past is used. Seconds
+    without a forecast or with an unknown state are not counted; with fewer
+    than ``min_samples`` counted seconds the quality is ``None`` (unknown).
+
+    ``status``: "hidden" below ``minimum`` (no forecast shown nor used),
+    "certain" from ``certain_at`` on, otherwise "uncertain". An unknown quality
+    is "uncertain": never certain, but not a reason to hide the light either.
+    """
+
+    def __init__(self, history: SignalHistory,
+                 forecast: Callable[[int, float, float], Optional[List[Window]]],
+                 window: int = 120, min_samples: int = 60,
+                 certain_at: float = 0.9, minimum: float = 0.5) -> None:
+        self.h = history
+        self.forecast = forecast
+        self.window = int(window)
+        self.min_samples = min_samples
+        self.certain_at = certain_at
+        self.minimum = minimum
+        self._samples: Dict[int, Deque[Tuple[int, bool]]] = {}
+        self._last: Dict[int, int] = {}
+
+    def _sample(self, ds: int, s: int) -> Optional[bool]:
+        code = self.h.code_at(ds, s)
+        if code not in KNOWN:
+            return None
+        w = self.forecast(ds, s - 1, 2)
+        if w is None:
+            return None
+        predicted = any(a <= 1 < b for a, b in w)
+        return predicted == (code in GREEN)
+
+    def quality(self, ds: int, t: float) -> Optional[float]:
+        now = int(math.floor(t))
+        last = self._last.get(ds)
+        if last is None or now < last:
+            self._samples[ds] = deque()
+            last = now - self.window
+        q = self._samples[ds]
+        for s in range(max(last, now - self.window) + 1, now + 1):
+            ok = self._sample(ds, s)
+            if ok is not None:
+                q.append((s, ok))
+        self._last[ds] = max(now, last)
+        while q and q[0][0] <= now - self.window:
+            q.popleft()
+        if len(q) < self.min_samples:
+            return None
+        return sum(1 for _, ok in q if ok) / len(q)
+
+    def status(self, q: Optional[float]) -> str:
+        if q is None:
+            return "uncertain"
+        if q < self.minimum:
+            return "hidden"
+        return "certain" if q >= self.certain_at else "uncertain"

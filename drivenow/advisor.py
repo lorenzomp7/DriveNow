@@ -28,7 +28,11 @@ Occupancy = Dict[str, List[Tuple[float, float]]]  # edge -> [(pos, speed), ...] 
 
 # Optional signal source: (approach edge, next edge or None, time) -> (green windows, group label),
 # or None when that movement has no known signal. Used instead of the nodes' fixed plans.
-# It may add a third item, false when the windows are only a suspected timing.
+# Further optional items, in this order (a source may stop after any of them):
+#   [2] certain: bool, false when the windows are only a suspected timing (used for small changes only);
+#   [3] quality: float or None, the forecast's live quality (share right in the last 120 s), informative;
+#   [4] sure windows: the certain part when the windows also include probable stretches (else None);
+#   [5] forecast: bool, true when the windows are a statistical or learnt forecast (margins, N°37).
 WindowsFn = Callable[[str, Optional[str], float], Optional[Tuple[List[Tuple[float, float]], str]]]
 
 STOPPED = 2.0  # m/s; slower than this counts as queued
