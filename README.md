@@ -270,6 +270,19 @@ semaforo. Le soglie si cambiano con `--quality-certain` e `--quality-min` di
 `tools/hamburg_experiment.py`; `--no-quality` torna al comportamento di prima.
 L'oracolo non ha la misura di qualità, perché è il dato vero.
 
+**Tre classi al posto di una soglia (punto 36).** Con `--classes`
+(`HamburgWorld(classes=True)`) la probabilità di ogni secondo non si riduce più
+a sì/no con la soglia dell'80%, come fa trafficpilot: un secondo è verde
+«certo» dal 95% in su, «probabile» dal 50% in su, e non conta mai come verde se
+la probabilità è tra 0,3 e 0,7, nemmeno per allungare un verde già acceso
+(soglie `--p-certain`, `--p-probable`, `--unsure`). Con i valori di default i
+secondi probabili sono quindi quelli dal 70% in su. Le finestre «probabili»
+seguono la regola già usata per i semafori incerti: possono cambiare il
+consiglio solo di poco (al massimo 10 km/h più lento di quello calcolato con le
+sole finestre certe), altrimenti valgono solo le finestre certe
+(`glosa.advise`, campo `Control.sure_windows`). Di default è spento: vedi le
+misure più sotto.
+
 Ecco quanto la previsione indovina lo stato reale nell'ora di prova
 (Willy-Brandt-Straße):
 

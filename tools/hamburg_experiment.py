@@ -55,12 +55,18 @@ ap.add_argument("--warmup", type=float, default=0.0, help="minutes at the start 
 ap.add_argument("--no-quality", action="store_true", help="do not measure the forecast's live quality (old behaviour)")
 ap.add_argument("--quality-certain", type=float, default=0.9, help="live quality from which a forecast counts as certain")
 ap.add_argument("--quality-min", type=float, default=0.5, help="live quality below which a forecast is not used")
+ap.add_argument("--classes", action="store_true", help="certain and probable green seconds instead of one threshold (N°36)")
+ap.add_argument("--p-certain", type=float, default=0.95, help="green probability from which a second is certain")
+ap.add_argument("--p-probable", type=float, default=0.5, help="green probability from which a second is probable")
+ap.add_argument("--unsure", type=float, nargs=2, default=(0.3, 0.7), metavar=("LO", "HI"),
+                help="probabilities strictly between these are never green")
 a = ap.parse_args()
 w = HamburgWorld(scenario=a.scenario, penetration=0.0 if a.mode == "none" else a.penetration, forecast="oracle" if a.mode == "oracle" else "predict",
-                 seed=a.seed, label=f"exp_{a.seed}_{a.mode}_{a.threshold}_{a.scenario}_{a.no_gaps}_{a.no_left_gaps}_{a.inconsiderate}_{a.no_learn}_{a.no_queue}_{a.replan}_{a.learner}_{a.confirm_cycles}_{a.no_confirm_clean}_{a.slow_traffic}_{a.slow_standing_only}_{a.slow_min_gap}_{a.slow_min_kmh}_{a.follow_shown}_{a.display_up}_{a.vehicle_mix}_{a.profiles}_{a.turns}_{a.commit}_{a.gps}_{a.gps_max_sigma}_{a.gps_sigma}_{a.gps_delay}_{a.occupancy}_{a.penetration}_{a.no_quality}_{a.quality_certain}_{a.quality_min}", scale=a.scale,
+                 seed=a.seed, label=f"exp_{a.seed}_{a.mode}_{a.threshold}_{a.scenario}_{a.no_gaps}_{a.no_left_gaps}_{a.inconsiderate}_{a.no_learn}_{a.no_queue}_{a.replan}_{a.learner}_{a.confirm_cycles}_{a.no_confirm_clean}_{a.slow_traffic}_{a.slow_standing_only}_{a.slow_min_gap}_{a.slow_min_kmh}_{a.follow_shown}_{a.display_up}_{a.vehicle_mix}_{a.profiles}_{a.turns}_{a.commit}_{a.gps}_{a.gps_max_sigma}_{a.gps_sigma}_{a.gps_delay}_{a.occupancy}_{a.penetration}_{a.no_quality}_{a.quality_certain}_{a.quality_min}_{a.classes}_{a.p_certain}_{a.p_probable}_{a.unsure[0]}_{a.unsure[1]}", scale=a.scale,
                  threshold=a.threshold, road_events=a.road_events, warmup=a.warmup * 60,
                  demand=a.demand, official_limits=a.official_limits, crossings=a.crossings,
-                 quality=not a.no_quality, quality_certain=a.quality_certain, quality_min=a.quality_min)
+                 quality=not a.no_quality, quality_certain=a.quality_certain, quality_min=a.quality_min,
+                 classes=a.classes, p_certain=a.p_certain, p_probable=a.p_probable, unsure=tuple(a.unsure))
 w.advisor.gap_aware = not a.no_gaps
 w.advisor.gap_left_turns = not a.no_left_gaps
 w.advisor.considerate = not a.inconsiderate
@@ -108,7 +114,7 @@ for i in range(int(a.minutes * 60 / w.dt)):
     if i % 3000 == 0:
         print(a.mode, round(w.t), "s, vehicles", len(w.vehicles), "wall", round(time.time() - t0), flush=True)
 grp = w.stats[a.mode != "none"]
-res = {"scenario": a.scenario, "mode": a.mode, "seed": a.seed, "gaps": not a.no_gaps, "left_gaps": not a.no_left_gaps, "considerate": not a.inconsiderate, "learn": not a.no_learn, "queue": not a.no_queue, "slow_traffic": a.slow_traffic, "follow_shown": a.follow_shown, "vehicle_mix": a.vehicle_mix, "profiles": a.profiles, "turns": a.turns, "commit": a.commit, "display_up": a.display_up, "slow_moving": w.advisor.slow_moving, "slow_min_gap": w.advisor.slow_min_gap, "slow_min_speed": w.advisor.slow_min_speed, "replan": a.replan, "learner": a.learner, "confirm_cycles": w.probe.confirm_cycles, "confirm_clean": w.probe.confirm_clean, "timings_dropped": len(w.probe.drops), "threshold": a.threshold, "quality": not a.no_quality, "quality_certain": a.quality_certain, "quality_min": a.quality_min, "forecast_calls": dict(w.forecast_calls), "minutes": a.minutes, "scale": a.scale, **grp.summary(),
+res = {"scenario": a.scenario, "mode": a.mode, "seed": a.seed, "gaps": not a.no_gaps, "left_gaps": not a.no_left_gaps, "considerate": not a.inconsiderate, "learn": not a.no_learn, "queue": not a.no_queue, "slow_traffic": a.slow_traffic, "follow_shown": a.follow_shown, "vehicle_mix": a.vehicle_mix, "profiles": a.profiles, "turns": a.turns, "commit": a.commit, "display_up": a.display_up, "slow_moving": w.advisor.slow_moving, "slow_min_gap": w.advisor.slow_min_gap, "slow_min_speed": w.advisor.slow_min_speed, "replan": a.replan, "learner": a.learner, "confirm_cycles": w.probe.confirm_cycles, "confirm_clean": w.probe.confirm_clean, "timings_dropped": len(w.probe.drops), "threshold": a.threshold, "quality": not a.no_quality, "quality_certain": a.quality_certain, "quality_min": a.quality_min, "forecast_calls": dict(w.forecast_calls), "classes": a.classes, "p_certain": a.p_certain, "p_probable": a.p_probable, "unsure": list(a.unsure), "minutes": a.minutes, "scale": a.scale, **grp.summary(),
        "still_in_network": len(w.vehicles), "along_corridor": w.corridor_stats[a.mode != "none"].summary()}
 if w.learnt:
     def err(i, j):

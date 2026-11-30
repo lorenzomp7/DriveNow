@@ -9,6 +9,13 @@ So the forecast is a probability, built the way the TU Dresden study of
 these lights does: for every second of the cycle, how often was this signal
 green in the last cycles. A future second counts as green when that share
 reaches ``threshold``.
+
+``CyclePredictor.classed_windows`` keeps more of that profile (N°36 of the plan):
+a second is "certain" green from ``p_certain`` (0.95) on, "probable" from
+``p_probable`` (0.5) on, but never green inside the ``unsure`` band (0.3-0.7),
+where the forecast is too uncertain to count, as in trafficpilot.
+
+``QualityMonitor`` measures live how often the forecast is right (N°2).
 """
 
 from __future__ import annotations
@@ -107,11 +114,13 @@ class CyclePredictor:
     """
 
     def __init__(self, history: SignalHistory, cycle_ds: Dict[int, int], lookback_cycles: int = 20,
-                 threshold: float = 0.8, window: float = 1800.0) -> None:
+                 threshold: float = 0.8, window: float = 1800.0, p_certain: float = 0.95,
+                 p_probable: float = 0.5, unsure: Tuple[float, float] = (0.3, 0.7)) -> None:
         self.h = history
         self.cycle_ds = cycle_ds          # signal datastream -> its cycle-second datastream
         self.lookback = lookback_cycles
         self.threshold = threshold
+        self.p_certain, self.p_probable, self.unsure = p_certain, p_probable, unsure
         self.window = window              # seconds of the past used when inferring
         self._cache: Dict[Tuple[int, int, str], List[float]] = {}
 
@@ -215,20 +224,17 @@ class CyclePredictor:
         ``None`` means no forecast at all (unknown signal, or too little history):
         not the same as "no green coming".
         """
-        got = self.profile(ds, t)
+        got = self._probs(ds, t, horizon)
         if got is None:
             return None
-        info, prof = got
-        C = len(prof)
+        probs, now_green = got
         out: List[Window] = []
         start: Optional[float] = None
-        now_green = self.h.code_at(ds, t) in GREEN
         for k in range(int(horizon) + 1):
-            s = int((t + k - info.start) % C)
-            g = prof[s] >= self.threshold
+            g = probs[k] >= self.threshold
             if k == 0:
                 g = now_green  # the present is observed, not predicted
-            if k > 0 and now_green and start == 0.0 and not out and prof[s] >= 0.5:
+            if k > 0 and now_green and start == 0.0 and not out and probs[k] >= 0.5:
                 g = True       # a running green lasts at least as long as it usually does
             if g and start is None:
                 start = float(k)
@@ -237,6 +243,50 @@ class CyclePredictor:
                 start = None
         if start is not None:
             out.append((start, horizon + 1.0))
+        return out
+
+    def _probs(self, ds: int, t: float, horizon: float) -> Optional[Tuple[List[float], bool]]:
+        """Green probability of every whole second 0..horizon from ``t``, and whether it is green now."""
+        got = self.profile(ds, t)
+        if got is None:
+            return None
+        info, prof = got
+        C = len(prof)
+        probs = [prof[int((t + k - info.start) % C)] for k in range(int(horizon) + 1)]
+        return probs, self.h.code_at(ds, t) in GREEN
+
+    def classed_windows(self, ds: int, t: float, horizon: float) -> Optional[List[Tuple[float, float, str]]]:
+        """Green stretches (relative to ``t``) with their class, "certain" or "probable".
+
+        The present second counts as observed (certain when green). A future second is
+        certain from ``p_certain`` on, probable from ``p_probable`` on, and never green
+        inside the open ``unsure`` band. Unlike ``green_windows`` a running green is not
+        stretched on a guess. ``None``: no forecast at all.
+        """
+        got = self._probs(ds, t, horizon)
+        if got is None:
+            return None
+        probs, now_green = got
+        lo, hi = self.unsure
+        out: List[Tuple[float, float, str]] = []
+        cur: Optional[str] = None
+        start = 0.0
+        for k in range(int(horizon) + 1):
+            p = probs[k]
+            if k == 0:
+                c = "certain" if now_green else None
+            elif p >= self.p_certain:
+                c = "certain"
+            elif p >= self.p_probable and not lo < p < hi:
+                c = "probable"
+            else:
+                c = None
+            if c != cur:
+                if cur is not None:
+                    out.append((start, float(k), cur))
+                cur, start = c, float(k)
+        if cur is not None:
+            out.append((start, horizon + 1.0, cur))
         return out
 
 
@@ -301,3 +351,17 @@ class QualityMonitor:
         if q < self.minimum:
             return "hidden"
         return "certain" if q >= self.certain_at else "uncertain"
+
+
+def merge_classes(cls: Sequence[Tuple[float, float, str]]) -> Tuple[List[Window], Optional[List[Window]]]:
+    """(all green windows, adjacent stretches joined; the certain ones alone, or None
+    when nothing is only probable)."""
+    windows: List[Window] = []
+    for a, b, _ in cls:
+        if windows and abs(windows[-1][1] - a) < 1e-9:
+            windows[-1] = (windows[-1][0], b)
+        else:
+            windows.append((a, b))
+    if all(c == "certain" for _, _, c in cls):
+        return windows, None
+    return windows, [(a, b) for a, b, c in cls if c == "certain"]

@@ -276,3 +276,90 @@ def test_quality_is_incremental_and_restarts_when_time_goes_back():
     fresh = [QualityMonitor(h, p.green_windows).quality(1, t) for t in range(tc - 10, tc + 60, 7)]
     assert seq == fresh
     assert m.quality(1, tc - 200) == QualityMonitor(h, p.green_windows).quality(1, tc - 200)
+
+
+# -- N°36: certain / probable / uncertain seconds ---------------------------------
+
+def extended(cycles=30, C=60):
+    """Green 10-35 every cycle, stretched to 50 in four cycles out of five."""
+    rows = []
+    for k in range(cycles):
+        t0 = 1000 + k * C
+        g1 = 50 if k % 5 else 35
+        rows += [(t0, 0, 2), (t0 + 10, 3, 1), (t0 + g1, 2, 1), (t0 + g1 + 3, 1, 1)]
+    return SignalHistory(rows)
+
+
+@pytest.mark.parametrize("kw,t,expected", [
+    ({}, 1000 + 25 * 60 + 5, [(5.0, 30.0), (65.0, 90.0)]),
+    ({}, 1000 + 26 * 60 + 20, [(0.0, 15.0), (50.0, 75.0), (110.0, 121.0)]),
+    ({}, 1000 + 26 * 60 + 33, [(0.0, 2.0), (37.0, 62.0), (97.0, 121.0)]),
+    ({}, 1000 + 27 * 60 + 50, [(20.0, 45.0), (80.0, 105.0)]),
+    ({"jitter": 15}, 1000 + 26 * 60 + 20, [(0.0, 30.0), (50.0, 75.0), (110.0, 121.0)]),
+    ({"jitter": 15}, 1000 + 26 * 60 + 33, [(0.0, 17.0), (37.0, 62.0), (97.0, 121.0)]),
+])
+def test_green_windows_unchanged_by_refactor(kw, t, expected):
+    p = CyclePredictor(synthetic(**kw), {1: 2}, lookback_cycles=10)
+    assert p.green_windows(1, t, 120) == expected
+
+
+def test_green_windows_unchanged_without_a_cycle():
+    rows = [(0, 3, 1), (900, 1, 1), (915, 3, 1), (1800, 1, 1), (1812, 3, 1)]
+    p = CyclePredictor(SignalHistory(rows), {})
+    assert p.green_windows(1, 2400, 60) == [(0.0, 61.0)]
+    assert p.green_windows(1, 1805, 60) == [(1.0, 61.0)]
+
+
+def test_classes_split_certain_and_probable():
+    from drivenow.hamburg.signals import merge_classes
+    p = CyclePredictor(extended(), {1: 2}, lookback_cycles=10)
+    t = 1000 + 26 * 60 + 5
+    cls = p.classed_windows(1, t, 120)
+    assert cls == [(5.0, 30.0, "certain"), (30.0, 45.0, "probable"),
+                   (65.0, 90.0, "certain"), (90.0, 105.0, "probable")]
+    windows, sure = merge_classes(cls)
+    assert windows == [(5.0, 45.0), (65.0, 105.0)]
+    assert sure == [(5.0, 30.0), (65.0, 90.0)]
+    # Without probable stretches there is nothing apart to keep.
+    assert merge_classes([(5.0, 30.0, "certain")]) == ([(5.0, 30.0)], None)
+
+
+def test_unsure_band_is_never_green():
+    # The stretch is green one cycle out of two (p = 0.5): never counted, not even
+    # to stretch a green that is running now.
+    p = CyclePredictor(synthetic(jitter=15), {1: 2}, lookback_cycles=10)
+    for t in (1000 + 26 * 60 + 5, 1000 + 27 * 60 + 33):
+        for a, b, _ in p.classed_windows(1, t, 120):
+            for k in range(int(a), int(b)):
+                s = int((t + k - 1000) % 60)
+                assert not 35 <= s < 50, (t, a, b)
+    assert p.classed_windows(1, 1000 + 27 * 60 + 33, 120)[0] == (0.0, 2.0, "certain")
+
+
+def test_classes_use_only_the_past():
+    h = extended()
+    t = 1000 + 26 * 60 + 5
+    past = SignalHistory([(tt, c, ds) for ds in h.times for tt, c in zip(h.times[ds], h.codes[ds]) if tt <= t])
+    assert CyclePredictor(h, {1: 2}).classed_windows(1, t, 120) == CyclePredictor(past, {1: 2}).classed_windows(1, t, 120)
+
+
+def test_world_with_classes_gives_sure_windows_inside_the_windows():
+    pytest.importorskip("traci")
+    from drivenow.glosa import intersect_windows
+    from drivenow.hamburg.world import HamburgWorld
+    try:
+        w = HamburgWorld(scenario="willy-brandt", penetration=1.0, label="hh_classes", classes=True)
+    except RuntimeError as exc:
+        pytest.skip(str(exc))
+    try:
+        for _ in range(int(30 / w.dt)):
+            w.step()
+        sigs = [w._windows(e, None, w.t) for e in w.edge_ds]
+        sigs = [s for s in sigs if s is not None]
+        assert sigs
+        for s in sigs:
+            assert len(s) == 5
+            if s[4] is not None:   # the certain part lies inside the windows
+                assert intersect_windows(s[0], s[4]) == sorted(s[4])
+    finally:
+        w.close()

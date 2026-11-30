@@ -18,7 +18,7 @@ All quantities are SI: metres, seconds, m/s. Times are relative to "now".
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Callable, Iterable, List, Optional, Sequence, Tuple
 
 Window = Tuple[float, float]  # (start, end) seconds from now
@@ -272,6 +272,9 @@ class Control:
     entry_speed: float = 0.0
     certain: bool = True   # a signal whose timing is only suspected: see ``advise``
     shown_distance: Optional[float] = None  # where it really is, when ``distance`` is an equivalent
+    # When ``windows`` also include probable stretches of a forecast: the certain part
+    # alone (see ``advise``). None: every window is as sure as ``certain`` says.
+    sure_windows: Optional[Sequence[Window]] = None
 
 
 def recommend(
@@ -317,6 +320,10 @@ def advise(
     ``uncertain_drop`` below the advice without it, or coasting to its line,
     the light is left out. A wrong forecast then costs little time, and a right
     one still spares some braking.
+
+    Windows with probable stretches (``sure_windows`` set) follow the same rule,
+    but the alternative keeps the light with its certain windows only, instead of
+    leaving it out: the probable stretches may only change the advice a little.
     """
     res = _advise(controls, v0, speed_limit, profile, margins, max_signals)
     first = None
@@ -326,10 +333,17 @@ def advise(
         if c.kind == "signal":
             first = c
             break
-    if first is None or first.certain or res.kind not in ("slow", "stop"):
+    if first is None or res.kind not in ("slow", "stop"):
         return res
-    alt = advise([c for c in controls if c is not first], v0, speed_limit, profile, margins, max_signals,
-                 uncertain_drop)
+    if first.sure_windows is not None:
+        sure_only = replace(first, windows=list(first.sure_windows), sure_windows=None)
+        alt = advise([sure_only if c is first else c for c in controls], v0, speed_limit, profile, margins,
+                     max_signals, uncertain_drop)
+    elif first.certain:
+        return res
+    else:
+        alt = advise([c for c in controls if c is not first], v0, speed_limit, profile, margins, max_signals,
+                     uncertain_drop)
     if res.kind == "stop" or res.target is None or alt.target is None or res.target < alt.target - uncertain_drop:
         alt.notes.append(f"uncertain-skipped:{first.node}")
         return alt

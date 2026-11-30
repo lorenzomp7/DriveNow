@@ -38,6 +38,19 @@ WindowsFn = Callable[[str, Optional[str], float], Optional[Tuple[List[Tuple[floa
 STOPPED = 2.0  # m/s; slower than this counts as queued
 
 
+def _common_signal(a: tuple, b: tuple) -> tuple:
+    """The green two ways out share, keeping every optional item of the source tuple."""
+    get = lambda x, i, d: x[i] if len(x) > i else d
+    qs = [q for q in (get(a, 3, None), get(b, 3, None)) if q is not None]
+    sa, sb = get(a, 4, None), get(b, 4, None)
+    sure = None if sa is None and sb is None else \
+        intersect_windows(sa if sa is not None else a[0], sb if sb is not None else b[0])
+    out = (intersect_windows(a[0], b[0]), a[1], get(a, 2, True) and get(b, 2, True), min(qs) if qs else None, sure)
+    if len(a) > 5 or len(b) > 5:
+        out += (bool(get(a, 5, False)) or bool(get(b, 5, False)),)
+    return out
+
+
 @dataclass
 class NextControl:
     kind: str          # 'signal' | 'roundabout' | 'yield' | 'queue'
@@ -296,13 +309,13 @@ class Advisor:
                     for way in turn_options:
                         other = self._signal(edge.id, way, t)
                         if other is not None:
-                            sig = (intersect_windows(sig[0], other[0]), sig[1],
-                                   (sig[2] if len(sig) > 2 else True) and (other[2] if len(other) > 2 else True))
+                            sig = _common_signal(sig, other)
             if node.kind == SIGNAL:
                 first_light = False
             if sig is not None:
                 windows, group = sig[0], sig[1]
                 certain = sig[2] if len(sig) > 2 else True
+                sure = sig[4] if len(sig) > 4 else None
                 queue, earliest = (0, 0.0)
                 if k == idx:
                     queue, earliest = self._traffic_ahead(edge.id, pos, occupancy, t)
@@ -312,7 +325,8 @@ class Advisor:
                 if queue and windows and windows[0][0] <= 0:
                         # Green now, but the queue in front is still pulling away.
                         earliest = max(earliest, self.margins.startup_lost_time + queue * self.margins.queue_headway)
-                controls.append(Control("signal", dist, node.id, windows, queue, earliest, certain=certain))
+                controls.append(Control("signal", dist, node.id, windows, queue, earliest, certain=certain,
+                                        sure_windows=sure))
                 if certain:
                     signal_queues.append((dist, stopped))
                 first = first or NextControl("signal", node.id, dist, group)

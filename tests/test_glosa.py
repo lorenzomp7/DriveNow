@@ -580,3 +580,66 @@ def test_no_speeding_up_just_before_a_zebra_crossing():
     nocross = Advisor(net)
     nocross.crossings_fn = lambda e: []
     assert nocross.advise([a.id, b.id], 0, a.length - 5.0, 20 * KMH, 0.0, {})[0] == base
+
+
+# -- N°36: windows with probable stretches ---------------------------------------
+
+def _probable(windows, sure, certain=True):
+    return [Control("signal", 300.0, "L", windows=windows, certain=certain, sure_windows=sure)]
+
+
+def test_sure_windows_none_is_old_behaviour():
+    for w in ([(23, 60)], [(40, 80)], [(100, 120)]):
+        assert advise(_probable(w, None), 50 * KMH, 50 * KMH) == advise(_light(w, True), 50 * KMH, 50 * KMH)
+
+
+def test_probable_window_kept_for_a_small_change():
+    full = advise(_probable([(23, 80)], [(26, 80)]), 50 * KMH, 50 * KMH)
+    only_full = advise(_light([(23, 80)], True), 50 * KMH, 50 * KMH)
+    only_sure = advise(_light([(26, 80)], True), 50 * KMH, 50 * KMH)
+    assert full.kind == "slow" and full.target == pytest.approx(only_full.target)
+    assert abs(full.target - only_sure.target) < 10 * KMH
+    assert "uncertain:L" in full.notes
+
+
+def test_probable_window_dropped_when_it_would_make_the_car_coast():
+    # Even the probable green cannot be caught: the advice falls back to the certain
+    # windows alone (here: no green at all), never "free" as for an unknown light.
+    got = advise(_probable([(100, 120)], []), 50 * KMH, 50 * KMH)
+    ref = advise(_light([], True), 50 * KMH, 50 * KMH)
+    assert got.kind == ref.kind and got.target == pytest.approx(ref.target)
+    assert "uncertain-skipped:L" in got.notes and got.kind != "free"
+
+
+def test_probable_and_uncertain_light_still_can_be_left_out():
+    # Probable stretches on a light whose forecast is also only "uncertain" (quality
+    # between 0.5 and 0.9): the certain part decides, then the light may still be skipped.
+    got = advise(_probable([(100, 120)], [(100, 120)], certain=False), 50 * KMH, 50 * KMH)
+    assert got.kind == "free"
+
+
+def test_common_green_keeps_sure_windows():
+    from drivenow.advisor import Advisor
+    from drivenow.network import demo_city
+
+    net = demo_city()
+    ways = [n for n in net.edges["W0>J00"].next_edges if net.turn("W0>J00", n) != "t"]
+    straight = next(n for n in ways if net.turn("W0>J00", n) == "s")
+    turn = next(n for n in ways if n != straight)
+    greens = {straight: ([(0.0, 50.0)], [(0.0, 30.0)], 0.95), turn: ([(10.0, 70.0)], None, 0.8)}
+
+    def windows(edge, nxt, t):
+        if edge != "W0>J00":
+            return None
+        w, sure, q = greens.get(nxt, ([(0.0, 100.0)], None, None))
+        return w, "g", q is None or q >= 0.9, q, sure
+
+    adv = Advisor(net, windows_fn=windows)
+    adv.turns = "common"
+    c, _ = adv.controls_ahead(["W0>J00", straight], 0, 0.0, 0.0, {}, 0.0, ways)
+    assert c[0].windows == [(10.0, 50.0)]
+    assert c[0].sure_windows == [(10.0, 30.0)]   # the certain part of one way, all of the other
+    assert c[0].certain is False                 # one way's forecast is only uncertain
+    # Without any probable stretch the sure windows stay None.
+    c, _ = adv.controls_ahead(["W0>J00", turn], 0, net.edges["W0>J00"].length - 30.0, 0.0, {}, 0.0, None)
+    assert c[0].sure_windows is None and c[0].windows == [(10.0, 70.0)]

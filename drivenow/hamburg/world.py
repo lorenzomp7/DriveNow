@@ -32,7 +32,7 @@ from ..probe_reports import ProbeReports
 from ..simulation import GroupStats
 from ..sumo_world import SumoWorld
 from .detectors import LoopEmulator, place_loops, recorded_passages
-from .signals import GREEN, CyclePredictor, QualityMonitor, SignalHistory
+from .signals import GREEN, CyclePredictor, QualityMonitor, SignalHistory, merge_classes
 
 DATA = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), "data", "hamburg")
 SCENARIOS = ("gaertnerstrasse", "willy-brandt")
@@ -52,7 +52,8 @@ class HamburgWorld(ProbeReports, SumoWorld):
                  threshold: float = 0.8, scale: float = 1.0, road_events: Optional[str] = None,
                  warmup: float = 0.0, demand: str = "assumed", official_limits: bool = False,
                  crossings: bool = False, quality: bool = True, quality_certain: float = 0.9,
-                 quality_min: float = 0.5) -> None:
+                 quality_min: float = 0.5, classes: bool = False, p_certain: float = 0.95,
+                 p_probable: float = 0.5, unsure: Tuple[float, float] = (0.3, 0.7)) -> None:
         data_dir = scenario_dir(scenario)
         scen = json.load(open(os.path.join(data_dir, "scenario.json")))
         self.scenario = scenario
@@ -62,7 +63,10 @@ class HamburgWorld(ProbeReports, SumoWorld):
         lanes = json.load(open(os.path.join(data_dir, "lanes.json")))
         cycle_ds = {t["datastreams"]["primary_signal"]: t["datastreams"]["cycle_second"]
                     for t in lanes if "primary_signal" in t["datastreams"] and "cycle_second" in t["datastreams"]}
-        self.predictor = CyclePredictor(self.history, cycle_ds, threshold=threshold)
+        self.predictor = CyclePredictor(self.history, cycle_ds, threshold=threshold, p_certain=p_certain,
+                                        p_probable=p_probable, unsure=unsure)
+        # N°36: certain and probable stretches instead of one threshold (off by default).
+        self.classes = classes
         # Live quality of the forecast (not for the oracle, which is the truth).
         self.quality_monitor: Optional[QualityMonitor] = None
         if quality and forecast != "oracle":
@@ -196,7 +200,12 @@ class HamburgWorld(ProbeReports, SumoWorld):
 
     def _predict_full(self, ds: int, real: float, horizon: float):
         """(windows, sure windows or None): the forecast and, when it has probable stretches, its certain part."""
-        return self.predictor.green_windows(ds, real, horizon), None
+        if not self.classes:
+            return self.predictor.green_windows(ds, real, horizon), None
+        cls = self.predictor.classed_windows(ds, real, horizon)
+        if cls is None:
+            return None, None
+        return merge_classes(cls)
 
     def _forecast(self, ds: int, t: float):
         """(windows, quality, status, sure windows) for signal ``ds`` at simulation time ``t``."""
