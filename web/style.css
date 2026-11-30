@@ -86,6 +86,13 @@ h1 { font-size: 17px; margin: 0; letter-spacing: .2px; }
 @media (prefers-reduced-motion: reduce) { .card.flash { animation: none; } }
 .kind { margin-top: 6px; font-weight: 650; font-size: 14px; }
 .kind.go { color: var(--go); } .kind.slow { color: var(--slow); } .kind.stop { color: var(--stop); } .kind.cap { color: var(--cap); }
+.kind-row { display: flex; align-items: baseline; gap: 6px; margin-top: 6px; }
+.kind-row .kind { margin-top: 0; }
+.dir { font-weight: 750; font-size: 16px; min-width: 0; }
+.dir:empty { display: none; }
+.dir-accelera, .kind.dir-accelera, .dir-mantieni, .kind.dir-mantieni { color: var(--go); }
+.dir-rallenta, .kind.dir-rallenta { color: var(--slow); }
+.dir-aspetta, .kind.dir-aspetta { color: var(--stop); }
 .advice { margin: 10px 0 8px; font-size: 13.5px; line-height: 1.4; color: #c9d4df; min-height: 38px; }
 .facts { margin: 0; display: grid; gap: 6px; }
 .facts div { display: flex; justify-content: space-between; gap: 10px; font-size: 13px; border-top: 1px solid var(--line); padding-top: 6px; }

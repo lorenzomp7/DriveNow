@@ -10,6 +10,11 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from drivenow.network import demo_city
 from drivenow.simulation import Simulation, SimConfig
 from drivenow.server import Runner, make_handler
+from drivenow.advisor import NextControl
+from drivenow.glosa import Advice
+from drivenow.simulation import vehicle_row
+
+KMH = 1 / 3.6
 from playwright.sync_api import sync_playwright, expect
 
 
@@ -109,6 +114,72 @@ def check_autopilot():
         server.server_close()
 
 
+def _serve(runner):
+    server = ThreadingHTTPServer(('127.0.0.1', 0), make_handler(runner))
+    server.daemon_threads = True
+    runner.start()
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    return server
+
+
+def _stop(runner, server):
+    runner._stop = True
+    server.shutdown()
+    server.server_close()
+
+
+def check_direction():
+    """Punto 5: the panel says whether to speed up, keep, lift off or wait, from the car's own speed.
+
+    The stream is cut and frames are injected, so the speed of the car is the one we choose."""
+    sim = Simulation(demo_city(), SimConfig(seed=1, penetration=1.0, demand=0))
+    runner = Runner(sim, speed=0)
+    server = _serve(runner)
+    net = sim.net
+    base = sim.snapshot()
+    nc = NextControl('signal', 'J00', 120.0, 'EW', lights=[('J00', 'EW', 120.0, 'W0>J00')])
+
+    def frame(v_kmh, adv):
+        f = dict(base)
+        f['vehicles'] = [vehicle_row(net, 'x', 'W0>J00', 60.0, v_kmh * KMH, True, adv, nc) + [None]]
+        return f
+
+    slow = Advice('slow', 30 * KMH, 45 * KMH, 38 * KMH)
+    errors = []
+    try:
+        with sync_playwright() as p:
+            browser = p.chromium.launch(executable_path=os.environ.get("DRIVENOW_CHROMIUM"))
+            try:
+                page = browser.new_page(viewport={'width': 1440, 'height': 900})
+                page.on('pageerror', lambda error: errors.append(str(error)))
+                page.route('**/api/stream', lambda route: route.abort())
+                page.goto(f'http://127.0.0.1:{server.server_port}/?stale_grey=600&stale_hide=1200',
+                          wait_until='domcontentloaded')
+                expect(page.locator('#net-name')).not_to_have_text('…')
+                show = 'f => { selected = "x"; showFrame(f); }'
+                page.evaluate(show, frame(15, slow))
+                expect(page.locator('#kind')).to_have_text(re.compile(r'^Accelera fino a 38 km/h'))
+                expect(page.locator('#dir-icon')).to_have_text('↑')
+                said = page.locator('#kind').text_content() + page.locator('#advice').text_content()
+                assert 'scendi' not in said, said
+                page.evaluate(show, frame(38, slow))
+                expect(page.locator('#kind')).to_have_text('Velocità giusta')
+                page.evaluate(show, frame(50, slow))
+                expect(page.locator('#kind')).to_have_text(re.compile(r'^Alza il piede fino a 38 km/h'))
+                page.evaluate(show, frame(40, Advice('stop', None, None, None)))
+                expect(page.locator('#kind')).to_have_text(re.compile(r'^Il verde non si prende'))
+                # A standing car in a queue is never told to accelerate.
+                page.evaluate(show, frame(0, slow))
+                expect(page.locator('#kind')).not_to_contain_text('Accelera')
+                assert not errors, errors
+                print('PASS: direction of the advice (accelera / mantieni / rallenta / aspetta)')
+            finally:
+                browser.close()
+    finally:
+        _stop(runner, server)
+
+
 if __name__ == '__main__':
     main()
     check_autopilot()
+    check_direction()

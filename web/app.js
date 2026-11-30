@@ -314,7 +314,7 @@ function draw() {
 
   // What the chosen self-driving car sees: the object ahead where its sensors put it.
   const mine = vs.find((v) => v[0] === selected);
-  const seen = mine && mine[17];
+  const seen = mine && seenOf(mine);
   if (seen && seen[3] !== null) {
     const [ax, ay] = toScreen(mine[1], mine[2]);
     const [bx, by] = toScreen(seen[3], seen[4]);
@@ -375,6 +375,13 @@ function gaugePoint(v, max) {
 const NEXT_NAME = { signal: "Semaforo", roundabout: "Rotonda", yield: "Precedenza", queue: "Coda", works: "Cantiere", closure: "Strada chiusa", crossing: "Strisce pedonali" };
 const COLOR_NAME = { G: "verde", y: "giallo", r: "rosso" };
 
+// [17] is what to do with the pedal (display.advice_direction), [18] what a self-driving car
+// sees. Recordings made before the direction existed have the second at [17].
+const DIRS = ["accelera", "mantieni", "rallenta", "aspetta"];
+const dirOf = (v) => (DIRS.includes(v[17]) ? v[17] : null);
+const seenOf = (v) => (Array.isArray(v[17]) ? v[17] : v[18] || null);
+const DIR_ICON = { accelera: "↑", mantieni: "=", rallenta: "↓", aspetta: "⏱" };
+
 let lastAnnounce = { id: null, n: 0 };
 function updateHud() {
   if (!frame) return;
@@ -389,7 +396,7 @@ function updateHud() {
   lastAnnounce = { id: v[0], n: ann };
   const kind = KIND[kc] || "free";
   const tag = $("veh-tag");
-  const seen = v[17];
+  const seen = seenOf(v);
   tag.textContent = seen ? "Guida da sola" : eq ? "Segue DriveNow" : "Non segue il consiglio";
   $("sees-row").hidden = !seen;
   $("legend-seen").hidden = !seen;
@@ -410,7 +417,22 @@ function updateHud() {
   if (nk === "queue") labels.cap = Number(ng) < 8 ? "Coda ferma più avanti" : "Traffico lento più avanti";
   if (nk === "works") labels.cap = `Cantiere, limite ${ng} km/h`;
   if (nk === "closure") { labels.cap = "Strada chiusa più avanti"; labels.stop = "Strada chiusa più avanti"; }
-  const k = $("kind"); k.textContent = labels[kind]; k.className = "kind " + kind;
+  // Lights and gaps at a give-way line: say what to do with the pedal, not only the kind of advice.
+  // Never «Accelera» towards a zebra crossing or a closed road (the server already avoids it).
+  let dir = dirOf(v);
+  if (dir === "accelera" && (nk === "crossing" || nk === "closure")) dir = "mantieni";
+  const steer = dir && (nk === "signal" || giveWay) && (kind === "go" || kind === "slow" || kind === "stop");
+  const dirLabels = {
+    accelera: `Accelera fino a ${target} km/h: ${giveWay ? "arrivi quando la strada è libera" : "arrivi col verde"}`,
+    mantieni: "Velocità giusta",
+    rallenta: `Alza il piede fino a ${target} km/h`,
+    aspetta: giveWay ? "Dai precedenza" : "Il verde non si prende: lascia scorrere l'auto",
+  };
+  const k = $("kind");
+  if (steer) { k.textContent = dirLabels[dir]; k.className = "kind " + kind + " dir-" + dir; }
+  else { k.textContent = labels[kind]; k.className = "kind " + kind; }
+  const icon = $("dir-icon");
+  if (icon) { icon.textContent = steer ? DIR_ICON[dir] : ""; icon.className = "dir" + (steer ? " dir-" + dir : ""); }
 
   const node = nn ? nodes.get(nn) : null;
   const where = node ? node.name : "";
@@ -443,6 +465,14 @@ function updateHud() {
     texts[kind] = `Strisce pedonali tra ${nd} m: non accelerare, potrebbe attraversare qualcuno.`;
   if (nk === "closure" && (kind === "cap" || kind === "stop"))
     texts[kind] = `La strada è chiusa tra ${nd} m: alza il piede e lascia scorrere l'auto fino a fermarti prima della chiusura.`;
+  if (steer && dir === "accelera")
+    texts[kind] = giveWay
+      ? `Quando la strada davanti è libera sali a circa ${target} km/h (tra ${lo} e ${hi}): arrivi all'incrocio quando la strada principale è libera, senza fermarti.`
+      : `Quando la strada davanti è libera sali a circa ${target} km/h. Tra ${lo} e ${hi} km/h arrivi al semaforo col verde, senza frenare.`;
+  else if (steer && dir === "mantieni" && kind === "slow")
+    texts[kind] = giveWay
+      ? `Tieni questa velocità: tra ${lo} e ${hi} km/h arrivi all'incrocio quando la strada principale è libera.`
+      : `Tieni questa velocità: tra ${lo} e ${hi} km/h arrivi al semaforo col verde, senza frenare.`;
   $("advice").textContent = texts[kind];
   $("band").textContent = lo !== null && hi !== null ? `${lo}–${hi} km/h` : hi !== null ? `fino a ${hi} km/h` : "nessuna";
   $("speed").textContent = `${speed} km/h · limite ${limit}`;

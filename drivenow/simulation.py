@@ -29,7 +29,7 @@ from typing import Dict, List, Optional, Tuple
 from . import autopilot as ap
 from .advisor import Advisor, NextControl, Occupancy
 from .perception import Perception, Seen
-from .display import AdviceDisplay
+from .display import AdviceDisplay, advice_direction
 from .profile_learner import ProfileLearner
 from .glosa import Advice
 from .network import BORDER, PRIORITY, ROUNDABOUT, SIGNAL, Network
@@ -784,6 +784,9 @@ def vehicle_row(net: Network, vid, edge: str, pos: float, v: float, equipped: bo
     row.append(announcements)  # grows by one at each announcement (a chime or a voice could follow it)
     # The next lights on the route: [node, group, distance, approach edge], nearest first.
     row.append([] if nxt is None else [[n, g, round(d), e] for n, g, d, e in nxt.lights])
+    # [17]: what to do with the pedal (display.advice_direction): 'accelera', 'mantieni',
+    # 'rallenta', 'aspetta' or None.
+    row.append(advice_direction(v, advice, control=None if nxt is None else nxt.kind))
     return row
 
 
@@ -828,7 +831,7 @@ def snapshot(net: Network, t: float, vehicles: List[Vehicle], stats: Dict[bool, 
     for v in vehicles:
         row = vehicle_row(net, v.id, v.edge, v.pos, v.v, v.equipped, v.shown or v.advice, v.next_control,
                           announcements=v.display.announcements)
-        row.append(seen_row(net, v))  # [17]: what a self-driving car sees, or None
+        row.append(seen_row(net, v))  # [18]: what a self-driving car sees, or None
         rows.append(row)
     return {
         "t": round(t, 1),

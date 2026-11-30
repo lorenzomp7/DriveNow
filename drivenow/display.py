@@ -97,3 +97,40 @@ class AdviceDisplay:
 
 def _kmh(v: Optional[float]) -> Optional[int]:
     return None if v is None else round(v * 3.6)
+
+
+# What the driver should do with the pedal, compared with the advice (punto 5).
+# FLO in Utrecht shows four symbols (faster, slower, right speed, you will wait);
+# the label of the panel used to depend only on Advice.kind, so a car below the
+# band was told to «scendi» to a speed it had not reached yet.
+DIRECTIONS = ("accelera", "mantieni", "rallenta", "aspetta")
+STANDING = 1.0  # m/s: slower than this the car is standing (queue, start-up)
+_NEVER_FASTER = ("crossing", "closure")
+
+
+def advice_direction(v: Optional[float], adv: Optional[Advice], tolerance: float = 3 * KMH,
+                     tolerance_up: float = 1 * KMH, control: Optional[str] = None) -> Optional[str]:
+    """'accelera' | 'mantieni' | 'rallenta' | 'aspetta', or None when nothing sensible can be said.
+
+    ``v`` and the band are in m/s. ``tolerance`` (tolleranza, default 3 km/h) is how far
+    below ``adv.low`` the car may be and still «keep its speed»; ``tolerance_up`` (1 km/h)
+    is the same above ``adv.high``, smaller on purpose: above the band the car reaches
+    the line before the green, and only the 1 s margin covers that.
+
+    - ``stop``: 'aspetta' (no speed takes the green), whatever the speed.
+    - A standing car (v < 1 m/s) is never told to accelerate: it is waiting in a queue
+      or starting up, and the car ahead decides. None: the panel keeps its usual text.
+    - No lower bound (free, cap): never 'accelera'.
+    - Towards a zebra crossing or a closed road (``control``): never 'accelera'.
+    """
+    if adv is None or v is None:
+        return None
+    if adv.kind == "stop":
+        return "aspetta"
+    if adv.low is not None and v < adv.low - tolerance:
+        if v < STANDING:
+            return None
+        return "mantieni" if control in _NEVER_FASTER else "accelera"
+    if adv.high is not None and v > adv.high + tolerance_up:
+        return "rallenta"
+    return "mantieni"
