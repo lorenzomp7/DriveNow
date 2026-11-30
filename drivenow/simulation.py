@@ -23,8 +23,9 @@ from __future__ import annotations
 
 import math
 import random
+from collections import deque
 from dataclasses import dataclass, field
-from typing import Dict, List, Optional, Tuple
+from typing import Deque, Dict, List, Optional, Tuple
 
 from . import autopilot as ap
 from .advisor import Advisor, NextControl, Occupancy
@@ -120,10 +121,17 @@ class Vehicle:
     yield_fails: int = 0             # entered a give-way junction less than 2 s before a main-road car
     _last_gap: float = 0.0
     _phantom_on: bool = False
+    # When the car asked to enter the network (generated, or SUMO's scheduled departure). It can
+    # be earlier than t_start when the entry was blocked: the car waited outside. None: t_start.
+    t_request: Optional[float] = None
 
     @property
     def edge(self) -> str:
         return self.route[self.idx]
+
+    @property
+    def requested(self) -> float:
+        return self.t_start if self.t_request is None else self.t_request
 
     def followed(self, shown: bool) -> Optional[Advice]:
         """The advice the driver acts on: what is shown, or the raw computed one."""
@@ -189,10 +197,19 @@ class GroupStats:
     pedestrian_hits: int = 0
     pedestrian_no_chance: int = 0
     yield_fails: int = 0
+    # Piano N°6 ("ogni auto conta"): travel_time counts from the request to enter, so the wait at
+    # a blocked entry is in it; travel_time_on_road from entering the network (the old meaning).
+    travel_time_on_road: float = 0.0
+    insertion_delay: float = 0.0
+    unfinished: int = 0           # cars still in the network, or never let in, when counting ended
+    unfinished_waiting: int = 0   # ...of which never let in
+    unfinished_time: float = 0.0  # s from their request to the end
 
     def add(self, v: Vehicle, t: float) -> None:
         self.trips += 1
-        self.travel_time += t - v.t_start
+        self.travel_time += t - v.requested
+        self.travel_time_on_road += t - v.t_start
+        self.insertion_delay += v.t_start - v.requested
         self.stops += v.stops
         self.brake_events += v.brake_events
         self.brake_energy += v.brake_energy
@@ -206,11 +223,27 @@ class GroupStats:
                   "pedestrian_hits", "pedestrian_no_chance", "yield_fails"):
             setattr(self, k, getattr(self, k) + getattr(v, k))
 
+    def add_unfinished(self, v: Vehicle, t: float, entered: bool) -> None:
+        """A car that had not finished when counting ended: on the road, or still waiting to enter.
+        Only counted and timed; its stops and energy so far are not in the per-trip figures."""
+        self.unfinished += 1
+        self.unfinished_waiting += 0 if entered else 1
+        self.unfinished_time += t - v.requested
+
     def summary(self) -> Dict[str, float]:
         n = max(self.trips, 1)
+        total = self.trips + self.unfinished
         return {
             "trips": self.trips,
+            "vehicles_total": total,
+            "unfinished": self.unfinished,
+            "unfinished_waiting": self.unfinished_waiting,
             "travel_time": round(self.travel_time / n, 1),
+            "travel_time_on_road": round(self.travel_time_on_road / n, 1),
+            "insertion_delay": round(self.insertion_delay / n, 1),
+            "unfinished_time": round(self.unfinished_time / self.unfinished, 1) if self.unfinished else None,
+            # A lower bound of the mean over every car: the unfinished ones count only their time so far.
+            "travel_time_all": round((self.travel_time + self.unfinished_time) / total, 1) if total else 0.0,
             "stops": round(self.stops / n, 2),
             "brake_events": round(self.brake_events / n, 2),
             "brake_energy_kj": round(self.brake_energy / n / 1000, 1),
@@ -249,6 +282,11 @@ class SimConfig:
     parked_for: Tuple[float, float] = (15.0, 40.0)  # ...for this long (s)
     pedestrians: float = 0.0        # people per hour at each zebra crossing (one mid-street, streets > 150 m)
     careless: float = 0.05          # share of them who step in without looking, whatever the traffic
+    # Piano N°6: a car generated while its entry is blocked waits outside (and its wait counts)
+    # instead of being dropped. False: the old way, cars dropped (for older numbers).
+    entry_queue: bool = True
+    entry_queue_max: Optional[int] = None   # cars per entry; beyond, dropped and counted in ``rejected``
+    generate_until: Optional[float] = None  # s: no new cars from then on
 
 
 class Simulation:
@@ -265,6 +303,11 @@ class Simulation:
         self.node_busy: Dict[str, float] = {}
         self.stats = {True: GroupStats(), False: GroupStats()}
         self._entries = net.entry_edges()
+        self.queues: Dict[str, Deque[Vehicle]] = {e: deque() for e in self._entries}
+        self.generated = 0      # cars generated (with entry_queue; the old way counts only those let in)
+        self.rejected = 0       # dropped because an entry queue was full
+        self.generate_until = config.generate_until
+        self._closed = False
         self._perc_rng = random.Random(config.seed * 7919 + 11)
         self.autopilot_cfg = ap.AutopilotConfig()
         self.crossings: List[Crossing] = []
@@ -725,7 +768,45 @@ class Simulation:
         return a
 
     def _spawn(self, by_edge: Dict[str, List[Vehicle]]) -> None:
+        if not self.cfg.entry_queue:
+            self._spawn_dropping(by_edge)
+            return
         p = self.cfg.demand / 3600.0 * self.cfg.dt
+        generate = self.generate_until is None or self.t < self.generate_until - 1e-9
+        for e in self._entries:
+            queue = self.queues[e]
+            if generate and self.rng.random() < p:
+                route = self.net.random_route(e, self.rng)
+                # Routes that end inside the network are not driven (none in the demo town).
+                if self.net.nodes[self.net.edges[route[-1]].to_node].kind == BORDER:
+                    veh = Vehicle(self._next_id, route, self.rng.random() < self.cfg.penetration, self.t,
+                                  t_request=self.t)
+                    self._next_id += 1
+                    if self.cfg.entry_queue_max is not None and len(queue) >= self.cfg.entry_queue_max:
+                        self.rejected += 1
+                    else:
+                        queue.append(veh)
+                        self.generated += 1
+            if not queue:
+                continue
+            on_edge = by_edge.get(e, [])
+            if on_edge and on_edge[0].pos < VEH_LENGTH + IDM_S0 + 6:
+                continue          # the entry is blocked: the car keeps waiting outside
+            veh = queue.popleft()
+            edge = self.net.edges[e]
+            v0 = edge.speed * 0.85
+            if on_edge:
+                v0 = min(v0, on_edge[0].v + 1.0)
+            veh.t_start, veh.v = self.t, v0
+            if veh.equipped and self.cfg.autopilot:
+                veh.perception = Perception(self._perc_rng, self.cfg.sensors, self.cfg.weather, self.cfg.ghost_per_km)
+            self.vehicles.append(veh)
+
+    def _spawn_dropping(self, by_edge: Dict[str, List[Vehicle]]) -> None:
+        """The old way (before Piano N°6): a car whose entry is blocked is not generated at all."""
+        p = self.cfg.demand / 3600.0 * self.cfg.dt
+        if self.generate_until is not None and self.t >= self.generate_until - 1e-9:
+            return
         for e in self._entries:
             if self.rng.random() >= p:
                 continue
@@ -743,7 +824,32 @@ class Simulation:
             if veh.equipped and self.cfg.autopilot:
                 veh.perception = Perception(self._perc_rng, self.cfg.sensors, self.cfg.weather, self.cfg.ghost_per_km)
             self._next_id += 1
+            self.generated += 1
             self.vehicles.append(veh)
+
+    def finish(self) -> None:
+        """End of counting: every car still on the road or waiting to enter is counted as unfinished.
+        Only once; double-parked cars stay out of every count, as their trips do."""
+        if self._closed:
+            return
+        self._closed = True
+        for veh in self.vehicles:
+            if veh.parked_until is None:
+                self.stats[veh.equipped].add_unfinished(veh, self.t, entered=True)
+        for queue in self.queues.values():
+            for veh in queue:
+                self.stats[veh.equipped].add_unfinished(veh, self.t, entered=False)
+
+    def run_until_empty(self, max_seconds: float = 1800.0) -> None:
+        """Stop generating (if not already) and run until every car has left, for at most
+        ``max_seconds``; then count what is left (``finish``)."""
+        if self.generate_until is None:
+            self.generate_until = self.t
+        t_end = self.t + max_seconds
+        while self.t < t_end - 1e-9 and (any(v.parked_until is None for v in self.vehicles)
+                                         or any(self.queues.values())):
+            self.step()
+        self.finish()
 
     def run(self, seconds: float) -> None:
         for _ in range(int(seconds / self.cfg.dt)):
@@ -753,6 +859,7 @@ class Simulation:
 
     def snapshot(self) -> Dict:
         snap = snapshot(self.net, self.t, self.vehicles, self.stats)
+        snap["stats"]["queued"] = sum(len(q) for q in self.queues.values())
         if self.crossings:
             # Zebra crossings: [x, y, heading, 0 nobody / 1 waiting on the kerb / 2 in the lane]
             code = {None: 0, "waiting": 1, "crossing": 2}
