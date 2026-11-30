@@ -363,3 +363,72 @@ def test_world_with_classes_gives_sure_windows_inside_the_windows():
                 assert intersect_windows(s[0], s[4]) == sorted(s[4])
     finally:
         w.close()
+
+
+# -- N°3: forecast from the group of similar cycles -------------------------------
+
+def programmes(pattern="AAB", cycles=30, C=60, A=(10, 30), B=(10, 55)):
+    rows = []
+    for k in range(cycles):
+        t0 = 1000 + k * C
+        g0, g1 = A if pattern[k % len(pattern)] == "A" else B
+        rows += [(t0, 0, 2), (t0 + g0, 3, 1), (t0 + g1, 2, 1), (t0 + g1 + 3, 1, 1)]
+    return SignalHistory(rows)
+
+
+def test_cluster_method_is_checked():
+    with pytest.raises(ValueError):
+        CyclePredictor(synthetic(), {1: 2}, method="magic")
+
+
+def test_cluster_picks_the_running_programme():
+    h = programmes("AAB")
+    tB = 1000 + 26 * 60 + 35          # cycle 26 runs programme B (26 % 3 == 2), 35 s in
+    cl = CyclePredictor(h, {1: 2}, method="cluster")
+    pr = CyclePredictor(h, {1: 2}, method="profile")
+    assert cl.green_windows(1, tB, 120)[0] == pytest.approx((0, 20))
+    assert pr.green_windows(1, tB, 120)[0][1] <= 1
+    tA = 1000 + 24 * 60 + 32          # cycle 24 runs programme A, already amber
+    w = cl.green_windows(1, tA, 120)
+    assert w[0][0] == pytest.approx(38)   # red until the next cycle's green
+
+
+def test_cluster_next_cycle_uses_largest_or_profile():
+    h = programmes("ABB")                 # B is the larger group, but only 2/3 of the cycles
+    t = 1000 + 24 * 60 + 5                # cycle 24 is A (24 % 3 == 0)
+    largest = CyclePredictor(h, {1: 2}, method="cluster", cluster_later="largest").green_windows(1, t, 120)
+    profile = CyclePredictor(h, {1: 2}, method="cluster", cluster_later="profile").green_windows(1, t, 120)
+    nxt = lambda w: next(b for a, b in w if a > 55)
+    assert nxt(largest) == pytest.approx(55 + 55)     # next cycle: B's long green
+    assert nxt(profile) == pytest.approx(55 + 30)     # next cycle: only the green every cycle shares
+    with pytest.raises(ValueError):
+        CyclePredictor(h, {1: 2}, method="cluster", cluster_later="magic")
+
+
+def test_cluster_equals_profile_for_a_fixed_cycle():
+    h = synthetic()
+    for t in (1000 + 25 * 60 + 5, 1000 + 26 * 60 + 20, 1000 + 26 * 60 + 33):
+        assert CyclePredictor(h, {1: 2}, method="cluster").green_windows(1, t, 120) == \
+            CyclePredictor(h, {1: 2}).green_windows(1, t, 120)
+
+
+def test_cluster_uses_only_the_past():
+    h = programmes("AAB")
+    for t in (1000 + 26 * 60 + 35, 1000 + 24 * 60 + 32):
+        past = SignalHistory([(tt, c, ds) for ds in h.times for tt, c in zip(h.times[ds], h.codes[ds]) if tt <= t])
+        for classes in (False, True):
+            full = CyclePredictor(h, {1: 2}, method="cluster")
+            trunc = CyclePredictor(past, {1: 2}, method="cluster")
+            if classes:
+                assert full.classed_windows(1, t, 120) == trunc.classed_windows(1, t, 120)
+            else:
+                assert full.green_windows(1, t, 120) == trunc.green_windows(1, t, 120)
+
+
+def test_no_forecast_before_the_signal_has_any_record():
+    # The cycle stream runs, but the signal itself first reports only later: before that
+    # nothing is known about it, which is not the same as "never green".
+    h = synthetic()
+    rows = [(t, c, ds) for ds in h.times for t, c in zip(h.times[ds], h.codes[ds]) if ds == 2 or t >= 1000 + 20 * 60]
+    p = CyclePredictor(SignalHistory(rows), {1: 2})
+    assert p.green_windows(1, 1000 + 10 * 60 + 5, 120) is None

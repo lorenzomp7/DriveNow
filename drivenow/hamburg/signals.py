@@ -15,6 +15,13 @@ a second is "certain" green from ``p_certain`` (0.95) on, "probable" from
 ``p_probable`` (0.5) on, but never green inside the ``unsure`` band (0.3-0.7),
 where the forecast is too uncertain to count, as in trafficpilot.
 
+With ``method="cluster"`` (N°3) the past cycles are grouped by similarity, as
+PrioBike's predictor does: two cycles belong together when their green differs
+in fewer than ``cluster_dist`` seconds. The seconds already observed of the
+running cycle pick the closest group, and its green share forecasts the rest of
+the cycle; later cycles use the largest group (``cluster_later="largest"``) or
+the plain profile (``"profile"``).
+
 ``QualityMonitor`` measures live how often the forecast is right (N°2).
 """
 
@@ -115,7 +122,16 @@ class CyclePredictor:
 
     def __init__(self, history: SignalHistory, cycle_ds: Dict[int, int], lookback_cycles: int = 20,
                  threshold: float = 0.8, window: float = 1800.0, p_certain: float = 0.95,
-                 p_probable: float = 0.5, unsure: Tuple[float, float] = (0.3, 0.7)) -> None:
+                 p_probable: float = 0.5, unsure: Tuple[float, float] = (0.3, 0.7),
+                 method: str = "profile", cluster_dist: int = 20, cluster_min: int = 1,
+                 cluster_later: str = "profile") -> None:
+        if method not in ("profile", "cluster"):
+            raise ValueError("method: profile or cluster")
+        if cluster_later not in ("largest", "profile"):
+            raise ValueError("cluster_later: largest or profile")
+        self.method, self.cluster_dist, self.cluster_min, self.cluster_later = \
+            method, cluster_dist, cluster_min, cluster_later
+        self._ccache: Dict[Tuple[int, int, str], List[Tuple[int, List[float], int]]] = {}
         self.h = history
         self.cycle_ds = cycle_ds          # signal datastream -> its cycle-second datastream
         self.lookback = lookback_cycles
@@ -172,8 +188,8 @@ class CyclePredictor:
     # -- how likely is green ------------------------------------------------------
 
     def profile(self, ds: int, t: float) -> Optional[Tuple[CycleInfo, List[float]]]:
-        if ds not in self.h:
-            return None
+        if ds not in self.h or self.h.times[ds][0] > t:
+            return None   # nothing recorded yet for this signal: no forecast (not "never green")
         info = self.cycle(ds, t)
         if info is None:
             return self._flat(ds, t)
@@ -181,14 +197,7 @@ class CyclePredictor:
         if key in self._cache:
             return info, self._cache[key]
         C = int(round(info.length))
-        if info.source == "feed":
-            cds = self.cycle_ds[ds]
-            resets = [tc for tc, _ in self.h.changes(cds, info.start - (self.lookback + 2) * C, info.start)]
-            # Only cycles of the current length: a different programme was running otherwise.
-            starts = [a for a, b in zip(resets, resets[1:]) if round(b - a) == C]
-        else:
-            first = self.h.times[ds][0]
-            starts = [info.start - k * C for k in range(1, self.lookback + 1) if info.start - k * C >= first]
+        starts = self._cycle_starts(ds, info)
         if not starts:
             return self._flat(ds, t)
         hits = [0] * C
@@ -201,6 +210,39 @@ class CyclePredictor:
             self._cache.clear()
         self._cache[key] = prof
         return info, prof
+
+    def _cycle_starts(self, ds: int, info: CycleInfo) -> List[float]:
+        """Starts of the recent complete cycles of the current length, all ended by ``info.start``."""
+        C = int(round(info.length))
+        if info.source == "feed":
+            cds = self.cycle_ds[ds]
+            resets = [tc for tc, _ in self.h.changes(cds, info.start - (self.lookback + 2) * C, info.start)]
+            # Only cycles of the current length: a different programme was running otherwise.
+            return [a for a, b in zip(resets, resets[1:]) if round(b - a) == C]
+        first = self.h.times[ds][0]
+        return [info.start - k * C for k in range(1, self.lookback + 1) if info.start - k * C >= first]
+
+    def _clusters(self, ds: int, info: CycleInfo) -> List[Tuple[int, List[float], int]]:
+        """Groups of similar past cycles: (size, green share per second, order; 0 = most recent)."""
+        key = (ds, int(info.start), info.source)
+        if key in self._ccache:
+            return self._ccache[key]
+        C = int(round(info.length))
+        vectors = [[self.h.code_at(ds, a + s + 0.5) in GREEN for s in range(C)]
+                   for a in sorted(self._cycle_starts(ds, info), reverse=True)]
+        groups: List[Tuple[List[bool], List[List[bool]]]] = []   # (lead = most recent member, members)
+        for v in vectors:
+            for lead, members in groups:
+                if sum(x != y for x, y in zip(lead, v)) < self.cluster_dist:
+                    members.append(v)
+                    break
+            else:
+                groups.append((v, [v]))
+        out = [(len(m), [sum(col) / len(m) for col in zip(*m)], i) for i, (_, m) in enumerate(groups)]
+        if len(self._ccache) > 5000:
+            self._ccache.clear()
+        self._ccache[key] = out
+        return out
 
     def _flat(self, ds: int, t: float) -> Optional[Tuple[CycleInfo, List[float]]]:
         """No cycle: the share of the recent past the signal was green."""
@@ -252,8 +294,23 @@ class CyclePredictor:
             return None
         info, prof = got
         C = len(prof)
-        probs = [prof[int((t + k - info.start) % C)] for k in range(int(horizon) + 1)]
-        return probs, self.h.code_at(ds, t) in GREEN
+        now_green = self.h.code_at(ds, t) in GREEN
+        groups = self._clusters(ds, info) if self.method == "cluster" and info.source != "flat" else []
+        if not groups:
+            return [prof[int((t + k - info.start) % C)] for k in range(int(horizon) + 1)], now_green
+        # The running cycle: what was seen of it so far picks the closest group.
+        nt = math.floor((t - info.start) / C)
+        cs = info.start + nt * C
+        seen = [self.h.code_at(ds, cs + s + 0.5) in GREEN for s in range(min(C, int(t - cs)))]
+        eligible = [g for g in groups if g[0] >= self.cluster_min] or groups
+        best = min(eligible, key=lambda g: (sum((g[1][s] >= 0.5) != o for s, o in enumerate(seen)), -g[0], g[2]))
+        later = max(groups, key=lambda g: (g[0], -g[2]))[1] if self.cluster_later == "largest" else prof
+        probs = []
+        for k in range(int(horizon) + 1):
+            x = t + k - info.start
+            s = int(x % C)
+            probs.append(best[1][s] if math.floor(x / C) == nt else later[s])
+        return probs, now_green
 
     def classed_windows(self, ds: int, t: float, horizon: float) -> Optional[List[Tuple[float, float, str]]]:
         """Green stretches (relative to ``t``) with their class, "certain" or "probable".

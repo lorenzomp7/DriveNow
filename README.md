@@ -283,6 +283,18 @@ sole finestre certe), altrimenti valgono solo le finestre certe
 (`glosa.advise`, campo `Control.sure_windows`). Di default è spento: vedi le
 misure più sotto.
 
+**Gruppi di cicli simili (punto 3).** Con `--predictor cluster` (anche nel
+server: `python -m drivenow.server --hamburg willy-brandt --predictor cluster`)
+i cicli passati vengono raggruppati come fa il previsore di PrioBike: due
+cicli stanno insieme se il loro verde differisce per meno di 20 secondi. I
+secondi già trascorsi del ciclo in corso scelgono il gruppo più vicino (a
+parità il più numeroso), e la quota di verde di quel gruppo prevede il resto
+del ciclo. Per i cicli successivi si usa il profilo di tutti i cicli
+(`--cluster-later profile`, default) oppure il gruppo più numeroso
+(`largest`). Il metodo di default resta `profile`. Un semaforo che non ha
+ancora nessun dato registrato non ha previsione (prima risultava «mai
+verde», usando di fatto il sapere che il dato sarebbe arrivato dopo).
+
 Ecco quanto la previsione indovina lo stato reale nell'ora di prova
 (Willy-Brandt-Straße):
 

@@ -53,7 +53,8 @@ class HamburgWorld(ProbeReports, SumoWorld):
                  warmup: float = 0.0, demand: str = "assumed", official_limits: bool = False,
                  crossings: bool = False, quality: bool = True, quality_certain: float = 0.9,
                  quality_min: float = 0.5, classes: bool = False, p_certain: float = 0.95,
-                 p_probable: float = 0.5, unsure: Tuple[float, float] = (0.3, 0.7)) -> None:
+                 p_probable: float = 0.5, unsure: Tuple[float, float] = (0.3, 0.7),
+                 predictor: str = "profile", cluster_later: str = "profile") -> None:
         data_dir = scenario_dir(scenario)
         scen = json.load(open(os.path.join(data_dir, "scenario.json")))
         self.scenario = scenario
@@ -64,7 +65,8 @@ class HamburgWorld(ProbeReports, SumoWorld):
         cycle_ds = {t["datastreams"]["primary_signal"]: t["datastreams"]["cycle_second"]
                     for t in lanes if "primary_signal" in t["datastreams"] and "cycle_second" in t["datastreams"]}
         self.predictor = CyclePredictor(self.history, cycle_ds, threshold=threshold, p_certain=p_certain,
-                                        p_probable=p_probable, unsure=unsure)
+                                        p_probable=p_probable, unsure=unsure, method=predictor,
+                                        cluster_later=cluster_later)
         # N°36: certain and probable stretches instead of one threshold (off by default).
         self.classes = classes
         # Live quality of the forecast (not for the oracle, which is the truth).
