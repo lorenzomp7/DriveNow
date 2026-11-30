@@ -38,7 +38,17 @@ Poi apri <http://localhost:8000>. La mappa si aggiorna 5 volte al secondo:
   pulsante "Solo il suo percorso" li mostra di nuovo tutti;
 - **il pannello "Il tuo veicolo"** segue un'auto e le dà il consiglio come lo
   vedrebbe un guidatore: velocità consigliata, fascia, prossimo incrocio,
-  conto alla rovescia del semaforo e, alla voce "Poi", il semaforo dopo;
+  conto alla rovescia del semaforo e, alla voce "Poi", il semaforo dopo.
+  Davanti a un semaforo (o a una precedenza) dice cosa fare con il pedale,
+  confrontando la velocità dell'auto con la fascia: «↑ Accelera fino a 38 km/h:
+  arrivi col verde», «= Velocità giusta», «↓ Alza il piede fino a 31 km/h» o
+  «⏱ Il verde non si prende: lascia scorrere l'auto». A un'auto ferma in coda,
+  vicino alle strisce pedonali o a una strada chiusa non dice mai «Accelera».
+  Se i dati dal server si interrompono, dopo 2 s il pannello diventa grigio
+  («Collegamento perso») e dopo 5 s il consiglio sparisce, anche dalla mappa,
+  finché non torna il collegamento (soglie impostabili con
+  `?stale_grey=2&stale_hide=5`). Il server manda un frame almeno ogni secondo,
+  anche a simulazione ferma, così una pausa non sembra un collegamento perso;
 - **il confronto** misura, sui viaggi completati, fermate, frenate, energia
   buttata nei freni e tempo di viaggio delle auto che seguono il consiglio
   rispetto a quelle che non lo seguono.
@@ -1756,7 +1766,11 @@ regole del progetto. Vedi la [guida](docs/agent-skills.md).
 Il [ponte SUMO per LibSignal](docs/libsignal.md) legge i veicoli dal suo mondo
 simulato e può applicare i consigli DriveNow mentre LibSignal controlla i
 semafori. Include una verifica eseguibile con il sorgente upstream reale;
-le finestre di verde possono essere fornite dal controllore o stimate dagli stati già osservati con `learn_signals=True`.
+le finestre di verde possono essere fornite dal controllore, stimate dagli stati già osservati con `learn_signals=True`
+o, per un agente che rispetta regole note (verde minimo e massimo, decisioni, giallo), ricavate da quelle regole con
+`timing=AgentTiming(...)`: per default finestre certe più probabili, con lo stato letto dai colori perché LibSignal usa un
+proprio programma semaforico. La prova con un agente a regole (`tools/libsignal_smoke.py --committed`) non ha trovato
+nessun verde promesso falso.
 
 ## Confronto previsioni con Darts
 

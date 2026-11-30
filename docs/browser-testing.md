@@ -13,9 +13,24 @@ in formato desktop e telefono e verifica connessione live, avanzamento del tempo
 consiglio al veicolo, cambio veicolo, inseguimento, zoom e invio/applicazione dei
 parametri della simulazione. Una seconda pagina avvia la guida autonoma
 (`--autopilot`, telecamera + radar, nebbia) e verifica che il pannello dica
-"Guida da sola" e mostri cosa vedono i sensori. Non richiede SUMO. Con un
-Chromium già installato altrove, `DRIVENOW_CHROMIUM=/percorso/chrome` lo usa
-al posto di quello scaricato da Playwright. Il workflow `Browser checks`
+"Guida da sola" e mostri cosa vedono i sensori. Altre due prove:
+
+- **direzione del consiglio** (punto 5): il flusso dal server viene interrotto e
+  la pagina riceve frame costruiti in Python, con la velocità dell'auto scelta.
+  Sotto la fascia il titolo deve essere «Accelera fino a 38 km/h…» e nessun testo
+  deve dire «scendi»; poi «Velocità giusta», «Alza il piede fino a…», «Il verde
+  non si prende…»; ferma in coda, mai «Accelera»;
+- **consiglio scaduto** (punto 50): la prova tiene il lock del server, che smette
+  di produrre frame; dopo almeno 1,5 s il pannello deve essere grigio con
+  «Collegamento perso», dopo almeno 4,5 s il consiglio nascosto
+  (`data-reason="stale"`, velocità «—»); rilasciato il lock, tutto torna normale.
+  Le soglie della pagina si cambiano con `?stale_grey=…&stale_hide=…` (secondi).
+
+Non richiede SUMO. Con un Chromium già installato altrove,
+`DRIVENOW_CHROMIUM=/percorso/chrome` lo usa al posto di quello scaricato da
+Playwright: nelle sessioni cloud di Claude Code c'è `/usr/bin/google-chrome`
+(`DRIVENOW_CHROMIUM=/usr/bin/google-chrome python3 tests/browser/check_ui.py`),
+con il Playwright già installato nel sistema. Il workflow `Browser checks`
 esegue anche i test Python su push a `main_claude` e sulle pull request.
 Queste verifiche non certificano la correttezza fisica del modello né la resa
 visiva di ogni elemento del canvas; i test Python coprono il motore separatamente.
