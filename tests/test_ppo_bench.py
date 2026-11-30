@@ -95,3 +95,24 @@ def test_agent_state_has_the_repository_layout():
         assert all(s[4] in (0.0, 1.0, 2.0, 3.0) for s in state.values())
     finally:
         w.close()
+
+
+def test_colours_alone_never_promise_a_false_green_in_sumo():
+    """Punto 59: the state read from the colours (as with LibSignal, whose phase index means
+    nothing) gives certain windows that are always green, under the same agent and rules."""
+    w = _world("certain", "bench_test_colours")
+    try:
+        colours = CommittedSignalSource(w.conn, w.net_path, w.timing, mode="certain", record=True,
+                                        state_from="colors")
+        false_green = 0.0
+        for _ in range(int(300 / w.dt)):
+            w.step()
+            colours.observe(w.t)
+            for key in list(colours.movements):
+                colours(key[0], key[1], w.t)
+            if colours.check(w.t, tolerance=w.dt / 2):
+                false_green += w.dt
+        assert colours.certain_given > 100
+        assert false_green == 0.0
+    finally:
+        w.close()

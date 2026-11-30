@@ -17,6 +17,17 @@ seconds; windows are relative to ``now``, like every ``windows_fn`` of the Advis
 ``committed_windows`` is the pure function. ``CommittedSignalSource`` applies it to a
 SUMO grid through a TraCI connection (two green phases, each followed by its yellow, as in
 the repository's grids) and is a ``windows_fn`` for the Advisor or LibSignalAdvisor.
+
+It reads the present state in one of two ways (``state_from``):
+
+* ``"program"``: phase index and elapsed time of the program in the network file. Right
+  when the agent drives that program with setPhase/setPhaseDuration (tools/ppo_bench.py).
+* ``"colors"``: only the colours shown (``getRedYellowGreenState``), observed with
+  ``observe(t)`` at every step. Needed with LibSignal, which installs its own program
+  (``<id>_rl``, greens first and yellows after) and calls setPhase at every step, so the
+  phase index and the elapsed time of the XML mean nothing. A change seen between two
+  observations happened somewhere in between: the certain windows are those that hold for
+  both ends of that interval. Until a change has been seen the source abstains (None).
 """
 
 from __future__ import annotations
@@ -134,6 +145,17 @@ class _Movement:
     yellow: int      # its yellow, after that green
     other: int       # the conflicting green
     other_yellow: int
+    other_links: Tuple[int, ...] = ()   # links green in the conflicting green (state from the colours)
+
+
+def _intersect(a: Sequence[Window], b: Sequence[Window]) -> List[Window]:
+    out = []
+    for s1, e1 in a:
+        for s2, e2 in b:
+            s, e = max(s1, s2), min(e1, e2)
+            if e > s + EPS:
+                out.append((s, e))
+    return out
 
 
 class CommittedSignalSource:
@@ -149,10 +171,16 @@ class CommittedSignalSource:
     """
 
     def __init__(self, conn, net_path: str, timing: AgentTiming, mode: str = "committed",
-                 horizon: float = 180.0, record: bool = False) -> None:
+                 horizon: float = 180.0, record: bool = False, state_from: str = "program") -> None:
         if mode not in ("certain", "committed"):
             raise ValueError("mode is 'certain' or 'committed'")
+        if state_from not in ("program", "colors"):
+            raise ValueError("state_from is 'program' or 'colors'")
         self.conn, self.timing, self.mode, self.horizon = conn, timing, mode, horizon
+        self.state_from = state_from
+        # colours: movement key -> (state or None, change seen after, change seen at or before)
+        self._seen: Dict[Tuple[str, Optional[str]], Tuple[Optional[str], Optional[float], Optional[float]]] = {}
+        self._observed_at: Optional[float] = None
         self.movements: Dict[Tuple[str, Optional[str]], _Movement] = _movements(net_path)
         self.record = record
         self.promised: Dict[Tuple[str, Optional[str]], List[Window]] = {}
@@ -160,7 +188,28 @@ class CommittedSignalSource:
         self._cache_t: Optional[float] = None
         self.calls = self.certain_given = self.likely_given = 0
 
+    def observe(self, now: float) -> None:
+        """Read the colours shown now (``state_from="colors"``; a no-op otherwise).
+        Call once per simulation step, after the step."""
+        if self.state_from != "colors":
+            return
+        if self._observed_at is not None and now <= self._observed_at + EPS:
+            raise ValueError("observations must advance in time; recreate the source after a reset")
+        states: Dict[str, str] = {}
+        for key, m in self.movements.items():
+            if m.tl not in states:
+                states[m.tl] = self.conn.trafficlight.getRedYellowGreenState(m.tl)
+            st = _colour_state(states[m.tl], m)
+            old = self._seen.get(key)
+            if old is None:
+                self._seen[key] = (st, None, None)          # no change seen yet: since unknown
+            elif old[0] != st:
+                self._seen[key] = (st, self._observed_at, now)
+        self._observed_at = now
+
     def state(self, m: _Movement, now: float) -> Tuple[str, float]:
+        if self.state_from == "colors":
+            raise ValueError("with state_from='colors' use windows(): the start is an interval")
         tl = self.conn.trafficlight
         phase = tl.getPhase(m.tl)
         elapsed = tl.getPhaseDuration(m.tl) - (tl.getNextSwitch(m.tl) - now)
@@ -174,6 +223,14 @@ class CommittedSignalSource:
         m = self.movements.get((edge, next_edge)) or self.movements.get((edge, None))
         if m is None:
             return None
+        if self.state_from == "colors":
+            key = (edge, next_edge) if (edge, next_edge) in self.movements else (edge, None)
+            st, lo, hi = self._seen.get(key, (None, None, None))
+            if st is None or lo is None or self._observed_at is None or now + EPS < self._observed_at:
+                return None      # unknown colours, or no change seen yet: abstain
+            a = committed_windows(st, lo, now, self.timing, self.horizon)
+            b = committed_windows(st, hi, now, self.timing, self.horizon)
+            return Committed(_intersect(a.certain, b.certain), a.likely)
         state, since = self.state(m, now)
         return committed_windows(state, since, now, self.timing, self.horizon)
 
@@ -248,5 +305,20 @@ def _movements(net_path: str) -> Dict[Tuple[str, Optional[str]], _Movement]:
                 continue   # never green, or green in both: not a movement this source can tell
             g = greens[0]
             o = 2 - g
-            out[(frm, to)] = _Movement(tl, tuple(sorted(set(idx))), g, g + 1, o, o + 1)
+            other_links = tuple(i for i, c in enumerate(states[o]) if c in "Gg")
+            out[(frm, to)] = _Movement(tl, tuple(sorted(set(idx))), g, g + 1, o, o + 1, other_links)
     return out
+
+
+def _colour_state(state: str, m: _Movement) -> Optional[str]:
+    """The movement's situation from the colours alone, or None when they do not tell."""
+    mine = [state[i] if i < len(state) else "?" for i in m.links]
+    if all(c in "Gg" for c in mine):
+        return GREEN
+    if any(c in "yY" for c in mine):
+        return YELLOW
+    if any(c in "yY" for c in state):
+        return CONFLICT_YELLOW
+    if any(state[i] in "Gg" for i in m.other_links if i < len(state)) and all(c in "rs" for c in mine):
+        return CONFLICT_GREEN
+    return None

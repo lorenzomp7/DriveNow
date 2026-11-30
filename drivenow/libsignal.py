@@ -1,8 +1,21 @@
 """Attach DriveNow advice to LibSignal's existing SUMO World (TraCI/libsumo).
 
-The adapter never steps the simulation or controls signals. windows_fn supplies
-committed greens; learn_signals instead enables an experimental past-only
-forecast. A network file is NOT a forecast of an adaptive controller. No LibSignal or simulator package is imported by this module.
+The adapter never steps the simulation or controls signals. Three sources of green
+windows, at most one at a time:
+
+* ``timing=AgentTiming(...)``: the rules the agent keeps (minimum and maximum green,
+  decision interval, yellow). The windows they commit the agent to
+  (drivenow/committed.py) are read from the colours shown, never from LibSignal's phase
+  index: LibSignal installs its own program and calls setPhase at every step. Default
+  ``mode="committed"``: certain windows flagged certain, otherwise the likely ones
+  flagged not certain (used only for small changes, glosa.advise); ``mode="certain"``
+  gives only the certain ones. The source abstains until it has seen a change.
+* ``windows_fn``: committed greens supplied by the caller.
+* ``learn_signals``: an experimental past-only forecast.
+
+Without any of them the lights are unknown: no advice relies on them. A network file is
+NOT a forecast of an adaptive controller. No LibSignal or simulator package is imported
+by this module.
 """
 from __future__ import annotations
 
@@ -10,15 +23,19 @@ import hashlib
 import math
 
 from .advisor import Advisor
+from .committed import AgentTiming, CommittedSignalSource
 from .network import load_sumo_net
 
 
 class LibSignalAdvisor:
-    def __init__(self, world, *, windows_fn=None, penetration=0.5, seed=1, network=None, learn_signals=False):
+    def __init__(self, world, *, windows_fn=None, penetration=0.5, seed=1, network=None, learn_signals=False,
+                 timing: AgentTiming = None, mode: str = None, net_path: str = None, record=False):
         if not math.isfinite(penetration) or not 0 <= penetration <= 1:
             raise ValueError('penetration must be between 0 and 1')
-        if learn_signals and windows_fn is not None:
-            raise ValueError('Choose learned observations or explicit windows, not both')
+        if sum((bool(learn_signals), windows_fn is not None, timing is not None)) > 1:
+            raise ValueError('Choose one source of green windows: timing, learned observations or explicit windows')
+        if mode is not None and timing is None:
+            raise ValueError('mode needs the timing rules of the agent')
         self.world = world
         self.net = network if network is not None else load_sumo_net(world.net)
         self.penetration = penetration
@@ -26,6 +43,14 @@ class LibSignalAdvisor:
         # Deliberately suppress plans read from the XML. LibSignal can replace
         # their phases and durations at any time, including during reset().
         self.signal_source = ObservedSignalSource(world.eng) if learn_signals else None
+        if timing is not None:
+            path = net_path or getattr(world, 'net', None)
+            if not isinstance(path, str):
+                raise ValueError('timing needs the network file (net_path) to know the movements')
+            self.signal_source = CommittedSignalSource(world.eng, path, timing, mode=mode or 'committed',
+                                                       state_from='colors', record=record)
+        # Whatever source keeps an eye on the lights (observe) sees every step.
+        self._observer = getattr(self.signal_source or windows_fn, 'observe', None)
         self.advisor = Advisor(self.net, windows_fn=windows_fn or self.signal_source or (lambda *_: None))
         self._controlled = set()
         self._last_time = None
@@ -58,8 +83,8 @@ class LibSignalAdvisor:
         if not math.isfinite(dt) or dt <= 0:
             raise ValueError('Simulation step duration must be positive and finite')
         self._last_time = time
-        if self.signal_source is not None:
-            self.signal_source.observe(time)
+        if self._observer is not None:
+            self._observer(time)
         vehicle = engine.vehicle
         live = set(vehicle.getIDList())
         self._controlled.intersection_update(live)

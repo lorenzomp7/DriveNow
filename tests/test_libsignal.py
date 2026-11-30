@@ -121,3 +121,89 @@ def test_observed_source_learns_only_past_protected_greens():
         source.observe(t)
     got, _ = source('a','b',749)
     assert not any(a <= 0 < b for a,b in got)  # yellow is never observed as green
+
+
+# ---------------------------------------------------------------- AgentTiming: committed by default (punto 59)
+from pathlib import Path  # noqa: E402
+
+from drivenow.committed import AgentTiming, CommittedSignalSource  # noqa: E402
+from drivenow.network import load_sumo_net  # noqa: E402
+
+GRID = str(Path(__file__).resolve().parents[1] / "data/sumo/1_1_intersections.net.xml")
+NS, EW = "GGgsrrGGgsrr", "srrGGgsrrGGg"
+
+
+class Clock:
+    def __init__(self): self.t = 0.0
+    def getTime(self): return self.t
+
+
+class ColourLights:
+    def __init__(self): self.state = EW
+    def getRedYellowGreenState(self, tl): return self.state
+    def getPhase(self, tl): raise AssertionError("LibSignal's phase index must not be read")
+
+
+def agent_world():
+    net = load_sumo_net(GRID)
+    edge = "north___intersectionCenter"
+    vehicles = Vehicles([edge] + net.path_to_border(edge))
+    clock, lights = Clock(), ColourLights()
+    world = SimpleNamespace(net=GRID, interval=1,
+                            eng=SimpleNamespace(vehicle=vehicles, simulation=clock, trafficlight=lights))
+    return net, world, clock, lights
+
+
+TIMING = AgentTiming(min_green=5, max_green=30, yellow=0, decision_interval=1)
+
+
+def test_agent_timing_uses_committed_windows_read_from_the_colours():
+    net, world, clock, lights = agent_world()
+    bridge = LibSignalAdvisor(world, network=net, penetration=1, timing=TIMING)
+    src = bridge.signal_source
+    assert isinstance(src, CommittedSignalSource)
+    assert src.mode == "committed" and src.state_from == "colors"
+    seen = []
+    for t in range(1, 25):
+        clock.t = float(t)
+        if t == 3:
+            lights.state = NS          # the north approach turns green at t = 3
+        bridge.step()
+        seen.append(bridge.advisor._signal("north___intersectionCenter", None, float(t)))
+    assert seen[0] is None and seen[1] is None           # no change seen yet: abstain
+    given = [s for s in seen if s is not None]
+    assert given and all(s[0] for s in given)
+    # committed: the likely windows, flagged not certain, whenever the certain ones do not tell all
+    assert False in {s[2] for s in given}
+
+
+def test_agent_timing_certain_mode_gives_only_certain_windows():
+    net, world, clock, lights = agent_world()
+    bridge = LibSignalAdvisor(world, network=net, penetration=1, timing=TIMING, mode="certain")
+    for t in range(1, 25):
+        clock.t = float(t)
+        if t == 3:
+            lights.state = NS
+        bridge.step()
+        s = bridge.advisor._signal("north___intersectionCenter", None, float(t))
+        assert s is None or s[2] is True
+
+
+def test_agent_timing_excludes_other_sources():
+    net, world, clock, lights = agent_world()
+    with pytest.raises(ValueError):
+        LibSignalAdvisor(world, network=net, timing=TIMING, windows_fn=lambda *a: None)
+    with pytest.raises(ValueError):
+        LibSignalAdvisor(world, network=net, timing=TIMING, learn_signals=True)
+    with pytest.raises(ValueError):
+        LibSignalAdvisor(world, network=net, mode="certain")
+
+
+def test_step_observes_a_source_passed_as_windows_fn():
+    net, world, clock, lights = agent_world()
+    src = CommittedSignalSource(world.eng, GRID, TIMING, state_from="colors")
+    bridge = LibSignalAdvisor(world, network=net, penetration=1, windows_fn=src)
+    for t in (1.0, 2.0):
+        clock.t = t
+        bridge.step()
+    assert src._observed_at == 2.0

@@ -62,12 +62,47 @@ Il chiamante deve mantenere la previsione coerente con le successive azioni
 semaforiche: il solo colore attuale o l'XML non bastano per un agente adattivo.
 Questa integrazione non aggiunge un previsore di azioni RL.
 
-Per un agente che rispetta regole note (verde minimo, intervallo di decisione, giallo, verde
-massimo) le finestre certe si ricavano dallo stato presente con
-`drivenow.committed.CommittedSignalSource(world.eng, rete, AgentTiming(...), mode="certain")`,
-che rispetta questo contratto; `mode="committed"` aggiunge le finestre probabili segnate non
-certe. Funziona con programmi a due verdi (verde, giallo, verde, giallo) come le griglie di
-`data/sumo/`; misure e limiti in [ppo-semafori.md](ppo-semafori.md).
+La tupla può avere un terzo elemento, `certo` (vero se assente): una finestra con
+`certo=False` è solo probabile e il motore la usa soltanto per piccoli cambi di velocità
+(al massimo 10 km/h in meno, `glosa.advise`), mai per un consiglio di fermarsi.
+
+### Agente con regole note: `timing` (punto 59)
+
+Per un agente che rispetta regole note (verde minimo e massimo, intervallo di decisione,
+giallo) basta passarle all'adapter:
+
+```python
+from drivenow.committed import AgentTiming
+
+bridge = LibSignalAdvisor(world, timing=AgentTiming(min_green=5, max_green=30, yellow=0,
+                                                    decision_interval=world.interval),
+                          penetration=0.5, seed=1)
+```
+
+- **Default `mode="committed"`**: finestre certe segnate certe quando dicono tutto; altrimenti
+  le finestre probabili (l'agente tiene il verde fino al massimo, o cambia appena può),
+  segnate non certe. Con le sole finestre certe il PPO faceva rallentare per luci che
+  restavano verdi (+22,3 % fermate, +9,4 % tempo; [ppo-semafori.md](ppo-semafori.md)).
+- **`mode="certain"`**: solo le finestre certe, come il contratto sopra.
+- **Stato letto dai colori**, mai dall'indice di fase: LibSignal installa un proprio
+  programma (`<id>_rl`, prima i verdi e poi i gialli) e chiama `setPhase` a ogni passo,
+  quindi indice e tempo trascorso del programma XML non significano nulla. Un cambio
+  visto tra due passi è avvenuto in quell'intervallo: si tengono le finestre certe valide
+  per entrambi gli estremi. Finché non ha visto un cambio, la fonte si astiene (`None`).
+- **Il giallo deve essere quello vero.** Al commit fissato LibSignal, dopo i primi passi,
+  passa da un verde all'altro **senza giallo** (`pseudo_step`: `current_phase_time` non
+  torna più a 0), quindi con LibSignal si usa `yellow=0`. Un giallo più lungo del vero
+  promette verdi che non ci sono: la prova qui sotto li conta.
+- `timing`, `windows_fn` e `learn_signals` si escludono a vicenda; `mode` senza `timing` è
+  un errore. Serve il file della rete (`world.net` o `net_path=`) per conoscere i movimenti.
+  Funziona con programmi a due verdi (verde, giallo, verde, giallo) come le griglie di
+  `data/sumo/`.
+
+Lo stesso `drivenow.committed.CommittedSignalSource(world.eng, rete, AgentTiming(...),
+mode="certain", state_from="colors")` si può passare come `windows_fn`: l'adapter chiama il
+suo `observe` a ogni passo. Con `state_from="program"` (default, usato da
+`tools/ppo_bench.py`) legge invece fase e tempo trascorso del programma XML, giusto solo
+quando l'agente comanda proprio quel programma.
 
 ## Verifica ripetibile con LibSignal reale
 

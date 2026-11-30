@@ -70,3 +70,141 @@ def test_inconsistent_rules_are_refused():
         AgentTiming(decision_interval=0)
     with pytest.raises(ValueError):
         committed_windows("purple", 0.0, 0.0, T)
+
+
+# ---------------------------------------------------------------- state read from the colours (punto 59)
+from pathlib import Path  # noqa: E402
+from types import SimpleNamespace  # noqa: E402
+
+from drivenow.committed import CommittedSignalSource  # noqa: E402
+
+NET = str(Path(__file__).resolve().parents[1] / "data/sumo/1_1_intersections.net.xml")
+NS = "GGgsrrGGgsrr"      # north-south green (phase 0 of the XML)
+EW = "srrGGgsrrGGg"      # east-west green (phase 2)
+NS_Y = "yyysrryyysrr"
+EW_Y = "srryyysrryyy"
+N_IN, E_IN = "north___intersectionCenter", "east___intersectionCenter"
+
+
+class Lights:
+    """A fake TraCI trafficlight that only shows colours, like a LibSignal world (its own
+    program, phase indices that do not match the XML): getPhase must never be used."""
+
+    def __init__(self, state):
+        self.state = state
+
+    def getRedYellowGreenState(self, tl):
+        return self.state
+
+    def getPhase(self, tl):
+        raise AssertionError("getPhase must not be read: the phase index belongs to another program")
+
+    getPhaseDuration = getNextSwitch = getPhase
+
+
+def colour_source(state, timing, mode="committed", record=False):
+    lights = Lights(state)
+    src = CommittedSignalSource(SimpleNamespace(trafficlight=lights), NET, timing, mode=mode,
+                                state_from="colors", record=record)
+    return lights, src
+
+
+def test_colours_abstain_until_a_change_is_seen():
+    lights, src = colour_source(NS, T)
+    for t in (0.0, 1.0, 2.0):
+        src.observe(t)
+        assert src(N_IN, None, t) is None and src(E_IN, None, t) is None
+
+
+def test_colours_give_windows_from_the_change_both_ends_of_its_interval():
+    lights, src = colour_source(EW, T, mode="certain")
+    src.observe(10.0)
+    lights.state = NS
+    src.observe(11.0)                # NS turned green somewhere in (10, 11]
+    out = src(N_IN, None, 11.0)
+    lo = committed_windows("green", since=10.0, now=11.0, timing=T).certain
+    hi = committed_windows("green", since=11.0, now=11.0, timing=T).certain
+    want = [(max(a[0], b[0]), min(a[1], b[1])) for a in lo for b in hi if min(a[1], b[1]) > max(a[0], b[0])]
+    assert out is not None and out[0] == want and out[2] is True
+    assert want == [(0.0, 4.0)]      # the earlier start bounds how long the green is sure
+    assert src(E_IN, None, 11.0) is None   # waiting: only likely windows, none certain
+
+
+def test_colours_refuse_time_that_does_not_advance():
+    lights, src = colour_source(NS, T)
+    src.observe(5.0)
+    with pytest.raises(ValueError):
+        src.observe(5.0)
+
+
+def test_program_mode_is_unchanged_and_rejects_unknown_sources():
+    with pytest.raises(ValueError):
+        CommittedSignalSource(SimpleNamespace(trafficlight=Lights(NS)), NET, T, state_from="phase")
+    src = CommittedSignalSource(SimpleNamespace(trafficlight=Lights(NS)), NET, T)
+    assert src.state_from == "program"
+    src.observe(1.0)                 # a no-op: the program mode reads phases when asked
+
+
+class RuleLights(Lights):
+    """An agent that keeps its rules: min/max green, switches either directly or through a yellow."""
+
+    def __init__(self, min_green, max_green, yellow, seed):
+        import random
+        super().__init__(NS)
+        self.rng, self.min_green, self.max_green, self.yellow = random.Random(seed), min_green, max_green, yellow
+        self.green, self.since, self.in_yellow = "NS", 0, None
+
+    def tick(self, t):
+        if self.in_yellow is not None:
+            if t - self.in_yellow >= self.yellow:
+                self.green = "EW" if self.green == "NS" else "NS"
+                self.since, self.in_yellow = t, None
+        else:
+            held = t - self.since
+            if held >= self.max_green or (held >= self.min_green and self.rng.random() < 0.15):
+                if self.yellow:
+                    self.in_yellow = t
+                else:
+                    self.green = "EW" if self.green == "NS" else "NS"
+                    self.since = t
+        if self.in_yellow is not None:
+            self.state = NS_Y if self.green == "NS" else EW_Y
+        else:
+            self.state = NS if self.green == "NS" else EW
+
+
+@pytest.mark.parametrize("yellow", [0, 3])
+@pytest.mark.parametrize("mode", ["certain", "committed"])
+def test_colours_never_promise_a_false_green_to_a_rule_keeping_agent(yellow, mode):
+    timing = AgentTiming(min_green=5, max_green=30, yellow=yellow, decision_interval=1)
+    for seed in (1, 2, 3):
+        lights = RuleLights(5, 30, yellow, seed)
+        src = CommittedSignalSource(SimpleNamespace(trafficlight=lights), NET, timing, mode=mode,
+                                    state_from="colors", record=True)
+        for t in range(600):
+            lights.tick(t)
+            src.observe(float(t))
+            for key in list(src.movements):
+                src(key[0], key[1], float(t))
+            assert src.check(float(t), tolerance=0.5) == [], (seed, t)
+        if mode == "certain":
+            assert src.certain_given > 0 and src.likely_given == 0
+        else:   # certain windows only when they tell all; otherwise the likely ones, flagged not certain
+            assert src.likely_given > 0
+
+
+def test_wrong_rules_are_caught_by_the_check():
+    # The source believes in a 20 s minimum green, the agent switches after 5 s.
+    timing = AgentTiming(min_green=20, max_green=30, yellow=0, decision_interval=1)
+    lights = RuleLights(5, 30, 0, 1)
+    lights.rng.random = lambda: 0.0          # switch as soon as allowed
+    src = CommittedSignalSource(SimpleNamespace(trafficlight=lights), NET, timing, mode="certain",
+                                state_from="colors", record=True)
+    wrong = 0
+    for t in range(200):
+        lights.tick(t)
+        src.observe(float(t))
+        for key in list(src.movements):
+            src(key[0], key[1], float(t))
+        wrong += bool(src.check(float(t), tolerance=0.5))
+    assert wrong > 0
