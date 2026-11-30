@@ -13,7 +13,9 @@ Then open http://localhost:8000. Only the Python standard library is needed
 Endpoints:
   GET  /api/network   network geometry, sent once
   GET  /api/stream    Server-Sent Events: vehicles and lights 5 times a
-                      second, the speed map once a second
+                      second, the speed map once a second; a frame at least
+                      once a second (``heartbeat``) even when the world is
+                      paused, so the page can tell a lost link from a pause
   POST /api/settings  {"speed": 2, "penetration": 0.5, "demand": 300}
   POST /api/report    {"car": "pseudonym", "edge": "...", "pos": 12.5, "v": 8.3}: a phone's
                       position into the fleet database (fleet.py); GET /api/fleet counts it
@@ -40,9 +42,12 @@ WEB_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__)
 class Runner:
     """Advances a world in (scaled) real time on a background thread."""
 
-    def __init__(self, world, speed: float = 1.0) -> None:
+    def __init__(self, world, speed: float = 1.0, heartbeat: float = 1.0) -> None:
         self.world = world
         self.speed = speed
+        # s: longest time without a frame, even when the world does not move (speed 0).
+        # The page greys the advice after 2 s without frames (punto 50).
+        self.heartbeat = heartbeat
         self.lock = threading.Lock()
         self.frame: Optional[str] = None
         self.field: Optional[str] = None
@@ -71,7 +76,7 @@ class Runner:
                     self.world.step()
                     budget -= dt
                     steps += 1
-                if steps and now - last_frame >= 0.2:
+                if (steps and now - last_frame >= 0.2) or now - last_frame >= self.heartbeat:
                     last_frame = now
                     snap = self.world.snapshot()
                     snap["speed"] = self.speed

@@ -9,6 +9,17 @@ const C = {
 const KIND = ["free", "go", "slow", "stop", "cap"];
 const $ = (id) => document.getElementById(id);
 
+// Punto 50: when frames stop coming the advice gets old. After STALE.greyMs without a
+// frame the panel turns grey («Collegamento perso»), after STALE.hideMs the advice is
+// hidden. Both can be set in the address: ?stale_grey=2&stale_hide=5 (seconds).
+const STALE = (() => {
+  const q = new URLSearchParams(location.search);
+  const grey = Number(q.get("stale_grey")), hide = Number(q.get("stale_hide"));
+  const ok = Number.isFinite(grey) && grey > 0 && Number.isFinite(hide) && hide > 0 && hide >= grey;
+  return ok ? { checkMs: 500, greyMs: grey * 1000, hideMs: hide * 1000 } : { checkMs: 500, greyMs: 2000, hideMs: 5000 };
+})();
+let staleState = "ok";  // "ok" | "grey" | "hidden"
+
 let NET = null;
 const edges = new Map();
 const nodes = new Map();
@@ -191,6 +202,8 @@ function pill(x, y, text, color) {
 }
 
 function draw() {
+  // A stale advice (punto 50) must not stay on the map either: no colours, no speeds.
+  const fld = staleState === "hidden" ? {} : field;
   requestAnimationFrame(draw);
   if (!NET) return;
   const vs = interpolated();
@@ -224,7 +237,7 @@ function draw() {
   const laneW = Math.max(3 * m, 2);
   for (const e of edges.values()) {
     strokePath(e.shape, laneW, C.lane);
-    const f = field[e.id];
+    const f = fld[e.id];
     if (!f) continue;
     const node = nodes.get(e.to);
     const isSignal = node.kind === "signal";
@@ -261,9 +274,9 @@ function draw() {
         ctx.beginPath(); ctx.arc(sx, sy, r + 2.5, 0, 7); ctx.stroke();
       }
       ctx.globalAlpha = 1;
-      if (!dim && m > 0.75 && st[1] !== null) {
+      if (!dim && m > 0.75 && st[1] !== null && staleState !== "hidden") {
         ctx.font = "600 10px ui-sans-serif, system-ui, sans-serif";
-        ctx.fillStyle = col; ctx.textAlign = "center"; ctx.textBaseline = "middle";
+        ctx.fillStyle = staleState === "grey" ? "#6b7280" : col; ctx.textAlign = "center"; ctx.textBaseline = "middle";
         const [, , h] = pointAt(e, e.len);
         const ox = Math.cos(h + Math.PI / 2) * -9, oy = -Math.sin(h + Math.PI / 2) * -9;
         ctx.fillText((sure ? "" : "~") + Math.ceil(st[1]) + "s", sx + ox, sy + oy);
@@ -278,7 +291,7 @@ function draw() {
   // Speed labels along the approaches.
   if (m > 0.9) {
     for (const e of edges.values()) {
-      const f = field[e.id];
+      const f = fld[e.id];
       if (!f) continue;
       const isSignal = nodes.get(e.to).kind === "signal";
       for (const target of [70, 190]) {
@@ -384,6 +397,10 @@ const DIR_ICON = { accelera: "↑", mantieni: "=", rallenta: "↓", aspetta: "�
 
 let lastAnnounce = { id: null, n: 0 };
 function updateHud() {
+  hudFromFrame();
+  if (staleState !== "ok") setStale(staleState);  // choosing another car keeps an old advice grey
+}
+function hudFromFrame() {
   if (!frame) return;
   let v = frame.vehicles.find((r) => r[0] === selected);
   if (!v) { pickEquipped(false); v = frame.vehicles.find((r) => r[0] === selected); }
@@ -572,12 +589,40 @@ function showFrame(f) {
   prevFrame = frame;
   frame = f;
   frameAt = performance.now();
+  if (staleState !== "ok") setStale("ok");
   if (selected === null) {
     pickEquipped(false);
     if (selected !== null) view.s = Math.max(view.s, 1.4);
   }
   updateHud(); updateStats(); updateMeta();
   $("legend-peds").hidden = !f.crossings;
+}
+
+function setStale(state) {
+  staleState = state;
+  const hud = $("hud");
+  hud.classList.toggle("stale", state !== "ok");
+  hud.classList.toggle("advice-hidden", state === "hidden");
+  if (state === "ok") { delete hud.dataset.reason; $("live").classList.add("on"); return; }
+  $("live").classList.remove("on");
+  const k = $("kind"); k.className = "kind stale";
+  const icon = $("dir-icon"); if (icon) { icon.textContent = ""; icon.className = "dir"; }
+  const grey = Math.round(STALE.greyMs / 1000), hide = Math.round(STALE.hideMs / 1000);
+  k.textContent = "Collegamento perso";
+  if (state === "grey") {
+    $("advice").textContent = `Nessun dato da più di ${grey} s: il consiglio potrebbe non valere più. Guida normalmente; riprova tra qualche secondo.`;
+  } else {
+    hud.dataset.reason = "stale";
+    $("advice").textContent = `Consiglio nascosto: nessun dato dal server da più di ${hide} s. Guida normalmente entro il limite; il consiglio torna appena riprende il collegamento.`;
+    for (const id of ["target", "band", "light", "light2"]) $(id).textContent = "—";
+    $("g-band").setAttribute("d", "");
+  }
+}
+function checkStale() {
+  if (!frameAt) return;  // nothing shown yet
+  const age = performance.now() - frameAt;
+  const want = age > STALE.hideMs ? "hidden" : age > STALE.greyMs ? "grey" : "ok";
+  if (want !== staleState && want !== "ok") setStale(want);
 }
 
 // Live: frames from the Python server.
@@ -588,6 +633,7 @@ async function startLive() {
   es.onerror = () => $("live").classList.remove("on");
   es.addEventListener("frame", (ev) => showFrame(JSON.parse(ev.data)));
   es.addEventListener("field", (ev) => { field = JSON.parse(ev.data).field; });
+  setInterval(checkStale, STALE.checkMs);  // only live: a replay has no link to lose
 }
 
 // Replay: a recording made by tools/record_replay.py, played back in a loop.

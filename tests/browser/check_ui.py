@@ -179,7 +179,53 @@ def check_direction():
         _stop(runner, server)
 
 
+def check_stale():
+    """Punto 50: when frames stop, the advice turns grey after 2 s and is hidden after 5 s;
+    it comes back with the next frame. Holding the runner's lock stops new frames."""
+    import time
+    runner = Runner(Simulation(demo_city(), SimConfig(seed=1, penetration=1.0, demand=600)), speed=5)
+    server = _serve(runner)
+    errors = []
+    held = False
+    try:
+        with sync_playwright() as p:
+            browser = p.chromium.launch(executable_path=os.environ.get("DRIVENOW_CHROMIUM"))
+            try:
+                page = browser.new_page(viewport={'width': 1440, 'height': 900})
+                page.on('pageerror', lambda error: errors.append(str(error)))
+                page.goto(f'http://127.0.0.1:{server.server_port}', wait_until='domcontentloaded')
+                expect(page.locator('#veh-tag')).to_have_text('Segue DriveNow', timeout=15000)
+                expect(page.locator('#target')).not_to_have_text('—', timeout=15000)
+                hud = page.locator('#hud')
+                runner.lock.acquire(); held = True
+                t0 = time.monotonic()
+                page.wait_for_timeout(1000)
+                expect(hud).not_to_have_class(re.compile(r'\bstale\b'), timeout=100)
+                expect(hud).to_have_class(re.compile(r'\bstale\b'), timeout=3000)
+                assert time.monotonic() - t0 >= 1.5
+                expect(page.locator('#kind')).to_have_text('Collegamento perso')
+                expect(page.locator('#live')).not_to_have_class(re.compile(r'\bon\b'))
+                expect(hud).to_have_attribute('data-reason', 'stale', timeout=4000)
+                assert time.monotonic() - t0 >= 4.5
+                expect(page.locator('#target')).to_have_text('—')
+                expect(page.locator('#advice')).to_contain_text('nascosto')
+                runner.lock.release(); held = False
+                expect(hud).not_to_have_class(re.compile(r'\bstale\b'), timeout=3000)
+                expect(page.locator('#target')).not_to_have_text('—', timeout=3000)
+                expect(page.locator('#kind')).not_to_have_text('Collegamento perso')
+                assert page.locator('#hud').get_attribute('data-reason') is None
+                assert not errors, errors
+                print('PASS: stale advice (grey after 2 s, hidden after 5 s, back on the next frame)')
+            finally:
+                browser.close()
+    finally:
+        if held:
+            runner.lock.release()
+        _stop(runner, server)
+
+
 if __name__ == '__main__':
     main()
     check_autopilot()
     check_direction()
+    check_stale()

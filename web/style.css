@@ -122,3 +122,8 @@ input[type=range] { width: 100%; accent-color: var(--accent); }
 .legend i.seen { display: inline-block; width: 14px; height: 8px; border: 2px dashed #fbbf24; border-radius: 2px; margin-right: 6px; vertical-align: middle; }
 .legend i.ped { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: #fbbf24; margin-right: 6px; vertical-align: middle; }
 .legend i.ped.in { background: #f87171; margin-left: 6px; }
+
+/* Punto 50: advice that may be out of date. */
+.hud.stale .readout, .hud.stale #gauge, .hud.stale .facts { filter: grayscale(1); opacity: .45; }
+.kind.stale { color: var(--muted); }
+.hud.advice-hidden #gauge { opacity: .2; }

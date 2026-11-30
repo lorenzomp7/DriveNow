@@ -80,3 +80,27 @@ def test_phones_report_into_the_fleet_database():
         assert runner.fleet.cars["a1"][1:] == (edge, 10.0, 8.0)
     finally:
         srv.shutdown()
+
+
+def test_paused_world_still_sends_a_heartbeat_frame():
+    """Punto 50: the panel greys out the advice when frames stop, so a paused world
+    (speed 0) must still send a frame about once a second."""
+    sim = Simulation(demo_city(), SimConfig(seed=2))
+    runner = Runner(sim, speed=0)
+    runner.start()
+    srv = ThreadingHTTPServer(("127.0.0.1", 0), make_handler(runner))
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    base = f"http://127.0.0.1:{srv.server_address[1]}"
+    try:
+        resp = urllib.request.urlopen(base + "/api/stream", timeout=5)
+        frames = 0
+        deadline = time.time() + 2.6
+        while time.time() < deadline and frames < 2:
+            line = resp.readline().decode().strip()
+            if line == "event: frame":
+                frames += 1
+        assert frames >= 2
+        assert sim.t == 0
+    finally:
+        runner._stop = True
+        srv.shutdown()
