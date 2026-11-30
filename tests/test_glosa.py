@@ -580,3 +580,119 @@ def test_no_speeding_up_just_before_a_zebra_crossing():
     nocross = Advisor(net)
     nocross.crossings_fn = lambda e: []
     assert nocross.advise([a.id, b.id], 0, a.length - 5.0, 20 * KMH, 0.0, {})[0] == base
+
+
+# -- N°1: a light without data hides the lights beyond it ---------------------------------
+
+def test_unknown_light_hides_the_lights_beyond():
+    v = 50 * KMH
+    controls = [Control("unknown", 100.0, "U"), Control("signal", 400.0, "S", windows=[(0.0, 60.0)])]
+    for n in (1, 2):
+        a = advise(controls, v, v, P, Margins(), max_signals=n)
+        assert a.kind == "cap"
+        assert a.target == pytest.approx(coast_cap(100.0, 0.0, P))
+        assert a.window is None and a.eta is None and a.controls_used == 0
+        assert "unknown:U" in a.notes
+
+
+def test_unknown_light_without_cap_leaves_the_speed_free():
+    v = 50 * KMH
+    beyond = Control("signal", 400.0, "S", windows=[(200.0, 230.0)])
+    alone = advise([beyond], v, v, P)
+    assert alone.kind in ("slow", "stop")
+    a = advise([Control("unknown", 100.0, "U", entry_speed=math.inf), beyond], v, v, P)
+    assert a.kind == "free" and a.target == pytest.approx(v)
+    assert "unknown:U" in a.notes
+
+
+def test_light_before_an_unknown_one_is_still_advised():
+    v = 50 * KMH
+    controls = [Control("signal", 200.0, "S", windows=[(20.0, 60.0)]),
+                Control("unknown", 400.0, "U", entry_speed=math.inf)]
+    a = advise(controls, v, v, P, max_signals=2)
+    assert a.kind == "slow" and a.controls_used == 1
+    assert "unknown:U" in a.notes
+
+
+def test_suspected_light_beyond_an_unknown_one_is_not_used():
+    v = 50 * KMH
+    controls = [Control("unknown", 100.0, "U", entry_speed=math.inf),
+                Control("signal", 300.0, "S", windows=[(100.0, 120.0)], certain=False)]
+    a = advise(controls, v, v, P)
+    assert a.kind in ("cap", "free")
+    assert not any(n.startswith("uncertain") for n in a.notes)
+
+
+def _route_windows(known):
+    """Demo city route W0>J00 (210 m), J00>J10, J10>J20: windows only for the edges in ``known``."""
+    def windows(edge, nxt, t):
+        return known.get(edge)
+    return windows
+
+
+def test_advisor_blocks_lights_beyond_a_light_without_data():
+    from drivenow.advisor import Advisor
+    from drivenow.network import demo_city
+
+    net = demo_city()
+    route = ["W0>J00", "J00>J10", "J10>J20"]
+    adv = Advisor(net, windows_fn=_route_windows({"J00>J10": ([(0.0, 60.0)], "g")}))
+    c, nc = adv.controls_ahead(route, 0, 110.0, 0.0, {}, 50 * KMH)
+    assert [x.kind for x in c] == ["unknown"]
+    assert nc.kind == "unknown" and nc.distance == pytest.approx(100.0) and nc.lights == []
+    a, nc = adv.advise(route, 0, 110.0, 50 * KMH, 0.0, {})
+    assert a.kind in ("free", "cap") and "unknown:J00" in a.notes
+    assert nc.kind == "unknown"
+    # The old behaviour, for experiments: the light without data is skipped.
+    adv.unknown_lights = "ignore"
+    c, _ = adv.controls_ahead(route, 0, 110.0, 0.0, {}, 50 * KMH)
+    assert [x.kind for x in c][0] == "signal" and c[0].distance == pytest.approx(340.0)
+    a, _ = adv.advise(route, 0, 110.0, 50 * KMH, 0.0, {})
+    assert a.kind == "go"
+    # With a cap at the light without data.
+    adv.unknown_lights = "block"
+    adv.unknown_entry = 10 * KMH
+    a, _ = adv.advise(route, 0, 110.0, 50 * KMH, 0.0, {})
+    assert a.kind == "cap" and a.high == pytest.approx(coast_cap(100.0, 10 * KMH, P))
+
+
+def test_a_light_out_of_order_counts_as_without_data():
+    from drivenow.advisor import Advisor
+    from drivenow.network import demo_city
+
+    net = demo_city()
+    route = ["W0>J00", "J00>J10", "J10>J20"]
+    adv = Advisor(net)   # the demo plans: every light has data
+    adv.signal_fault_fn = lambda e, t: e == "W0>J00"
+    c, nc = adv.controls_ahead(route, 0, 110.0, 0.0, {}, 50 * KMH)
+    assert [x.kind for x in c] == ["unknown"] and nc.kind == "unknown"
+    a, _ = adv.advise(route, 0, 110.0, 50 * KMH, 0.0, {})
+    assert a.kind in ("free", "cap") and "unknown:J00" in a.notes
+
+
+def test_standing_queue_before_a_light_without_data_is_coasted_to():
+    from drivenow.advisor import Advisor
+    from drivenow.network import demo_city
+
+    net = demo_city()
+    route = ["W0>J00", "J00>J10", "J10>J20"]
+    adv = Advisor(net, windows_fn=_route_windows({"J00>J10": ([(0.0, 60.0)], "g")}))
+    occ = {"W0>J00": [(100.0, 0.0)]}   # a car standing 100 m ahead, 110 m before the light J00
+    a, nc = adv.advise(route, 0, 0.0, 50 * KMH, 0.0, occ)
+    assert "yield:queue" in a.notes and nc.kind == "queue"
+    adv.unknown_lights = "ignore"
+    a, _ = adv.advise(route, 0, 0.0, 50 * KMH, 0.0, occ)
+    assert "yield:queue" not in a.notes   # the known light beyond used to switch the queue rule off
+
+
+def test_lights_without_data_everywhere_keep_the_old_free_advice():
+    """A world without timings (no plans, no source): only notes and the panel change."""
+    from drivenow.advisor import Advisor
+    from drivenow.network import demo_city
+
+    net = demo_city()
+    route = ["W0>J00", "J00>J10", "J10>J20"]
+    adv = Advisor(net, windows_fn=lambda e, n, t: None)
+    a, nc = adv.advise(route, 0, 0.0, 50 * KMH, 0.0, {})
+    assert a.kind == "free" and a.target == pytest.approx(50 * KMH)
+    assert nc.kind == "unknown"

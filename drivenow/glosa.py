@@ -72,6 +72,9 @@ class Advice:
     ``slow`` and ``stop`` mean the same as at a light, with "green" read as
     "a gap in the main-road traffic".
       ``free``  nothing to manage: drive at the limit.
+
+    Notes include ``unknown:<node>`` when a light without data ends the look-ahead: no light
+    beyond it was used.
     """
 
     kind: str
@@ -261,6 +264,9 @@ class Control:
     already including the safety margins.
     kind ``limit``: a lower temporary speed limit from ``distance`` on (roadworks), to be
     reached at no more than ``entry_speed``; unlike ``yield`` the lights beyond still count.
+    kind ``unknown``: a traffic light of which nothing is known (no data, no forecast, out of
+    order). It may be red, so nothing beyond it is used: no light behind it can promise a green.
+    It is crossed at no more than ``entry_speed`` (``math.inf``: no cap of its own).
     """
 
     kind: str
@@ -321,7 +327,7 @@ def advise(
     res = _advise(controls, v0, speed_limit, profile, margins, max_signals)
     first = None
     for c in controls:
-        if c.kind in ("yield", "gap"):
+        if c.kind in ("yield", "gap", "unknown"):
             break
         if c.kind == "signal":
             first = c
@@ -370,6 +376,14 @@ def _advise(
     for c in controls:
         if c.kind == "limit":
             continue
+        if c.kind == "unknown":
+            # A light without data: it may be red. Never advise for the lights beyond it.
+            notes.append(f"unknown:{c.node}")
+            if c.entry_speed < math.inf:
+                cap = coast_cap(c.distance, c.entry_speed, profile)
+                if cap < v_cap:
+                    v_cap = cap
+            break
         if c.kind in ("yield", "gap"):
             cap = coast_cap(c.distance, c.entry_speed, profile)
             if cap < v_cap:

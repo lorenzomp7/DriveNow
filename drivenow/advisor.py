@@ -36,7 +36,9 @@ STOPPED = 2.0  # m/s; slower than this counts as queued
 
 @dataclass
 class NextControl:
-    kind: str          # 'signal' | 'roundabout' | 'yield' | 'queue'
+    # 'signal' | 'unknown' (a light without data) | 'roundabout' | 'yield' | 'queue' | 'works'
+    # | 'closure' | 'crossing'
+    kind: str
     node: str
     distance: float
     group: str = ""
@@ -103,6 +105,12 @@ class Advisor:
         self.blocked_fn: Optional[Callable[[str, float], object]] = None
         # A light reported out of order, (approach edge, time) -> bool: its timing is not used.
         self.signal_fault_fn: Optional[Callable[[str, float], bool]] = None
+        # A light without data (no timing, no forecast, out of order) may be red: "block" uses
+        # no light beyond it and tells the driver about it; "ignore" skips it as if it were not
+        # there (the old behaviour, for experiments). ``unknown_entry`` caps the speed at which
+        # such a light is crossed, in m/s (None: no cap of its own).
+        self.unknown_lights = "block"
+        self.unknown_entry: Optional[float] = None
         self.profile = profile
         self.margins = margins
         self.horizon = horizon
@@ -250,6 +258,7 @@ class Advisor:
         slow: Optional[Tuple[float, float, int]] = None  # nearest slow car: distance, speed, cars before it
         seen = 0                          # cars ahead so far
         signal_queues: List[Tuple[float, int]] = []  # confident lights: distance, standing cars before them
+        blocked = False                   # a light without data ahead: the lights beyond are not used
         prev_limit = self._limit(route[idx], t)
         for k in range(idx, len(route)):
             edge = self.net.edges[route[k]]
@@ -286,7 +295,9 @@ class Advisor:
             if node.kind == BORDER:
                 break
             sig = None
-            if node.kind == SIGNAL:
+            if node.kind == SIGNAL and blocked:
+                pass   # beyond a light without data: nothing about this light is used
+            elif node.kind == SIGNAL:
                 sig = self._signal(edge.id, route[k + 1] if k + 1 < len(route) else None, t)
                 if first_light and turn_options and sig is not None:
                     for way in turn_options:
@@ -296,7 +307,14 @@ class Advisor:
                                    (sig[2] if len(sig) > 2 else True) and (other[2] if len(other) > 2 else True))
             if node.kind == SIGNAL:
                 first_light = False
-            if sig is not None:
+            if node.kind == SIGNAL and blocked:
+                pass
+            elif node.kind == SIGNAL and sig is None and self.unknown_lights == "block":
+                entry = self.unknown_entry if self.unknown_entry is not None else math.inf
+                controls.append(Control("unknown", dist, node.id, entry_speed=entry))
+                first = first or NextControl("unknown", node.id, dist)
+                blocked = True
+            elif sig is not None:
                 windows, group = sig[0], sig[1]
                 certain = sig[2] if len(sig) > 2 else True
                 queue, earliest = (0, 0.0)
