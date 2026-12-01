@@ -141,6 +141,7 @@ def main():
                             'min_green': args.min_green, 'max_green': args.max_green, 'yellow_assumed': args.yellow,
                             'switches': agent.switches, 'states_between_greens_seen': between,
                             'lights_breaking_the_rules': sorted(source.inconsistent),
+                            'lights_verified': sorted(source.verified),
                             'certain_given': source.certain_given, 'likely_given': source.likely_given,
                             'advice_with_a_light': light_advice,
                             # only certain windows are recorded and checked: with none given

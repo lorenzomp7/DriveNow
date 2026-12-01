@@ -28,13 +28,18 @@ It reads the present state in one of two ways (``state_from``):
   phase index and the elapsed time of the XML mean nothing. A change seen between two
   observations happened somewhere in between: the certain windows are those that hold for
   both ends of that interval. Until a change has been seen the source abstains (None).
-  The rules must be the true ones, the yellow included: a change between the two greens
-  that does not take ``yellow + all_red`` (a direct switch when the rules say there is a
-  yellow, an intermediate phase when they say there is none, or one of another length)
-  marks the light ``inconsistent``, and it gets no window from then on. LibSignal's own
-  «yellow» phases show 'r' on the links that lose their green: any colours that are
-  neither green of the program count as the intermediate phase. Colours read more than
-  ``max_age`` seconds before the call are too old: no window.
+  The rules must be the true ones, the yellow included. Each change between the two greens
+  is checked against ``yellow + all_red``: from the observations around it the true length
+  lies strictly between ``d_min`` and ``d_max``; if the length of the rules does not (a
+  direct switch when the rules say there is a yellow, an intermediate phase when they say
+  there is none, or one of another length, even by one second), the light goes into
+  ``inconsistent`` and gets no window from then on. No certain window is given before the
+  light has shown one whole change green → (intermediate) → green that keeps the rules
+  (``verified``). To start again (new rules, a reset of the simulation) create a new
+  source; do not observe during LibSignal's start-up, whose program still has its own
+  yellows. LibSignal's «yellow» phases show 'r' on the links that lose their green: any
+  colours that are neither green of the program count as the intermediate phase. Colours
+  read more than ``max_age`` seconds before the call are too old: no window.
 """
 
 from __future__ import annotations
@@ -179,7 +184,7 @@ class CommittedSignalSource:
 
     def __init__(self, conn, net_path: str, timing: AgentTiming, mode: str = "committed",
                  horizon: float = 180.0, record: bool = False, state_from: str = "program",
-                 max_age: float = 0.5, transition_tolerance: float = 0.5) -> None:
+                 max_age: float = 0.5) -> None:
         if mode not in ("certain", "committed"):
             raise ValueError("mode is 'certain' or 'committed'")
         if state_from not in ("program", "colors"):
@@ -190,8 +195,8 @@ class CommittedSignalSource:
         self._seen: Dict[Tuple[str, Optional[str]], Tuple[Optional[str], Optional[float], Optional[float]]] = {}
         self._observed_at: Optional[float] = None
         self.max_age = max_age                          # s: older colours give no window
-        self.transition_tolerance = transition_tolerance
         self.inconsistent: set = set()                  # lights whose changes break the rules
+        self.verified: set = set()                      # lights that showed a change keeping them
         # light -> [class ('A', 'B' or 'mid'), entered the class after, at or before, last green]
         self._tl: Dict[str, list] = {}
         self._greens = _program_greens(net_path) if state_from == "colors" else {}
@@ -223,35 +228,44 @@ class CommittedSignalSource:
         self._observed_at = now
 
     def _follow_light(self, tl: str, state: str, now: float) -> None:
-        """Check the changes between the two greens against yellow + all_red."""
+        """Check each change between the two greens against yellow + all_red.
+
+        A change seen between the observations at ``lo`` and ``hi`` happened in (lo, hi]; the
+        intermediate phase therefore lasted strictly between ``d_min`` (left after the last
+        observation that still showed it, entered at or before the first) and ``d_max``.
+        The length of the rules must lie in that open interval (EPS only for rounding)."""
         greens = self._greens.get(tl)
         if greens is None or tl in self.inconsistent:
             return
         cls = _green_class(state, *greens)
-        change, tol = self.timing.yellow + self.timing.all_red, self.transition_tolerance
+        change = self.timing.yellow + self.timing.all_red
         prev = self._tl.get(tl)
         lo, hi = self._observed_at, now
-        bad = False
         if prev is None:
             self._tl[tl] = [cls, None, None, cls if cls != "mid" else None]
             return
+        bad = whole = False
         if cls == prev[0]:
-            # still in the intermediate phase, for longer than the rules allow?
-            bad = cls == "mid" and prev[2] is not None and now - prev[2] > change + tol
+            # still in the intermediate phase: it has lasted more than now - (entered at or before)
+            bad = cls == "mid" and prev[2] is not None and change <= now - prev[2] + EPS
         elif cls == "mid":                              # a green ends
-            bad = change <= tol                         # the rules say there is no intermediate phase
+            bad = change <= EPS                         # the rules say there is no intermediate phase
             prev[:3] = [cls, lo, hi]
         elif prev[0] == "mid":                          # the next green begins
-            if prev[1] is not None and lo is not None:
+            if prev[1] is not None and prev[3] is not None:
                 d_min, d_max = lo - prev[2], hi - prev[1]
-                bad = change < d_min - tol or change > d_max + tol
-            bad = bad or prev[3] == cls                 # back to the same green: not a two-green agent
+                bad = change <= d_min + EPS or change >= d_max - EPS or prev[3] == cls
+                whole = True
             self._tl[tl] = [cls, lo, hi, cls]
         else:                                           # straight from one green to the other
-            bad = lo is not None and change > (hi - lo) + tol
+            bad = change >= (hi - lo) - EPS             # it lasted less than hi - lo
+            whole = True
             self._tl[tl] = [cls, lo, hi, cls]
         if bad:
             self.inconsistent.add(tl)
+            self.verified.discard(tl)
+        elif whole:
+            self.verified.add(tl)
 
     def state(self, m: _Movement, now: float) -> Tuple[str, float]:
         if self.state_from == "colors":
@@ -277,6 +291,8 @@ class CommittedSignalSource:
             if now - self._observed_at > self.max_age or m.tl in self.inconsistent:
                 return None      # colours too old, or the light does not keep the rules given
             a = committed_windows(st, lo, now, self.timing, self.horizon)
+            if m.tl not in self.verified:   # the rules not yet seen at work: nothing is certain
+                return Committed([], a.likely)
             b = committed_windows(st, hi, now, self.timing, self.horizon)
             return Committed(_intersect(a.certain, b.certain), a.likely)
         state, since = self.state(m, now)

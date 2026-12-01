@@ -260,3 +260,56 @@ def test_old_observations_give_no_windows():
     assert src.windows(N_IN, None, 11.4) is not None      # within the tolerance
     assert src.windows(N_IN, None, 13.0) is None          # colours not read for 2 s: abstain
     assert src(N_IN, None, 13.0) is None
+
+
+# ---------------------------------------------------------------- a yellow wrong by one second
+@pytest.mark.parametrize("mid", ["y", "r"])
+@pytest.mark.parametrize("true_yellow,assumed", [(3, 2), (4, 3), (2, 3), (3, 4), (3, 1)])
+def test_a_yellow_wrong_by_a_second_is_caught_before_any_certain_window(true_yellow, assumed, mid):
+    """Observed every second, a yellow wrong by 1 s must still be caught, and no certain window
+    may be given before the light has shown one whole change that keeps the rules."""
+    for max_green in (8, 30):
+        timing = AgentTiming(min_green=5, max_green=max_green, yellow=assumed, decision_interval=1)
+        for seed in (1, 2, 3):
+            src, false = _run_rules(RuleLights(5, max_green, true_yellow, seed, mid=mid), timing)
+            assert false == 0, (max_green, seed, false)
+            assert src.inconsistent == {"intersectionCenter"}
+            assert src.verified == set()
+            assert src.certain_given == 0
+
+
+@pytest.mark.parametrize("yellow", [0, 2, 3, 4])
+@pytest.mark.parametrize("offset", [0.0, 0.3, 0.5, 0.9])
+def test_the_right_yellow_with_shifted_observations_raises_no_alarm(yellow, offset):
+    timing = AgentTiming(min_green=5, max_green=8, yellow=yellow, decision_interval=1)
+    lights = RuleLights(5, 8, yellow, 2, mid="r")
+    src = CommittedSignalSource(SimpleNamespace(trafficlight=lights), NET, timing, mode="certain",
+                                state_from="colors", record=True)
+    false = 0
+    for t in range(400):
+        lights.tick(t)                       # decisions at whole seconds…
+        now = t + offset                     # …colours read later
+        src.observe(now)
+        for key in list(src.movements):
+            src(key[0], key[1], now)
+        false += bool(src.check(now, tolerance=0.5))
+    assert src.inconsistent == set()
+    assert src.verified == {"intersectionCenter"}
+    assert false == 0 and src.certain_given > 0
+
+
+def test_no_certain_window_before_a_whole_change_is_seen():
+    timing = AgentTiming(min_green=5, max_green=30, yellow=3, decision_interval=1)
+    lights = RuleLights(5, 30, 3, 1)
+    src = CommittedSignalSource(SimpleNamespace(trafficlight=lights), NET, timing, mode="certain",
+                                state_from="colors", record=True)
+    t = 0
+    while not src.verified:
+        lights.tick(t)
+        src.observe(float(t))
+        for key in list(src.movements):
+            src(key[0], key[1], float(t))
+        if not src.verified:
+            assert src.certain_given == 0, t
+        t += 1
+    assert t < 60 and lights.green == "EW"   # verified at the first green after a yellow
