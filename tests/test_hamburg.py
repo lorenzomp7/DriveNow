@@ -278,6 +278,55 @@ def test_quality_is_incremental_and_restarts_when_time_goes_back():
     assert m.quality(1, tc - 200) == QualityMonitor(h, p.green_windows).quality(1, tc - 200)
 
 
+def test_stalled_feed_makes_the_quality_invalid():
+    # As PrioBike: data more than 10 minutes old make the quality invalid and the
+    # forecast is withdrawn. Judged on the whole feed (every stream), not one signal.
+    from drivenow.hamburg.signals import QualityMonitor
+    h = synthetic()
+    last = max(max(ts) for ts in h.times.values())
+    p = CyclePredictor(h, {1: 2}, lookback_cycles=10, threshold=0.8)
+    m = QualityMonitor(h, p.green_windows)
+    assert h.last_update(last + 5) == last and h.last_update(999) is None
+    assert not m.stale(last + 600) and m.stale(last + 601)
+    assert m.status(m.quality(1, last + 500)) == "certain"
+    # Seconds of a stale feed are not compared: soon nothing is left to judge on.
+    assert m.quality(1, last + 601 + 120) is None
+
+
+def test_a_long_red_is_not_a_stalled_feed():
+    # Signal 1 stays red for 20 minutes while stream 2 keeps reporting: the feed is alive.
+    rows = []
+    for k in range(50):
+        t0 = 1000 + k * 60
+        rows.append((t0, 0, 2))
+        if k < 25:
+            rows += [(t0 + 10, 3, 1), (t0 + 35, 2, 1), (t0 + 38, 1, 1)]
+    h = SignalHistory(rows)
+    from drivenow.hamburg.signals import QualityMonitor
+    m = QualityMonitor(h, CyclePredictor(h, {1: 2}).green_windows)
+    t = 1000 + 45 * 60
+    assert not m.stale(t)
+    assert m.quality(1, t) is not None
+
+
+def test_world_withdraws_the_forecast_while_the_recorded_feed_is_stalled():
+    # Gärtnerstraße's recording has no row at all from 314 s to 1550 s after the start.
+    from drivenow.hamburg.world import HamburgWorld
+    pytest.importorskip("traci")
+    try:
+        w = HamburgWorld(scenario="gaertnerstrasse", penetration=0.5, label="hh_stale")
+    except RuntimeError as exc:
+        pytest.skip(str(exc))
+    try:
+        edges = [e for e, ds in w.edge_ds.items() if ds in w.history]
+        assert edges
+        assert all(w._windows(e, None, 1200.0) is None for e in edges)
+        assert all(w._forecast(w.edge_ds[e], 1200.0)[2] == "hidden" for e in edges)
+        assert any(w._windows(e, None, 200.0) is not None for e in edges)
+    finally:
+        w.close()
+
+
 # -- N°36: certain / probable / uncertain seconds ---------------------------------
 
 def extended(cycles=30, C=60):

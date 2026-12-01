@@ -271,6 +271,17 @@ semaforo. Le soglie si cambiano con `--quality-certain` e `--quality-min` di
 `tools/hamburg_experiment.py`; `--no-quality` torna al comportamento di prima.
 L'oracolo non ha la misura di qualità, perché è il dato vero.
 
+**Dati fermi.** Come in PrioBike (qualità -1 se il dato ha più di 10 minuti),
+se l'intero flusso dello scenario non registra nessun cambio per più di 10
+minuti tutte le previsioni vengono tolte, come sotto 0,5, finché il flusso
+riparte; i secondi di dati fermi non entrano nella qualità. Il giudizio è
+sull'intero flusso e non sul singolo segnale, perché un segnale può restare
+rosso a lungo (a Gärtnerstraße il ds 9901 per 3328 s). A Willy-Brandt-Straße
+il flusso non tace mai per più di 7 s; a Gärtnerstraße la registrazione non
+ha nessuna riga da 314 s a 1550 s dopo l'inizio, quindi le previsioni sono
+tolte da 914 s a 1550 s. Limite: con un solo segnale nella storia un flusso
+fermo e un rosso lungo non si distinguono.
+
 **Tre classi al posto di una soglia (punto 36).** Con `--classes`
 (`HamburgWorld(classes=True)`) la probabilità di ogni secondo non si riduce più
 a sì/no con la soglia dell'80%, come fa trafficpilot: un secondo è verde
@@ -349,6 +360,10 @@ qualità, con la quota dei momenti):
 | 0,5–0,9: incerta | 74,4% / 2,0% (26%) | 77,9% / 9,5% (9%) |
 | Sotto 0,5: nascosta | nessun momento | 52,9% / 34,6% (1,5%) |
 
+Queste misure offline sono precedenti alla regola dei dati fermi: a
+Gärtnerstraße i momenti tra 914 s e 1550 s contano ancora come previsioni
+mostrate, confrontate con l'ultimo stato registrato prima del buco.
+
 A Gärtnerstraße, nei momenti sotto 0,5, una volta su tre la previsione
 promette un verde che non arriva: sono i momenti che ora non vengono più
 mostrati. Il controllo `--check-past`
@@ -424,6 +439,12 @@ caricati). "Viaggi finiti" sono i viaggi conclusi dopo i 5 minuti di
 warm-up, su cui si calcolano le medie per viaggio; "ancora in rete" sono le
 auto non arrivate alla fine. In tutte le corse: nessuna collisione e nessun
 rosso bruciato.
+
+Le righe di Gärtnerstraße con la qualità attiva sono state misurate prima
+della regola dei dati fermi (vedi «Previsione dei semafori»): ora, da 914 s
+a 1550 s, cioè per circa 10,6 dei 25 minuti misurati, tutte le previsioni
+di Gärtnerstraße sono tolte, e quelle righe vanno rimisurate. Willy-Brandt-Straße
+non cambia: il suo flusso non tace mai per più di 7 s.
 
 Willy-Brandt-Straße:
 

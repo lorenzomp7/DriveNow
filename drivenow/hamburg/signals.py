@@ -53,6 +53,7 @@ class SignalHistory:
             s.sort()
             self.times[ds] = [t for t, _ in s]
             self.codes[ds] = [c for _, c in s]
+        self._all_times: List[int] = sorted(t for ts in self.times.values() for t in ts)
 
     @classmethod
     def load(cls, path: str) -> "SignalHistory":
@@ -64,6 +65,14 @@ class SignalHistory:
 
     def __contains__(self, ds: int) -> bool:
         return ds in self.times
+
+    def last_update(self, t: float) -> Optional[int]:
+        """Time of the newest row of the whole feed (any datastream) up to ``t``, or None.
+
+        One signal can stay red for a long time; a feed of many signals that
+        reports nothing at all for minutes has stopped."""
+        i = bisect.bisect_right(self._all_times, t) - 1
+        return self._all_times[i] if i >= 0 else None
 
     def code_at(self, ds: int, t: float) -> int:
         ts = self.times.get(ds)
@@ -359,24 +368,38 @@ class QualityMonitor:
     ``status``: "hidden" below ``minimum`` (no forecast shown nor used),
     "certain" from ``certain_at`` on, otherwise "uncertain". An unknown quality
     is "uncertain": never certain, but not a reason to hide the light either.
+
+    Stalled feed: as PrioBike (quality -1 when the data are more than 10
+    minutes old), ``stale(t)`` is true when the whole feed (every datastream
+    of the history) has had no row for more than ``max_age`` seconds; the
+    world then withdraws the forecast. It is judged on the feed, not on one
+    signal, because a signal can stay red for a long time (Gärtnerstraße's
+    ds 9901 for 3328 s). Seconds of a stale feed are not compared. Limit: a
+    history holding a single signal cannot tell a stopped feed from a long red.
     """
 
     def __init__(self, history: SignalHistory,
                  forecast: Callable[[int, float, float], Optional[List[Window]]],
                  window: int = 120, min_samples: int = 60,
-                 certain_at: float = 0.9, minimum: float = 0.5) -> None:
+                 certain_at: float = 0.9, minimum: float = 0.5, max_age: float = 600.0) -> None:
         self.h = history
         self.forecast = forecast
         self.window = int(window)
         self.min_samples = min_samples
         self.certain_at = certain_at
         self.minimum = minimum
+        self.max_age = max_age
         self._samples: Dict[int, Deque[Tuple[int, bool]]] = {}
         self._last: Dict[int, int] = {}
 
+    def stale(self, t: float) -> bool:
+        """The feed has reported nothing for more than ``max_age`` seconds."""
+        last = self.h.last_update(t)
+        return last is not None and t - last > self.max_age
+
     def _sample(self, ds: int, s: int) -> Optional[bool]:
         code = self.h.code_at(ds, s)
-        if code not in KNOWN:
+        if code not in KNOWN or self.stale(s):
             return None
         w = self.forecast(ds, s - 1, 2)
         if w is None:

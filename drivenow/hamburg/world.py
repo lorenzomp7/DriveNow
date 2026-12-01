@@ -12,7 +12,9 @@ The forecast's quality is measured live (``signals.QualityMonitor``, N°2 of the
 how often, in the last 120 s, it was right one second ahead. Below ``quality_min``
 the light gets no forecast at all (treated as a light without data); below
 ``quality_certain`` its windows are marked uncertain, and the advice then uses them
-only for small changes (``glosa.advise``).
+only for small changes (``glosa.advise``). If the whole recorded feed has reported
+nothing for more than 10 minutes (PrioBike: quality -1), every forecast is withdrawn
+the same way until it resumes.
 """
 
 from __future__ import annotations
@@ -225,6 +227,8 @@ class HamburgWorld(ProbeReports, SumoWorld):
             self._wcache[key] = (w, sure)
         if self.quality_monitor is None or w is None:
             return w, None, "certain", sure
+        if self.quality_monitor.stale(real):
+            return w, None, "hidden", sure   # the feed stopped more than 10 min ago: data too old
         q = self.quality_monitor.quality(ds, real)
         return w, q, self.quality_monitor.status(q), sure
 
