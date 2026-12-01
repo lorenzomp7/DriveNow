@@ -399,8 +399,10 @@ const DIRS = ["accelera", "mantieni", "rallenta", "aspetta", "riparti", "incerto
 const dirOf = (v) => (DIRS.includes(v[17]) ? v[17] : null);
 const seenOf = (v) => (Array.isArray(v[17]) ? v[17] : v[18] || null);
 const DIR_ICON = { accelera: "↑", mantieni: "=", rallenta: "↓", aspetta: "⏱", riparti: "↗", incerto: "~" };
-// A new direction is shown only after it has lasted DIR_HOLD ms (1 s; ?dir_hold=ms), so the
-// title does not flicker at the edge of the band; «aspetta» shows at once.
+// A move to «Accelera» or «Velocità giusta» is shown only after it has lasted DIR_HOLD ms
+// (1 s; ?dir_hold=ms), so the title does not flicker at the edge of the band. Directions that
+// make the driver slower or more careful (riparti, incerto, rallenta, aspetta) show at once.
+const DIR_AT_ONCE = new Set(["riparti", "incerto", "rallenta", "aspetta"]);
 const DIR_HOLD = (() => {
   const q = Number(new URLSearchParams(location.search).get("dir_hold"));
   return Number.isFinite(q) && q >= 0 && new URLSearchParams(location.search).has("dir_hold") ? q : 1000;
@@ -408,7 +410,7 @@ const DIR_HOLD = (() => {
 const dirState = { id: null, shown: null, pending: null, since: 0 };
 function steadyDir(id, dir) {
   const st = dirState, now = performance.now();
-  if (st.id !== id || st.shown === null || dir === null || dir === "aspetta" || DIR_HOLD === 0) {
+  if (st.id !== id || st.shown === null || dir === null || DIR_AT_ONCE.has(dir) || DIR_HOLD === 0) {
     Object.assign(st, { id, shown: dir, pending: null });
   } else if (dir === st.shown) {
     st.pending = null;
@@ -463,7 +465,9 @@ function hudFromFrame() {
   // Never «Accelera» towards a zebra crossing or a closed road (the server already avoids it).
   let dir = steadyDir(v[0], dirOf(v));
   if (dir === "accelera" && (nk === "crossing" || nk === "closure")) dir = "mantieni";
-  const steer = dir && (kind === "go" || kind === "slow" || kind === "stop");
+  // Only towards a light or a give-way line: a zebra crossing, a closure or anything else keeps
+  // its own texts («Strisce pedonali tra N m: non accelerare»).
+  const steer = dir && (nk === "signal" || giveWay) && (kind === "go" || kind === "slow" || kind === "stop");
   const dirLabels = {
     accelera: `Accelera fino a ${target} km/h: ${giveWay ? "arrivi quando la strada è libera" : "arrivi col verde"}`,
     mantieni: "Velocità giusta",

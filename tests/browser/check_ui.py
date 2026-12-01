@@ -199,6 +199,40 @@ def check_direction():
                 expect(page.locator('#kind')).to_have_text(re.compile(r'^Accelera fino a 38 km/h'))
                 page.evaluate(show, frame(15, Advice('stop', None, None, None)))
                 expect(page.locator('#kind')).to_have_text(re.compile(r'^Il verde non si prende'))  # at once
+                # Safety directions show at once even with the hold: only a move to «Accelera» or
+                # «Velocità giusta» waits. Each check right after a single frame, no waiting.
+                def back_to_accelerate():
+                    page.evaluate(show, frame(15, slow))
+                    page.wait_for_timeout(1100)
+                    page.evaluate(show, frame(15, slow))
+                    expect(page.locator('#kind')).to_have_text(re.compile(r'^Accelera'))
+                for v, notes, want in [(0, (), 'In coda: riparti con calma'),
+                                       (15, ('uncertain:J00',), 'Stima del verde incerta'),
+                                       (50, (), re.compile(r'^Alza il piede')),
+                                       (3, (), 'In coda: riparti con calma')]:
+                    back_to_accelerate()
+                    page.evaluate(show, frame(v, slow, notes=notes))
+                    assert page.locator('#kind').text_content() != '' and \
+                        not page.locator('#kind').text_content().startswith('Accelera'), (v, notes)
+                    expect(page.locator('#kind')).to_have_text(want, timeout=100)
+                page.close()
+                # A zebra crossing ahead: no direction texts, the crossing text stays.
+                page = browser.new_page(viewport={'width': 1440, 'height': 900})
+                page.on('pageerror', lambda error: errors.append(str(error)))
+                page.route('**/api/stream', lambda route: route.abort())
+                page.goto(f'http://127.0.0.1:{server.server_port}/?stale_grey=600&stale_hide=1200&dir_hold=0',
+                          wait_until='domcontentloaded')
+                expect(page.locator('#net-name')).not_to_have_text('…')
+                zebra = NextControl('crossing', 'J00', 60.0, '')
+                for v in (0, 15, 38, 50):
+                    f = dict(base)
+                    f['vehicles'] = [vehicle_row(net, 'x', 'W0>J00', 60.0, v * KMH, True, slow, zebra) + [None]]
+                    page.evaluate(show, f)
+                    expect(page.locator('#advice')).to_have_text(re.compile(r'^Strisce pedonali tra 60 m: non accelerare'))
+                    said = page.locator('#kind').text_content() + page.locator('#advice').text_content()
+                    for bad in ('col verde', 'riparti', 'Accelera', 'Velocità giusta', 'Alza il piede fino'):
+                        assert bad not in said, (v, said)
+                    assert page.locator('#dir-icon').text_content() == '', v
                 assert not errors, errors
                 print('PASS: direction of the advice (accelera / mantieni / rallenta / aspetta)')
             finally:
