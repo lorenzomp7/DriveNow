@@ -42,12 +42,15 @@ Poi apri <http://localhost:8000>. La mappa si aggiorna 5 volte al secondo:
   Davanti a un semaforo (o a una precedenza) dice cosa fare con il pedale,
   confrontando la velocità dell'auto con la fascia: «↑ Accelera fino a 38 km/h:
   arrivi col verde», «= Velocità giusta», «↓ Alza il piede fino a 31 km/h» o
-  «⏱ Il verde non si prende: lascia scorrere l'auto». A un'auto ferma in coda,
-  vicino alle strisce pedonali o a una strada chiusa non dice mai «Accelera».
+  «⏱ Il verde non si prende: lascia scorrere l'auto». A un'auto ferma in coda
+  dice «In coda: riparti con calma» (né «Accelera» né «scendi»); con un verde solo
+  probabile «Stima del verde incerta», mai «arrivi col verde»; vicino alle strisce
+  pedonali o a una strada chiusa mai «Accelera». Una nuova indicazione si mostra
+  dopo 1 s, così il titolo non sfarfalla al bordo della fascia («aspetta» subito).
   Se i dati dal server si interrompono, dopo 2 s il pannello diventa grigio
   («Collegamento perso») e dopo 5 s il consiglio sparisce, anche dalla mappa,
   finché non torna il collegamento (soglie impostabili con
-  `?stale_grey=2&stale_hide=5`). Il server manda un frame almeno ogni secondo,
+  `?stale_grey=2&stale_hide=5`, il grigio mai sotto 1,5 s). Il server manda un frame almeno ogni secondo,
   anche a simulazione ferma, così una pausa non sembra un collegamento perso;
 - **il confronto** misura, sui viaggi completati, fermate, frenate, energia
   buttata nei freni e tempo di viaggio delle auto che seguono il consiglio
@@ -1769,8 +1772,9 @@ semafori. Include una verifica eseguibile con il sorgente upstream reale;
 le finestre di verde possono essere fornite dal controllore, stimate dagli stati già osservati con `learn_signals=True`
 o, per un agente che rispetta regole note (verde minimo e massimo, decisioni, giallo), ricavate da quelle regole con
 `timing=AgentTiming(...)`: per default finestre certe più probabili, con lo stato letto dai colori perché LibSignal usa un
-proprio programma semaforico. La prova con un agente a regole (`tools/libsignal_smoke.py --committed`) non ha trovato
-nessun verde promesso falso.
+proprio programma semaforico; il giallo delle regole deve essere quello vero, e un semaforo che le smentisce non riceve
+più finestre. La prova con un agente a regole (`tools/libsignal_smoke.py --committed certain`) non ha trovato verdi certi
+falsi (40 finestre certe in 600 passi); in modo «certe + probabili» quella corsa non ha dato finestre certe da verificare.
 
 ## Confronto previsioni con Darts
 

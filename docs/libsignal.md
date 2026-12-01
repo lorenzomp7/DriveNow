@@ -89,18 +89,27 @@ bridge = LibSignalAdvisor(world, timing=AgentTiming(min_green=5, max_green=30, y
   quindi indice e tempo trascorso del programma XML non significano nulla. Un cambio
   visto tra due passi è avvenuto in quell'intervallo: si tengono le finestre certe valide
   per entrambi gli estremi. Finché non ha visto un cambio, la fonte si astiene (`None`).
-- **Il giallo deve essere quello vero.** Al commit fissato LibSignal, dopo i primi passi,
-  passa da un verde all'altro **senza giallo** (`pseudo_step`: `current_phase_time` non
-  torna più a 0), quindi con LibSignal si usa `yellow=0`. Un giallo più lungo del vero
-  promette verdi che non ci sono: la prova qui sotto li conta.
+- **Il giallo deve essere esattamente quello vero, nei due versi**: più corto promette il
+  verde durante il giallo, più lungo (o un giallo che non c'è) può promettere verde dopo
+  la fine del verde vero. Al commit fissato LibSignal, dopo i primi passi, passa da un
+  verde all'altro **senza giallo** (si legge in `pseudo_step`: `current_phase_time` non
+  torna più a 0), quindi con LibSignal si usa `yellow=0`. Le sue fasi intermedie, quando
+  ci sono, mostrano `r` e non `y`.
+- **Regole smentite → astensione.** La fonte controlla ogni cambio tra i due verdi: un
+  passaggio diretto quando le regole prevedono un giallo, una fase intermedia quando non
+  lo prevedono, o di durata diversa da `yellow + all_red` (oltre 0,5 s), segnano il
+  semaforo (`source.inconsistent`) e da lì non riceve più finestre. Anche colori letti più
+  di `max_age` (0,5 s) prima della richiesta non danno finestre.
 - `timing`, `windows_fn` e `learn_signals` si escludono a vicenda; `mode` senza `timing` è
   un errore. Serve il file della rete (`world.net` o `net_path=`) per conoscere i movimenti.
   Funziona con programmi a due verdi (verde, giallo, verde, giallo) come le griglie di
   `data/sumo/`.
 
 Lo stesso `drivenow.committed.CommittedSignalSource(world.eng, rete, AgentTiming(...),
-mode="certain", state_from="colors")` si può passare come `windows_fn`: l'adapter chiama il
-suo `observe` a ogni passo. Con `state_from="program"` (default, usato da
+mode="certain", state_from="colors")` si può passare come `windows_fn`. In generale, se la
+fonte delle finestre (`windows_fn`, `timing` o `learn_signals`) ha un metodo `observe(t)`,
+l'adapter lo chiama a ogni `step()`, prima dei consigli: una fonte che deve osservare i
+colori non va aggiornata a mano. Con `state_from="program"` (default, usato da
 `tools/ppo_bench.py`) legge invece fase e tempo trascorso del programma XML, giusto solo
 quando l'agente comanda proprio quel programma.
 
@@ -128,9 +137,13 @@ Non allena agenti e non scarica dati o modelli durante l'esecuzione.
 Con `--committed committed` (o `certain`) lo script usa invece un agente a regole
 (`RuleAgent`: verde tra `--min-green` e `--max-green`, default 5 e 30 s) e
 `LibSignalAdvisor(timing=...)` con `--yellow` (default 0, come LibSignal); conta i secondi
-di finestre certe smentite dal colore vero (`false_green_s`, deve restare 0) e i gialli
-visti. Esito del 01/12/2026, 600 passi: 0 s di verde promesso falso in entrambi i modi,
-0 gialli dopo l'avvio; dettagli in [ppo-semafori.md](ppo-semafori.md).
+di finestre certe smentite dal colore vero (`false_green_s`, deve restare 0; `null` se
+non è stata data nessuna finestra certa, quindi non c'era nulla da verificare), gli stati
+diversi dai verdi del programma di LibSignal e i semafori che violano le regole. Esito del
+01/12/2026, 600 passi, giallo 0: con «solo certe» 40 finestre certe e 0 s di verde
+promesso falso; con «certe + probabili» nessuna finestra certa data, quindi la metrica non
+è verificabile in quella corsa; nessuno stato intermedio visto. Con `--yellow 3` il
+semaforo viene segnalato e non riceve finestre. Dettagli in [ppo-semafori.md](ppo-semafori.md).
 
 Il workflow `LibSignal integration` ripete queste verifiche e i test del ponte.
 La prova locale ha prodotto 1.865 campioni veicolo; è un controllo di

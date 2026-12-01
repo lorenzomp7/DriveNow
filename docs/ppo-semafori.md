@@ -146,19 +146,33 @@ dell'agente (`timing=AgentTiming(...)`); «solo certe» resta come `mode="certai
 LibSignal lo stato si legge dai colori, perché LibSignal usa un proprio programma
 ([libsignal.md](libsignal.md)). Prova con `tools/libsignal_smoke.py --committed`, LibSignal
 `127af9f`, rete 1×1, 600 passi, agente a regole (verde 5-30 s; cambia quando gli ingressi
-in rosso hanno più auto ferme di quelli in verde), giallo 0 s, una sola corsa per modo:
+in rosso hanno più auto ferme di quelli in verde), una sola corsa per riga:
 
-| Modo | Cambi | Gialli visti | Finestre certe | Finestre probabili | Consigli con semaforo | Verde promesso falso |
-|---|---|---|---|---|---|---|
-| certe + probabili | 27 | 0 | 0 | 336 | 365 | 0 s |
-| solo certe | 27 | 0 | 40 | 0 | 698 | 0 s |
+| Modo | Giallo supposto | Cambi | Stati tra i verdi visti | Semaforo segnalato | Finestre certe | Finestre probabili | Consigli con semaforo | Verde promesso falso |
+|---|---|---|---|---|---|---|---|---|
+| solo certe | 0 s | 27 | 0 | no | 40 | 0 | 698 | 0 s |
+| certe + probabili | 0 s | 27 | 0 | no | 0 | 336 | 365 | — (nessuna finestra certa data: non verificabile in questa corsa) |
+| solo certe | 3 s | 28 | 0 | sì | 0 | 0 | 0 | — |
+| certe + probabili | 3 s | 28 | 0 | sì | 0 | 0 | 0 | — |
 
 È una prova di compatibilità, non un benchmark: dice che il ponte funziona con il vero
-`World` di LibSignal e che nessuna finestra certa è stata smentita, non quanto il consiglio
-aiuti. Conferma anche che LibSignal, dopo l'avvio, cambia verde senza giallo. Con
-`--yellow 3` (un giallo che non c'è) la stessa prova dà ancora 0 s, perché con un verde
-massimo di 30 s l'attesa del verde non dà mai una finestra certa: l'errore sul giallo lo
-mostrano i test (`tests/test_committed.py`), non questa prova.
+`World` di LibSignal e che le 40 finestre certe date con le regole giuste non sono mai
+state smentite, non quanto il consiglio aiuti. Si controllano solo le finestre certe: le
+probabili, per definizione, possono non avverarsi.
+
+**Il giallo deve essere esattamente quello vero, nei due versi.** Un giallo supposto più
+corto del vero promette il verde mentre c'è ancora il giallo; uno più lungo (o un giallo
+che non c'è) sposta in avanti il verde atteso e può promettere secondi di verde dopo che il
+verde vero è già finito. Che LibSignal `127af9f`, dopo l'avvio, cambi verde senza giallo si
+legge nel codice (`pseudo_step`: `current_phase_time` non torna più a 0, quindi si chiama
+direttamente `_change_phase`); la prova lo conferma: nessuno stato diverso dai verdi del suo
+programma (le sue fasi intermedie mostrano `r`, non `y`, e sono contate anch'esse). Per
+questo la fonte controlla ogni cambio tra i due verdi: se non dura `yellow + all_red`
+(±0,5 s) il semaforo viene segnalato e da quel momento non riceve più finestre, come nelle
+righe con giallo supposto 3 s. I test (`tests/test_committed.py`,
+`test_a_wrong_yellow_makes_the_light_abstain`) provano i due versi (vero 3 s e supposto 0;
+vero 0 e supposto 3), con verde massimo 8 e 30 s: nessun verde certo falso. Con verde
+massimo 30 s, in questa corsa, l'attesa del verde non ha dato finestre certe.
 
 Resta del punto 7: lo stesso calcolo per `AdaptivePlan` nel simulatore interno (dopo il
 punto 23) e i programmi con più di due verdi (punto 61).

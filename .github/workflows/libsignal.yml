@@ -6,6 +6,7 @@ on:
       - 'drivenow/**'
       - 'tools/libsignal_smoke.py'
       - 'tests/test_libsignal.py'
+      - 'tests/test_committed.py'
       - 'requirements-libsignal.txt'
       - '.github/workflows/libsignal.yml'
   pull_request:
@@ -13,6 +14,7 @@ on:
       - 'drivenow/**'
       - 'tools/libsignal_smoke.py'
       - 'tests/test_libsignal.py'
+      - 'tests/test_committed.py'
       - 'requirements-libsignal.txt'
       - '.github/workflows/libsignal.yml'
   workflow_dispatch:
@@ -21,7 +23,7 @@ permissions:
 jobs:
   real-sumo-world:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 20   # 900 + 2 × 600 passi, ciascuno dopo i 500 di avvio di LibSignal
     steps:
       - uses: actions/checkout@v4
       - uses: actions/checkout@v4

@@ -19,12 +19,18 @@ parametri della simulazione. Una seconda pagina avvia la guida autonoma
   la pagina riceve frame costruiti in Python, con la velocità dell'auto scelta.
   Sotto la fascia il titolo deve essere «Accelera fino a 38 km/h…» e nessun testo
   deve dire «scendi»; poi «Velocità giusta», «Alza il piede fino a…», «Il verde
-  non si prende…»; ferma in coda, mai «Accelera»;
+  non si prende…»; a 0 e 3 km/h «In coda: riparti con calma», mai «Accelera» né
+  «scendi»; con finestre solo probabili «Stima del verde incerta», mai «arrivi col
+  verde». Queste prove usano `?dir_hold=0`; una seconda pagina, con la tenuta
+  normale di 1 s, verifica che la nuova indicazione arrivi solo dopo 1 s e
+  «aspetta» subito;
 - **consiglio scaduto** (punto 50): la prova tiene il lock del server, che smette
   di produrre frame; dopo almeno 1,5 s il pannello deve essere grigio con
   «Collegamento perso», dopo almeno 4,5 s il consiglio nascosto
   (`data-reason="stale"`, velocità «—»); rilasciato il lock, tutto torna normale.
-  Le soglie della pagina si cambiano con `?stale_grey=…&stale_hide=…` (secondi).
+  Le soglie della pagina si cambiano con `?stale_grey=…&stale_hide=…` (secondi;
+  il grigio mai sotto 1,5 s, con il solo `stale_grey` il consiglio sparisce a
+  max(grey, 5) s): la prova verifica anche questa lettura.
 
 Non richiede SUMO. Con un Chromium già installato altrove,
 `DRIVENOW_CHROMIUM=/percorso/chrome` lo usa al posto di quello scaricato da
