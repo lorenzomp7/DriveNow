@@ -159,6 +159,25 @@ Tutto il calcolo è in `drivenow/glosa.py`, separato da mappa e simulazione.
    sulla strada principale: un sensore all'incrocio o le auto stesse che
    condividono la posizione.
 
+8. **Semaforo senza dati davanti.** Un semaforo di cui non si sa nulla (nessun
+   dato, nessuna previsione, segnalato guasto) può essere rosso. DriveNow non
+   usa nessun semaforo oltre quello: il consiglio resta «guida normalmente»
+   (o il tetto di una rotonda, di una coda o di un cantiere prima) e il
+   pannello dice «Semaforo senza dati tra X m: guida secondo il semaforo»
+   (`Advisor.unknown_lights = "block"`, default; `"ignore"` è il comportamento
+   precedente, che lo saltava). Una coda ferma davanti a quel semaforo fa
+   scorrere l'auto fino alla coda, anche se più avanti c'è un semaforo con dati.
+9. **Da quanto lontano parte il consiglio.** `Advisor.activation` (metri,
+   default nessun limite oltre i 700 m di `lookahead`): oltre quella distanza il
+   semaforo non viene consigliato, il pannello dice solo «Semaforo tra X m» e la
+   mappa colora l'accesso solo da lì. Misure in «Semaforo senza dati,
+   distanza di attivazione e margini».
+10. **Margine secondo la fonte.** I margini del punto 2 possono essere più
+    larghi per le finestre che sono una previsione statistica o imparata
+    (`Advisor.forecast_margin`) e per quelle solo probabili, non certe
+    (`Advisor.likely_margin`). Di default restano 1 s: misure in «Semaforo
+    senza dati, distanza di attivazione e margini».
+
 Se nessuna velocità prende il verde, il consiglio è di lasciar scorrere l'auto
 fino alla linea, così si arriva piano e senza frenate brusche.
 
@@ -247,8 +266,8 @@ quasi tutta l'ora di prova. In quel caso il ciclo si ricava dagli inizi del
 verde del semaforo stesso. Se non c'è un ciclo regolare (una strada
 principale che diventa rossa solo a richiesta), la previsione è la quota di
 tempo in cui il semaforo è stato verde nell'ultima mezz'ora. Se non si sa
-proprio nulla, DriveNow non dà consigli per quel semaforo, invece di
-considerarlo sempre rosso.
+proprio nulla, DriveNow non dà consigli per quel semaforo né per quelli oltre
+(punto 8 di «Come funziona il calcolo»), invece di considerarlo sempre rosso.
 
 Ecco quanto la previsione indovina lo stato reale nell'ora di prova
 (Willy-Brandt-Straße):
@@ -265,6 +284,9 @@ più frequente è prudente: un verde reale che il modello non dà per certo.
 ### Effetto in simulazione
 
 Ogni esperimento dura un'ora; il confronto è tra 0% e 100% di auto DriveNow.
+Queste misure, come le altre di Amburgo, sono precedenti alla regola sul
+semaforo senza dati (punto 8): il suo effetto è in «Semaforo senza dati,
+distanza di attivazione e margini».
 L'"oracolo" usa il futuro registrato al posto della previsione e indica il
 massimo ottenibile con una previsione perfetta.
 
@@ -354,6 +376,73 @@ l'orario imparato resta da un giorno all'altro.
 Rispetto a nessun consiglio (tabella più sopra), a Willy-Brandt-Straße
 DriveNow ora toglie l'8% delle fermate e il 36% dell'energia nei freni, per
 il 6% di tempo in più.
+
+### Semaforo senza dati, distanza di attivazione e margini
+
+Tre regole del consiglio (punti 8–10 di «Come funziona il calcolo»), misurate
+a Willy-Brandt-Straße con la previsione statistica, i semafori imparati dalle
+auto (`--learner check`), domanda `assumed`, scala 1,0 e 100% di auto
+DriveNow. Due semi per riga (1 e 2): due semi non sono una prova, ma dicono
+quanto balla il risultato.
+
+**Semaforo senza dati (`unknown_lights`).** Un'ora, nessun warm-up, misura
+su tutti i viaggi finiti:
+
+| Willy-Brandt-Straße, 60 min, semi 1–2 | Fermate | Frenate | Energia nei freni | Tempo | Viaggi finiti |
+|---|---|---|---|---|---|
+| `ignore`: semaforo senza dati saltato (comportamento precedente) | 3,03 | 9,52 | 222 kJ | 334 s | 2.856 |
+| `block`: nessun consiglio oltre quel semaforo (default) | 2,93 | 9,48 | 228 kJ | 339 s | 2.797 |
+
+La riga `ignore` rifà esattamente i numeri delle tabelle precedenti
+(3,03 fermate, 222 kJ, 334 s, 2.856 viaggi). Con `block` le fermate calano del
+3%, l'energia nei freni sale del 3%, il tempo dell'1,6% (tra i due semi di
+`ignore` ballano 10 s) e i viaggi finiti sono il 2% in meno: non si consiglia
+più di rallentare per un verde oltre un semaforo che può essere rosso. In
+circa un aggiornamento del consiglio su dieci c'è davanti un semaforo senza
+dati. `block` resta il default perché il consiglio non deve mai contare su un
+semaforo di cui non si sa nulla; nessun tetto di velocità davanti a quel
+semaforo (`unknown_entry=None`), che farebbe rallentare a ogni semaforo
+non coperto.
+
+**Le altre tabelle di Amburgo in questo README sono state misurate prima di
+questa regola**, cioè come `--unknown-lights ignore`: per confrontarle con nuove
+corse usare quell'opzione, oppure rifare anche la base con il default.
+
+**Distanza di attivazione e margini: griglia ridotta.** Per stare nel tempo di
+calcolo queste corse durano **30 minuti in tutto, di cui i primi 5 di warm-up**
+(i viaggi partiti nel warm-up non sono misurati), quindi i numeri **non sono
+confrontabili con le tabelle da un'ora**: la base è rifatta agli stessi
+parametri, con il default `block`. Provati solo 250 e 400 m per
+l'attivazione e 3 e 7 s per il margine delle previsioni.
+
+| Willy-Brandt-Straße, 30 min (5 di warm-up), semi 1–2 | Fermate | Frenate | Energia nei freni | Tempo | Viaggi finiti | Scarto tra i semi (energia / tempo) |
+|---|---|---|---|---|---|---|
+| Base: nessuna soglia, margine 1 s (default) | 2,69 | 8,94 | 216,9 kJ | 254 s | 1.068 | 4,6 kJ / 1,1 s |
+| `activation` 250 m | 2,68 | 8,91 | 219,8 kJ | 246 s | 1.033 | 2,4 kJ / 2,3 s |
+| `activation` 400 m | 2,84 | 9,38 | 224,2 kJ | 268 s | 1.101 | 17,8 kJ / 18,9 s |
+| `forecast_margin` 3 s | 2,66 | 8,89 | 214,6 kJ | 252 s | 1.048 | 0,1 kJ / 9,0 s |
+| `forecast_margin` 7 s | 2,69 | 8,81 | 210,9 kJ | 255 s | 1.055 | 1,0 kJ / 2,5 s |
+
+Nessuna collisione e nessun passaggio col rosso in tutte le corse.
+
+- **Attivazione.** Con 250 m il tempo medio cala del 3%, ma finiscono il 3% di
+  viaggi in meno, quindi il tempo è misurato su viaggi in parte diversi;
+  l'energia nei freni sale dell'1%. Con 400 m i due semi divergono più
+  dell'effetto (un seme è come la base, l'altro molto peggio). Nessun
+  vincitore chiaro: `Advisor.activation` resta `None` (nessuna soglia oltre i
+  700 m di `lookahead`).
+- **Margine delle previsioni.** Con 7 s l'energia nei freni cala del 3% in
+  entrambi i semi, a parità di tempo, con l'1% di viaggi finiti in meno; con
+  3 s dell'1%. È poco più dello scarto tra i semi della base (4,6 kJ) e
+  misurato su corse brevi: un candidato da confermare con corse da un'ora,
+  non ancora un guadagno chiaro. `forecast_margin` e `likely_margin` restano
+  quindi `None` (margine di 1 s come per i piani fissi).
+
+```bash
+python tools/hamburg_experiment.py predict --scenario willy-brandt --seed 1 --unknown-lights ignore   # o block
+python tools/hamburg_experiment.py predict --scenario willy-brandt --seed 1 --minutes 30 --warmup 5 --activation 250
+python tools/hamburg_experiment.py predict --scenario willy-brandt --seed 1 --minutes 30 --warmup 5 --forecast-margin 7
+```
 
 ### Code e incroci "precedenza a destra"
 
