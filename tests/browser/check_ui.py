@@ -13,9 +13,9 @@ from drivenow.server import Runner, make_handler
 from drivenow.advisor import NextControl
 from drivenow.glosa import Advice
 from drivenow.simulation import vehicle_row
+from playwright.sync_api import sync_playwright, expect
 
 KMH = 1 / 3.6
-from playwright.sync_api import sync_playwright, expect
 
 
 def main():
@@ -139,7 +139,9 @@ def check_direction():
     base = sim.snapshot()
     nc = NextControl('signal', 'J00', 120.0, 'EW', lights=[('J00', 'EW', 120.0, 'W0>J00')])
 
-    def frame(v_kmh, adv):
+    def frame(v_kmh, adv, notes=()):
+        if notes:
+            adv = Advice(adv.kind, adv.low, adv.high, adv.target, notes=list(notes))
         f = dict(base)
         f['vehicles'] = [vehicle_row(net, 'x', 'W0>J00', 60.0, v_kmh * KMH, True, adv, nc) + [None]]
         return f
@@ -153,7 +155,7 @@ def check_direction():
                 page = browser.new_page(viewport={'width': 1440, 'height': 900})
                 page.on('pageerror', lambda error: errors.append(str(error)))
                 page.route('**/api/stream', lambda route: route.abort())
-                page.goto(f'http://127.0.0.1:{server.server_port}/?stale_grey=600&stale_hide=1200',
+                page.goto(f'http://127.0.0.1:{server.server_port}/?stale_grey=600&stale_hide=1200&dir_hold=0',
                           wait_until='domcontentloaded')
                 expect(page.locator('#net-name')).not_to_have_text('…')
                 show = 'f => { selected = "x"; showFrame(f); }'
@@ -168,9 +170,35 @@ def check_direction():
                 expect(page.locator('#kind')).to_have_text(re.compile(r'^Alza il piede fino a 38 km/h'))
                 page.evaluate(show, frame(40, Advice('stop', None, None, None)))
                 expect(page.locator('#kind')).to_have_text(re.compile(r'^Il verde non si prende'))
-                # A standing car in a queue is never told to accelerate.
-                page.evaluate(show, frame(0, slow))
-                expect(page.locator('#kind')).not_to_contain_text('Accelera')
+                # A standing or creeping car in a queue: never «Accelera», never «scendi».
+                for v in (0, 3):
+                    page.evaluate(show, frame(v, slow))
+                    expect(page.locator('#kind')).to_have_text('In coda: riparti con calma')
+                    said = page.locator('#kind').text_content() + page.locator('#advice').text_content()
+                    assert 'scendi' not in said and 'Accelera' not in said, (v, said)
+                    assert 'riparte' in said, said
+                # Advice on windows that are only probable: never a promise of the green.
+                page.evaluate(show, frame(15, slow, notes=['uncertain:J00']))
+                expect(page.locator('#kind')).to_have_text('Stima del verde incerta')
+                said = page.locator('#kind').text_content() + page.locator('#advice').text_content()
+                assert 'Accelera' not in said and 'arrivi col verde' not in said and 'scendi' not in said, said
+                page.close()
+                # Without dir_hold=0 a new direction must last 1 s before it shows (no flicker).
+                page = browser.new_page(viewport={'width': 1440, 'height': 900})
+                page.on('pageerror', lambda error: errors.append(str(error)))
+                page.route('**/api/stream', lambda route: route.abort())
+                page.goto(f'http://127.0.0.1:{server.server_port}/?stale_grey=600&stale_hide=1200',
+                          wait_until='domcontentloaded')
+                expect(page.locator('#net-name')).not_to_have_text('…')
+                page.evaluate(show, frame(38, slow))
+                expect(page.locator('#kind')).to_have_text('Velocità giusta')
+                page.evaluate(show, frame(15, slow))
+                expect(page.locator('#kind')).to_have_text('Velocità giusta')   # held
+                page.wait_for_timeout(1100)
+                page.evaluate(show, frame(15, slow))
+                expect(page.locator('#kind')).to_have_text(re.compile(r'^Accelera fino a 38 km/h'))
+                page.evaluate(show, frame(15, Advice('stop', None, None, None)))
+                expect(page.locator('#kind')).to_have_text(re.compile(r'^Il verde non si prende'))  # at once
                 assert not errors, errors
                 print('PASS: direction of the advice (accelera / mantieni / rallenta / aspetta)')
             finally:

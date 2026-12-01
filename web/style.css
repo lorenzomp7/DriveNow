@@ -93,6 +93,7 @@ h1 { font-size: 17px; margin: 0; letter-spacing: .2px; }
 .dir-accelera, .kind.dir-accelera, .dir-mantieni, .kind.dir-mantieni { color: var(--go); }
 .dir-rallenta, .kind.dir-rallenta { color: var(--slow); }
 .dir-aspetta, .kind.dir-aspetta { color: var(--stop); }
+.dir-riparti, .kind.dir-riparti, .dir-incerto, .kind.dir-incerto { color: var(--muted); }
 .advice { margin: 10px 0 8px; font-size: 13.5px; line-height: 1.4; color: #c9d4df; min-height: 38px; }
 .facts { margin: 0; display: grid; gap: 6px; }
 .facts div { display: flex; justify-content: space-between; gap: 10px; font-size: 13px; border-top: 1px solid var(--line); padding-top: 6px; }

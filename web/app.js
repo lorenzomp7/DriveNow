@@ -390,10 +390,30 @@ const COLOR_NAME = { G: "verde", y: "giallo", r: "rosso" };
 
 // [17] is what to do with the pedal (display.advice_direction), [18] what a self-driving car
 // sees. Recordings made before the direction existed have the second at [17].
-const DIRS = ["accelera", "mantieni", "rallenta", "aspetta"];
+const DIRS = ["accelera", "mantieni", "rallenta", "aspetta", "riparti", "incerto"];
 const dirOf = (v) => (DIRS.includes(v[17]) ? v[17] : null);
 const seenOf = (v) => (Array.isArray(v[17]) ? v[17] : v[18] || null);
-const DIR_ICON = { accelera: "↑", mantieni: "=", rallenta: "↓", aspetta: "⏱" };
+const DIR_ICON = { accelera: "↑", mantieni: "=", rallenta: "↓", aspetta: "⏱", riparti: "↗", incerto: "~" };
+// A new direction is shown only after it has lasted DIR_HOLD ms (1 s; ?dir_hold=ms), so the
+// title does not flicker at the edge of the band; «aspetta» shows at once.
+const DIR_HOLD = (() => {
+  const q = Number(new URLSearchParams(location.search).get("dir_hold"));
+  return Number.isFinite(q) && q >= 0 && new URLSearchParams(location.search).has("dir_hold") ? q : 1000;
+})();
+const dirState = { id: null, shown: null, pending: null, since: 0 };
+function steadyDir(id, dir) {
+  const st = dirState, now = performance.now();
+  if (st.id !== id || st.shown === null || dir === null || dir === "aspetta" || DIR_HOLD === 0) {
+    Object.assign(st, { id, shown: dir, pending: null });
+  } else if (dir === st.shown) {
+    st.pending = null;
+  } else if (st.pending !== dir) {
+    st.pending = dir; st.since = now;
+  } else if (now - st.since >= DIR_HOLD) {
+    st.shown = dir; st.pending = null;
+  }
+  return st.shown;
+}
 
 let lastAnnounce = { id: null, n: 0 };
 function updateHud() {
@@ -436,14 +456,16 @@ function hudFromFrame() {
   if (nk === "closure") { labels.cap = "Strada chiusa più avanti"; labels.stop = "Strada chiusa più avanti"; }
   // Lights and gaps at a give-way line: say what to do with the pedal, not only the kind of advice.
   // Never «Accelera» towards a zebra crossing or a closed road (the server already avoids it).
-  let dir = dirOf(v);
+  let dir = steadyDir(v[0], dirOf(v));
   if (dir === "accelera" && (nk === "crossing" || nk === "closure")) dir = "mantieni";
-  const steer = dir && (nk === "signal" || giveWay) && (kind === "go" || kind === "slow" || kind === "stop");
+  const steer = dir && (kind === "go" || kind === "slow" || kind === "stop");
   const dirLabels = {
     accelera: `Accelera fino a ${target} km/h: ${giveWay ? "arrivi quando la strada è libera" : "arrivi col verde"}`,
     mantieni: "Velocità giusta",
     rallenta: `Alza il piede fino a ${target} km/h`,
     aspetta: giveWay ? "Dai precedenza" : "Il verde non si prende: lascia scorrere l'auto",
+    riparti: "In coda: riparti con calma",
+    incerto: giveWay ? "Varco incerto" : "Stima del verde incerta",
   };
   const k = $("kind");
   if (steer) { k.textContent = dirLabels[dir]; k.className = "kind " + kind + " dir-" + dir; }
@@ -482,7 +504,13 @@ function hudFromFrame() {
     texts[kind] = `Strisce pedonali tra ${nd} m: non accelerare, potrebbe attraversare qualcuno.`;
   if (nk === "closure" && (kind === "cap" || kind === "stop"))
     texts[kind] = `La strada è chiusa tra ${nd} m: alza il piede e lascia scorrere l'auto fino a fermarti prima della chiusura.`;
-  if (steer && dir === "accelera")
+  if (steer && dir === "riparti")
+    texts[kind] = `Quando la coda riparte, sali con calma fino a circa ${target} km/h.`;
+  else if (steer && dir === "incerto")
+    texts[kind] = giveWay
+      ? `Il varco sulla strada principale è solo probabile: guida normalmente senza superare ${hi} km/h.`
+      : `Il verde è solo probabile: guida normalmente senza superare ${hi} km/h, senza inseguire il verde.`;
+  else if (steer && dir === "accelera")
     texts[kind] = giveWay
       ? `Quando la strada davanti è libera sali a circa ${target} km/h (tra ${lo} e ${hi}): arrivi all'incrocio quando la strada principale è libera, senza fermarti.`
       : `Quando la strada davanti è libera sali a circa ${target} km/h. Tra ${lo} e ${hi} km/h arrivi al semaforo col verde, senza frenare.`;

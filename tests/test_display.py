@@ -106,12 +106,28 @@ def test_direction_none_and_tolerance():
     assert advice_direction(29.9 * KMH, _adv("slow", 30, 45, 38), tolerance=0) == "accelera"
 
 
-def test_direction_never_accelerate_a_standing_car():
-    # Standing in a queue: «accelera» would push the driver into the car ahead.
-    adv = _adv("slow", 30, 45, 38)
-    assert advice_direction(0.0, adv) is None
-    assert advice_direction(0.9, adv) is None
+def test_direction_standing_car_restarts_calmly():
+    # Standing in a queue: «accelera» would push the driver into the car ahead, and the old
+    # «scendi a circa X km/h» made no sense either. 'riparti': when the queue moves, rise calmly.
+    for kind, low in (("slow", 30), ("go", 0)):
+        adv = _adv(kind, low, 45, 38)
+        assert advice_direction(0.0, adv) == "riparti"
+        assert advice_direction(0.9, adv) == "riparti"
     assert advice_direction(0.0, _adv("stop", None, None, None)) == "aspetta"
+    assert advice_direction(0.0, _adv("free", None, 50, 50)) == "mantieni"
+
+
+def test_direction_never_promises_a_green_from_probable_windows():
+    # The advice rests on windows that are only probable (note uncertain:<node>): never
+    # «Accelera … arrivi col verde».
+    adv = _adv("slow", 30, 45, 38)
+    adv.notes.append("uncertain:J00")
+    assert advice_direction(15 * KMH, adv) == "incerto"
+    assert advice_direction(38 * KMH, adv) == "mantieni"
+    assert advice_direction(50 * KMH, adv) == "rallenta"
+    skipped = _adv("slow", 30, 45, 38)
+    skipped.notes.append("uncertain-skipped:J00")   # the probable windows were NOT used
+    assert advice_direction(15 * KMH, skipped) == "accelera"
 
 
 def test_direction_never_accelerate_towards_a_crossing_or_closure():
