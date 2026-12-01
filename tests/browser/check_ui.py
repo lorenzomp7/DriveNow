@@ -236,12 +236,21 @@ def check_stale():
                 expect(hud).to_have_attribute('data-reason', 'stale', timeout=4000)
                 assert time.monotonic() - t0 >= 4.5
                 expect(page.locator('#target')).to_have_text('—')
+                expect(page.locator('#next')).to_have_text('—')
                 expect(page.locator('#advice')).to_contain_text('nascosto')
                 runner.lock.release(); held = False
                 expect(hud).not_to_have_class(re.compile(r'\bstale\b'), timeout=3000)
                 expect(page.locator('#target')).not_to_have_text('—', timeout=3000)
                 expect(page.locator('#kind')).not_to_have_text('Collegamento perso')
                 assert page.locator('#hud').get_attribute('data-reason') is None
+                # Thresholds from the address: never below 1.5 s (the heartbeat is 1 s);
+                # with only stale_grey the advice hides at max(grey, 5) s.
+                for query, grey, hide in [('stale_grey=0.2&stale_hide=0.3', 1500, 1500),
+                                          ('stale_grey=3', 3000, 5000), ('stale_grey=7', 7000, 7000),
+                                          ('stale_grey=x', 2000, 5000)]:
+                    page.goto(f'http://127.0.0.1:{server.server_port}/?{query}', wait_until='domcontentloaded')
+                    got = page.evaluate('[STALE.greyMs, STALE.hideMs]')
+                    assert got == [grey, hide], (query, got)
                 assert not errors, errors
                 print('PASS: stale advice (grey after 2 s, hidden after 5 s, back on the next frame)')
             finally:

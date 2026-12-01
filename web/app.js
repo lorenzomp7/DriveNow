@@ -12,12 +12,16 @@ const $ = (id) => document.getElementById(id);
 // Punto 50: when frames stop coming the advice gets old. After STALE.greyMs without a
 // frame the panel turns grey («Collegamento perso»), after STALE.hideMs the advice is
 // hidden. Both can be set in the address: ?stale_grey=2&stale_hide=5 (seconds).
+// The grey threshold stays above the server's 1 s heartbeat (at least 1.5 s), so a paused
+// simulation never looks like a lost link; with only stale_grey, hide = max(grey, 5).
 const STALE = (() => {
   const q = new URLSearchParams(location.search);
-  const grey = Number(q.get("stale_grey")), hide = Number(q.get("stale_hide"));
-  const ok = Number.isFinite(grey) && grey > 0 && Number.isFinite(hide) && hide > 0 && hide >= grey;
-  return ok ? { checkMs: 500, greyMs: grey * 1000, hideMs: hide * 1000 } : { checkMs: 500, greyMs: 2000, hideMs: 5000 };
+  const num = (k) => { const x = q.has(k) ? Number(q.get(k)) : NaN; return Number.isFinite(x) && x > 0 ? x : null; };
+  const grey = Math.max(num("stale_grey") ?? 2, 1.5);
+  const hide = Math.max(num("stale_hide") ?? Math.max(grey, 5), grey);
+  return { checkMs: 500, greyMs: grey * 1000, hideMs: hide * 1000 };
 })();
+const STALE_GREY = "#4b5563";
 let staleState = "ok";  // "ok" | "grey" | "hidden"
 
 let NET = null;
@@ -246,7 +250,7 @@ function draw() {
       const s1 = i + 1 < f.length ? f[i + 1][0] : e.len;
       const cat = category(lo, hi, e.kmh, isSignal);
       if (!cat) continue;
-      strokePath(lanePart(e, s, s1), laneW, C[cat]);
+      strokePath(lanePart(e, s, s1), laneW, staleState === "grey" ? STALE_GREY : C[cat]);
     }
   }
 
@@ -262,7 +266,8 @@ function draw() {
       const st = frame.signals[node.id][g];
       if (!st) continue;
       const dim = tiers !== null && !tier;  // not on the chosen vehicle's way
-      const col = st[0] === "G" ? C.go : st[0] === "y" ? "#facc15" : C.stop;
+      // With the advice hidden (link lost for long) the colours are as old as it: grey.
+      const col = staleState === "hidden" ? STALE_GREY : st[0] === "G" ? C.go : st[0] === "y" ? "#facc15" : C.stop;
       const sure = st[3] !== false;  // false: a timing learnt from the cars, still only suspected
       const r = Math.max(2.6 * m, 3.5) * (tier && tier[0] === 1 ? 1.5 : 1);
       ctx.globalAlpha = dim ? 0.3 : 1;
@@ -305,7 +310,7 @@ function draw() {
         const [x, y, h] = pointAt(e, best[0]);
         const off = 11 / m;
         const [px, py] = toScreen(x + Math.sin(h) * off, y - Math.cos(h) * off);
-        pill(px, py, text, C[cat]);
+        pill(px, py, text, staleState === "grey" ? STALE_GREY : C[cat]);
       }
     }
   }
@@ -642,7 +647,7 @@ function setStale(state) {
   } else {
     hud.dataset.reason = "stale";
     $("advice").textContent = `Consiglio nascosto: nessun dato dal server da più di ${hide} s. Guida normalmente entro il limite; il consiglio torna appena riprende il collegamento.`;
-    for (const id of ["target", "band", "light", "light2"]) $(id).textContent = "—";
+    for (const id of ["target", "band", "next", "light", "light2"]) $(id).textContent = "—";
     $("g-band").setAttribute("d", "");
   }
 }
