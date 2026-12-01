@@ -82,6 +82,21 @@ def test_every_case_gets_the_same_cars(tmp_path):
             for c, t, adv in (("fixed", "", "none"), ("ppo", "rules", "committed"))]
     assert all(r["false_green_s"] == 0 for r in rows)
     assert all(r["trips"] > 20 for r in rows)
+    # Every car counts (Piano N°6): finished or not, the same cars in every case.
+    assert all(r["vehicles_total"] == r["trips"] + r["unfinished"] for r in rows)
+
+
+def test_sumo_glosa_case_and_draining(tmp_path):
+    a = ppo_bench.write_routes(NET, 216, 120, 7, str(tmp_path / "g"))
+    rows = [ppo_bench.run_case(NET, "fixed", "", adv, 7, a, until=900, warmup=0, duration=120)
+            for adv in ("none", "sumo-glosa")]
+    for r in rows:
+        assert r["unfinished"] == 0 and r["end_s"] < 900     # stopped once the network was empty
+    assert rows[0]["vehicles_total"] == rows[1]["vehicles_total"] > 10
+    assert rows[1]["glosa_equipped"] == rows[1]["departed"] == rows[1]["vehicles_total"]
+    with pytest.raises(ValueError):
+        ppo_bench.run_case(NET, "ppo", "rules", "sumo-glosa", 7, a, until=10, warmup=0,
+                           policy_factory=ppo_bench.random_policy)
 
 
 def test_agent_state_has_the_repository_layout():

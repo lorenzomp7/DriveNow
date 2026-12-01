@@ -1,13 +1,19 @@
 """One hour of Hamburg's evening peak, with and without DriveNow.
 
-    python tools/hamburg_experiment.py none|predict|oracle [--minutes 60]
+    python tools/hamburg_experiment.py none|predict|oracle|sumo-glosa [--minutes 60] [--drain 30]
+
+``sumo-glosa`` gives SUMO's own GLOSA device to the cars instead of DriveNow (Piano N°8), with
+``--glosa-range`` etc.; ``--tripinfo FILE`` writes SUMO's trip output, to check the device.
+``--drain MIN`` (Piano N°6): after ``--minutes`` no new car enters and the run goes on until the
+network is empty, for at most MIN minutes; the cars left (or never let in) count as unfinished.
 """
 import argparse, json, os, sys, time
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from drivenow.hamburg.world import HamburgWorld
+from drivenow.sumo_world import glosa_in_tripinfo
 
 ap = argparse.ArgumentParser()
-ap.add_argument("mode", choices=["none", "predict", "oracle"])
+ap.add_argument("mode", choices=["none", "predict", "oracle", "sumo-glosa"])
 ap.add_argument("--minutes", type=float, default=60)
 ap.add_argument("--out", default=None)
 ap.add_argument("--scenario", default="gaertnerstrasse")
@@ -52,11 +58,21 @@ ap.add_argument("--demand", choices=["assumed", "dtv"], default="assumed",
 ap.add_argument("--official-limits", action="store_true", help="Hamburg's official speed limits at the recorded hour")
 ap.add_argument("--crossings", action="store_true", help="the advice does not speed up just before zebra crossings")
 ap.add_argument("--warmup", type=float, default=0.0, help="minutes at the start whose trips are not in 'measured'")
+ap.add_argument("--drain", type=float, default=0.0,
+                help="minutes at most to empty the network after --minutes, with no new cars (0: stop at once)")
+ap.add_argument("--glosa-range", type=float, default=100.0, help="sumo-glosa: m before the line where the device acts")
+ap.add_argument("--glosa-min-speed", type=float, default=5.0, help="sumo-glosa: m/s, lowest speed it asks for")
+ap.add_argument("--glosa-max-speedfactor", type=float, default=1.0, help="sumo-glosa: highest speed, times the limit")
+ap.add_argument("--tripinfo", default=None, help="write SUMO's tripinfo output here")
 a = ap.parse_args()
+glosa = {"range": a.glosa_range, "min-speed": a.glosa_min_speed, "max-speedfactor": a.glosa_max_speedfactor}
+glosa_label = f"_g{a.glosa_range}_{a.glosa_min_speed}_{a.glosa_max_speedfactor}" if a.mode == "sumo-glosa" else ""
 w = HamburgWorld(scenario=a.scenario, penetration=0.0 if a.mode == "none" else a.penetration, forecast="oracle" if a.mode == "oracle" else "predict",
-                 seed=a.seed, label=f"exp_{a.seed}_{a.mode}_{a.threshold}_{a.scenario}_{a.no_gaps}_{a.no_left_gaps}_{a.inconsiderate}_{a.no_learn}_{a.no_queue}_{a.replan}_{a.learner}_{a.confirm_cycles}_{a.no_confirm_clean}_{a.slow_traffic}_{a.slow_standing_only}_{a.slow_min_gap}_{a.slow_min_kmh}_{a.follow_shown}_{a.display_up}_{a.vehicle_mix}_{a.profiles}_{a.turns}_{a.commit}_{a.gps}_{a.gps_max_sigma}_{a.gps_sigma}_{a.gps_delay}_{a.occupancy}_{a.penetration}", scale=a.scale,
+                 seed=a.seed, label=f"exp_{a.seed}_{a.mode}_{a.threshold}_{a.scenario}_{a.no_gaps}_{a.no_left_gaps}_{a.inconsiderate}_{a.no_learn}_{a.no_queue}_{a.replan}_{a.learner}_{a.confirm_cycles}_{a.no_confirm_clean}_{a.slow_traffic}_{a.slow_standing_only}_{a.slow_min_gap}_{a.slow_min_kmh}_{a.follow_shown}_{a.display_up}_{a.vehicle_mix}_{a.profiles}_{a.turns}_{a.commit}_{a.gps}_{a.gps_max_sigma}_{a.gps_sigma}_{a.gps_delay}_{a.occupancy}_{a.penetration}_{a.drain}{glosa_label}", scale=a.scale,
                  threshold=a.threshold, road_events=a.road_events, warmup=a.warmup * 60,
-                 demand=a.demand, official_limits=a.official_limits, crossings=a.crossings)
+                 demand=a.demand, official_limits=a.official_limits, crossings=a.crossings,
+                 baseline="sumo-glosa" if a.mode == "sumo-glosa" else None, glosa=glosa,
+                 extra_args=["--tripinfo-output", os.path.abspath(a.tripinfo)] if a.tripinfo else None)
 w.advisor.gap_aware = not a.no_gaps
 w.advisor.gap_left_turns = not a.no_left_gaps
 w.advisor.considerate = not a.inconsiderate
@@ -103,6 +119,13 @@ for i in range(int(a.minutes * 60 / w.dt)):
                 acc[1] += 1
     if i % 3000 == 0:
         print(a.mode, round(w.t), "s, vehicles", len(w.vehicles), "wall", round(time.time() - t0), flush=True)
+pending_at_end = len(w.conn.simulation.getPendingVehicles())
+in_network_at_end = len(w.vehicles)
+if a.drain > 0:
+    w.generate_until = a.minutes * 60
+    w.run_until_empty(a.drain * 60)
+else:
+    w.finish()
 grp = w.stats[a.mode != "none"]
 res = {"scenario": a.scenario, "mode": a.mode, "seed": a.seed, "gaps": not a.no_gaps, "left_gaps": not a.no_left_gaps, "considerate": not a.inconsiderate, "learn": not a.no_learn, "queue": not a.no_queue, "slow_traffic": a.slow_traffic, "follow_shown": a.follow_shown, "vehicle_mix": a.vehicle_mix, "profiles": a.profiles, "turns": a.turns, "commit": a.commit, "display_up": a.display_up, "slow_moving": w.advisor.slow_moving, "slow_min_gap": w.advisor.slow_min_gap, "slow_min_speed": w.advisor.slow_min_speed, "replan": a.replan, "learner": a.learner, "confirm_cycles": w.probe.confirm_cycles, "confirm_clean": w.probe.confirm_clean, "timings_dropped": len(w.probe.drops), "threshold": a.threshold, "minutes": a.minutes, "scale": a.scale, **grp.summary(),
        "still_in_network": len(w.vehicles), "along_corridor": w.corridor_stats[a.mode != "none"].summary()}
@@ -118,6 +141,12 @@ if w.gps_errors:
     res["gps_error_m"] = {"median": round(e[len(e) // 2], 1), "p90": round(e[int(0.9 * len(e))], 1),
                           "mean_signed": round(sum(w.gps_errors) / len(w.gps_errors), 1)}
 res["occupancy"], res["penetration"] = a.occupancy, a.penetration
+# Piano N°6: how the cars were counted.
+res.update({"drain_min": a.drain, "end_s": round(w.t, 1), "in_network_at_minutes": in_network_at_end,
+            "pending_at_minutes": pending_at_end, "teleports": w.teleports, "departed": w.departed,
+            "count": "every car (time from the scheduled departure; unfinished counted)"})
+if a.mode == "sumo-glosa":
+    res.update({"glosa": glosa, "glosa_equipped": w.glosa_equipped})
 if w.queue_errors:
     def qerr(xs):
         n = len(xs)
@@ -139,7 +168,10 @@ if a.road_events:
                                       "edges": len(e.edges), "text": e.text[:80]} for e in w.road_events]
     res.update({"events_in_force_at_start": sum(w._applied.values()), "zone_speeding_s": round(w.zone_speeding, 1),
                 "zone_time_s": round(w.zone_time, 1), "rerouted": w.rerouted, "no_way_round": w.no_way_round})
+w.close()
+if a.tripinfo:
+    with_device, trips = glosa_in_tripinfo(a.tripinfo)
+    res["tripinfo"] = {"with_glosa_device": with_device, "trips": trips}
 print(json.dumps(res))
 if a.out:
     json.dump(res, open(a.out, "w"))
-w.close()

@@ -15,7 +15,13 @@ Cases, all on the same cars (same route file per seed, see ``--seeds``):
   maximum green, as SUMO-RL and GreenWave keep them);
 * ``advice``: ``none`` (no car follows DriveNow), ``certain`` (only the certain windows,
   the windows_fn contract of LibSignalAdvisor) or ``committed`` (certain windows when they
-  are all there is, otherwise the likely ones, flagged not certain).
+  are all there is, otherwise the likely ones, flagged not certain); with ``fixed`` also
+  ``plan`` (DriveNow knows the fixed cycle) and ``sumo-glosa`` (every car has SUMO's own GLOSA
+  device instead, Piano N°8, see ``--glosa-range``).
+
+Every car counts (Piano N°6): after ``--duration`` no car is generated and the run stops as soon
+as the network is empty, or at ``--until``; cars still on the road or waiting to enter are
+reported as unfinished, and the travel time runs from the scheduled departure.
 
 Each run counts ``false_green_s``: seconds a light was not green inside a certain window
 handed to the advice (must be 0), and reports stops, brake energy and travel time of the
@@ -220,22 +226,32 @@ def sha256(path: str) -> str:
 
 def run_case(net_path: str, controller: str, timing: str, advice: str, seed: int, route_file: str,
              until: float, warmup: float, policy_factory: Optional[Callable[[int], Policy]] = None,
-             dt: float = 0.2) -> Dict:
+             dt: float = 0.2, duration: Optional[float] = None, glosa: Optional[Dict[str, float]] = None) -> Dict:
     penetration = 0.0 if advice == "none" else 1.0
     label = f"bench_{controller}_{timing}_{advice}_{seed}_{os.getpid()}"
     t0 = time.time()
-    if controller == "fixed":
+    if advice == "sumo-glosa":
+        if controller != "fixed":
+            raise ValueError("sumo-glosa only with the fixed cycle: SUMO's device reads the programme")
+        w = SumoWorld(net_path, penetration=1.0, seed=seed, dt=dt, route_file=route_file, label=label,
+                      baseline="sumo-glosa", glosa=glosa)
+    elif controller == "fixed":
         w = SumoWorld(net_path, penetration=penetration, seed=seed, dt=dt, route_file=route_file, label=label)
     else:
         w = AgentWorld(net_path, policy_factory(seed), TIMINGS[timing], advice=advice,
                        penetration=penetration, seed=seed, dt=dt, route_file=route_file, label=label)
     reset = False
     try:
+        if duration is not None:
+            w.generate_until = duration
         while w.t < until - 1e-9:
             if not reset and w.t >= warmup:
                 w.stats = {True: GroupStats(), False: GroupStats()}
                 reset = True
+            if duration is not None and w.t >= duration - 1e-9 and w.conn.simulation.getMinExpectedNumber() == 0:
+                break   # every car has arrived
             w.step()
+        w.finish()
         both = GroupStats()
         for g in w.stats.values():
             for k, v in vars(g).items():
@@ -244,7 +260,12 @@ def run_case(net_path: str, controller: str, timing: str, advice: str, seed: int
         row = {
             "controller": controller, "timing": timing if controller != "fixed" else "",
             "advice": advice, "seed": seed, "penetration": penetration,
-            "trips": s["trips"], "travel_time_s": s["travel_time"], "stops": s["stops"],
+            "trips": s["trips"], "vehicles_total": s["vehicles_total"], "unfinished": s["unfinished"],
+            "insertion_delay_s": s["insertion_delay"], "travel_time_on_road_s": s["travel_time_on_road"],
+            "end_s": round(w.t, 1), "teleports": w.teleports,
+            "glosa_equipped": w.glosa_equipped if advice == "sumo-glosa" else "",
+            "departed": w.departed,
+            "travel_time_s": s["travel_time"], "stops": s["stops"],
             "brake_energy_kj": s["brake_energy_kj"], "red_runs": s["red_runs"],
             "false_green_s": round(getattr(w, "false_green", 0.0), 1),
             "certain_windows": getattr(getattr(w, "source", None), "certain_given", ""),
@@ -266,7 +287,8 @@ def summarise(rows: Sequence[Dict]) -> List[Dict]:
     """Mean and spread over seeds per case, and the change against the same controller without advice."""
     import statistics as st
 
-    keys = ("trips", "travel_time_s", "stops", "brake_energy_kj", "false_green_s")
+    keys = ("trips", "vehicles_total", "unfinished", "insertion_delay_s", "travel_time_s", "stops",
+            "brake_energy_kj", "false_green_s")
     groups: Dict[tuple, List[Dict]] = {}
     for r in rows:
         groups.setdefault((r["controller"], r["timing"], r["advice"]), []).append(r)
@@ -287,18 +309,25 @@ def summarise(rows: Sequence[Dict]) -> List[Dict]:
 
 
 def markdown(summary: Sequence[Dict], meta: Dict) -> str:
+    glosa = meta.get("glosa")
+    glosa_text = (f" GLOSA di SUMO: dispositivo device.glosa su ogni auto, range {glosa['range']:g} m, "
+                  f"velocità minima {glosa['min-speed']:g} m/s, max-speedfactor {glosa['max-speedfactor']:g}."
+                  if glosa and any(r["advice"] == "sumo-glosa" for r in summary) else "")
     lines = [
         f"Rete `{meta['net']}`, domanda {meta['demand']} veicoli/h per ingresso per {meta['duration']} s, "
-        f"simulazione fino a {meta['until']} s, riscaldamento {meta['warmup']} s (contano i viaggi conclusi dopo), "
+        f"poi nessuna auto nuova e simulazione fino a rete vuota (al massimo {meta['until']} s), "
+        f"riscaldamento {meta['warmup']} s (contano le auto dopo), "
         f"passo {meta['dt']} s, semi {', '.join(map(str, meta['seeds']))}, quota DriveNow 0 % (nessun consiglio) "
-        f"o 100 %. Agente: {meta['agent']}.",
+        f"o 100 %. Agente: {meta['agent']}.{glosa_text} Ogni auto conta: tempo dalla partenza programmata "
+        f"(attesa all'ingresso compresa), auto non finite contate a parte.",
         "",
-        "| Semafori | Regole | Consiglio | Viaggi | Tempo (s) | Fermate | Energia freni (kJ) | Δ tempo | Δ fermate | Δ energia | Verde promesso falso (s) |",
-        "|---|---|---|---|---|---|---|---|---|---|---|",
+        "| Semafori | Regole | Consiglio | Auto finite / totali | Tempo (s) | Attesa all'ingresso (s) | Fermate | Energia freni (kJ) | Δ tempo | Δ fermate | Δ energia | Verde promesso falso (s) |",
+        "|---|---|---|---|---|---|---|---|---|---|---|---|",
     ]
     names = {"fixed": "ciclo fisso", "ppo": "PPO"}
     rules = {"": "–", "raw": "come addestrato", "rules": "verde 5-60 s"}
-    adv = {"none": "nessuno", "plan": "piano noto", "certain": "solo certe", "committed": "certe + probabili"}
+    adv = {"none": "nessuno", "plan": "piano noto", "certain": "solo certe", "committed": "certe + probabili",
+           "sumo-glosa": "GLOSA di SUMO"}
 
     def pm(r, k):
         return f"{r[k]:g} ± {r[k + '_sd']:g}"
@@ -308,8 +337,9 @@ def markdown(summary: Sequence[Dict], meta: Dict) -> str:
         return "" if v is None else f"{v:+.1f} %"
 
     for r in summary:
-        lines.append(f"| {names[r['controller']]} | {rules[r['timing']]} | {adv[r['advice']]} | {r['trips']:g} | "
-                     f"{pm(r, 'travel_time_s')} | {pm(r, 'stops')} | {pm(r, 'brake_energy_kj')} | "
+        lines.append(f"| {names[r['controller']]} | {rules[r['timing']]} | {adv[r['advice']]} | "
+                     f"{r['trips']:g} / {r['vehicles_total']:g} | "
+                     f"{pm(r, 'travel_time_s')} | {pm(r, 'insertion_delay_s')} | {pm(r, 'stops')} | {pm(r, 'brake_energy_kj')} | "
                      f"{pct(r, 'travel_time_s')} | {pct(r, 'stops')} | {pct(r, 'brake_energy_kj')} | "
                      f"{r['false_green_s']:g} |")
     lines.append("")
@@ -333,7 +363,10 @@ def main(argv=None) -> int:
     ap.add_argument("--until", type=float, default=1250.0, help="s simulated")
     ap.add_argument("--warmup", type=float, default=200.0)
     ap.add_argument("--dt", type=float, default=0.2)
-    ap.add_argument("--cases", nargs="+", help="controller:timing:advice, e.g. ppo:rules:committed")
+    ap.add_argument("--cases", nargs="+", help="controller:timing:advice, e.g. ppo:rules:committed, fixed::sumo-glosa")
+    ap.add_argument("--glosa-range", type=float, default=100.0, help="sumo-glosa: m before the line where it acts")
+    ap.add_argument("--glosa-min-speed", type=float, default=5.0)
+    ap.add_argument("--glosa-max-speedfactor", type=float, default=1.0)
     ap.add_argument("--out", help="write OUT.csv, OUT.json and OUT.md")
     args = ap.parse_args(argv)
 
@@ -353,6 +386,10 @@ def main(argv=None) -> int:
         agent = {"kind": "random", "p_switch": 0.1}
         agent_text = "casuale (cambia con probabilità 0,1 a ogni decisione consentita), solo per provare le finestre"
     cases = [tuple(c.split(":")) for c in args.cases] if args.cases else CASES
+    glosa = {"range": args.glosa_range, "min-speed": args.glosa_min_speed, "max-speedfactor": args.glosa_max_speedfactor}
+    if all(c == "fixed" for c, _, _ in cases):
+        agent_text = "nessuno (solo ciclo fisso)"
+        agent = {"kind": "none"}
     tmp = tempfile.mkdtemp(prefix="drivenow_bench_")
     rows, routes = [], {}
     try:
@@ -363,7 +400,7 @@ def main(argv=None) -> int:
             routes[seed] = sha256(kept)
             for controller, timing, advice in cases:
                 row = run_case(args.net, controller, timing, advice, seed, kept, args.until, args.warmup,
-                               factory, args.dt)
+                               factory, args.dt, duration=args.duration, glosa=glosa)
                 rows.append(row)
                 print(json.dumps(row), flush=True)
     finally:
@@ -371,7 +408,7 @@ def main(argv=None) -> int:
     summary = summarise(rows)
     meta = {"net": os.path.basename(args.net), "demand": args.demand, "duration": args.duration,
             "until": args.until, "warmup": args.warmup, "dt": args.dt, "seeds": args.seeds,
-            "routes_sha256": routes, "agent": agent_text, "agent_detail": agent,
+            "routes_sha256": routes, "agent": agent_text, "agent_detail": agent, "glosa": glosa,
             "timings": {k: vars(v) for k, v in TIMINGS.items()}}
     text = markdown(summary, meta)
     print(text)
