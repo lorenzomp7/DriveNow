@@ -109,6 +109,46 @@ def check_autopilot():
         server.server_close()
 
 
+def check_forecast_quality():
+    """Recorded lights (Hamburg) send the live quality of their forecast: the panel shows it."""
+    runner = Runner(Simulation(demo_city(), SimConfig(seed=1, penetration=1.0, demand=600)), speed=5)
+    server = ThreadingHTTPServer(('127.0.0.1', 0), make_handler(runner))
+    server.daemon_threads = True
+    runner.start()
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    errors = []
+    inject = """(q) => {
+        for (const groups of Object.values(frame.signals)) for (const g of Object.values(groups)) g[4] = q;
+        updateHud(); draw();
+        return document.querySelector('#light').textContent;
+    }"""
+    try:
+        with sync_playwright() as p:
+            browser = p.chromium.launch(executable_path=os.environ.get("DRIVENOW_CHROMIUM"))
+            try:
+                page = browser.new_page(viewport={'width': 1440, 'height': 900})
+                page.on('pageerror', lambda error: errors.append(str(error)))
+                page.goto(f'http://127.0.0.1:{server.server_port}', wait_until='domcontentloaded')
+                expect(page.locator('#target')).not_to_have_text('—', timeout=15000)
+                page.wait_for_function("""() => {
+                    if (document.querySelector('#light').textContent !== '—') return true;
+                    document.querySelector('#btn-next').click();
+                    return false;
+                }""", polling=700, timeout=60000)
+                assert 'previsione' not in page.locator('#light').text_content()   # the demo has plans, no quality
+                assert 'affidabile al 93%' in page.evaluate(inject, 0.93)
+                assert 'troppo incerta' in page.evaluate(inject, 0.3)
+                assert not errors, errors
+                print('PASS: live quality of the forecast in the panel')
+            finally:
+                browser.close()
+    finally:
+        runner._stop = True
+        server.shutdown()
+        server.server_close()
+
+
 if __name__ == '__main__':
     main()
     check_autopilot()
+    check_forecast_quality()

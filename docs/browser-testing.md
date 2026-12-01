@@ -13,7 +13,10 @@ in formato desktop e telefono e verifica connessione live, avanzamento del tempo
 consiglio al veicolo, cambio veicolo, inseguimento, zoom e invio/applicazione dei
 parametri della simulazione. Una seconda pagina avvia la guida autonoma
 (`--autopilot`, telecamera + radar, nebbia) e verifica che il pannello dica
-"Guida da sola" e mostri cosa vedono i sensori. Non richiede SUMO. Con un
+"Guida da sola" e mostri cosa vedono i sensori. Una terza pagina aggiunge
+ai semafori la qualità della previsione (come la manda lo scenario di Amburgo)
+e verifica che il pannello scriva «previsione affidabile al 93%» o «previsione
+troppo incerta». Non richiede SUMO. Con un
 Chromium già installato altrove, `DRIVENOW_CHROMIUM=/percorso/chrome` lo usa
 al posto di quello scaricato da Playwright. Il workflow `Browser checks`
 esegue anche i test Python su push a `main_claude` e sulle pull request.
