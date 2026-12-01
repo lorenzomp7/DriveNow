@@ -365,6 +365,62 @@ def test_world_with_classes_gives_sure_windows_inside_the_windows():
         w.close()
 
 
+def test_world_hides_a_light_whose_quality_is_too_low():
+    # N°2 in the real world: with a minimum no quality can reach, every light with a
+    # known quality gives no windows to the advice, and the map shows no countdown.
+    pytest.importorskip("traci")
+    from drivenow.hamburg.world import HamburgWorld
+    try:
+        w = HamburgWorld(scenario="gaertnerstrasse", penetration=0.5, label="hh_hidden", quality_min=1.01)
+    except RuntimeError as exc:
+        pytest.skip(str(exc))
+    try:
+        for _ in range(int(10 / w.dt)):
+            w.step()
+        real = w.T0 + w.t
+        hidden = 0
+        for e, ds in w.edge_ds.items():
+            if ds not in w.history or w.predictor.green_windows(ds, real, 120) is None:
+                continue
+            if w.quality_monitor.quality(ds, real) is None:
+                continue
+            assert w._windows(e, None, w.t) is None
+            hidden += 1
+        assert hidden > 0 and w.forecast_calls["hidden"] >= hidden
+        groups = [(ds_s, g) for gs in w.snapshot()["signals"].values() for ds_s, g in gs.items()
+                  if not ds_s.startswith("probe:")]
+        shown = [g for _, g in groups if g[4] is not None]
+        assert shown
+        for g in shown:
+            assert g[1] is None and g[2] is None and g[3] is False
+    finally:
+        w.close()
+
+
+def test_oracle_has_no_quality_monitor():
+    pytest.importorskip("traci")
+    from drivenow.hamburg.world import HamburgWorld
+    try:
+        w = HamburgWorld(scenario="gaertnerstrasse", penetration=0.5, label="hh_oracle", forecast="oracle")
+    except RuntimeError as exc:
+        pytest.skip(str(exc))
+    try:
+        assert w.quality_monitor is None
+        for _ in range(int(5 / w.dt)):
+            w.step()
+        sigs = [w._windows(e, None, w.t) for e in w.edge_ds]
+        sigs = [s for s in sigs if s is not None]
+        assert sigs
+        for s in sigs:
+            assert s[2] is True and s[3] is None
+        for gs in w.snapshot()["signals"].values():
+            for ds_s, g in gs.items():
+                if not ds_s.startswith("probe:"):
+                    assert g[3] is True and g[4] is None
+    finally:
+        w.close()
+
+
 # -- N°3: forecast from the group of similar cycles -------------------------------
 
 def programmes(pattern="AAB", cycles=30, C=60, A=(10, 30), B=(10, 55)):
