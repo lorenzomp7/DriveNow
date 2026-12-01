@@ -362,9 +362,72 @@ più frequente è prudente: un verde reale che il modello non dà per certo.
 
 ### Effetto in simulazione
 
-Ogni esperimento dura un'ora; il confronto è tra 0% e 100% di auto DriveNow.
-L'"oracolo" usa il futuro registrato al posto della previsione e indica il
-massimo ottenibile con una previsione perfetta.
+Il confronto è tra 0% e 100% di auto DriveNow. L'"oracolo" usa il futuro
+registrato al posto della previsione sui 9 impianti con dati e indica il
+massimo ottenibile con una previsione perfetta. Come riferimento c'è anche il
+GLOSA di SUMO (vedi [Confronto con il GLOSA di SUMO](#confronto-con-il-glosa-di-sumo)).
+
+**Ora di punta, ogni auto contata (versione ridotta).** Willy-Brandt-Straße,
+traffico ipotizzato (`--demand assumed`, quota del 9% dell'ora di punta,
+`--scale 1`): 30 minuti di traffico generato (1.999 auto) e poi al massimo 30
+minuti di svuotamento senza auto nuove; nessun riscaldamento; semi 1–3;
+penetrazione 100% (0% per «nessuno»). È una versione ridotta del piano (un'ora
+di traffico): **i numeri non si confrontano con la tabella da un'ora più sotto**.
+
+| Consiglio | Fermate | Frenate | Energia nei freni | Tempo dalla richiesta | Ritardo d'ingresso | Auto finite / totali | Teletrasporti |
+|---|---|---|---|---|---|---|---|
+| nessuno | 3,88 ± 0,01 | 13,34 ± 0,16 | 409 ± 1 kJ | 392 ± 5 s | 15 ± 1 s | 1.990 / 1.999 | 27 |
+| GLOSA di SUMO, 100 m | 3,82 ± 0,01 | 13,50 ± 0,13 | 409 ± 2 kJ | 418 ± 45 s | 27 ± 21 s | 1.987 / 1.999 | 32 |
+| previsione | 3,89 ± 0,04 | 11,69 ± 0,12 | 259 ± 1 kJ | 468 ± 8 s | 25 ± 1 s | 1.997 / 1.999 | 26 |
+| oracolo | 3,92 ± 0,03 | 11,80 ± 0,09 | 261 ± 3 kJ | 480 ± 14 s | 22 ± 2 s | 1.992 / 1.999 | 28 |
+
+Media ± deviazione standard tra i 3 semi; auto finite e teletrasporti sono
+medie arrotondate. Le auto non finite sono quelle ancora in rete al tetto di
+svuotamento (nessuna è rimasta in attesa d'ingresso). Valori per seme
+(seme 1 / 2 / 3):
+
+| Consiglio | Fermate | Energia nei freni (kJ) | Tempo (s) | Auto finite | Teletrasporti |
+|---|---|---|---|---|---|
+| nessuno | 3,87 / 3,88 / 3,88 | 409 / 408 / 409 | 386 / 392 / 397 | 1.989 / 1.991 / 1.991 | 27 / 27 / 26 |
+| GLOSA di SUMO, 100 m | 3,83 / 3,81 / 3,83 | 411 / 407 / 408 | 470 / 392 / 392 | 1.981 / 1.991 / 1.989 | 46 / 28 / 22 |
+| previsione | 3,92 / 3,85 / 3,89 | 260 / 260 / 258 | 474 / 459 / 470 | 1.994 / 1.999 / 1.997 | 26 / 25 / 28 |
+| oracolo | 3,94 / 3,93 / 3,89 | 265 / 259 / 261 | 484 / 491 / 464 | 1.991 / 1.991 / 1.995 | 30 / 28 / 27 |
+
+- **Previsione e oracolo** tolgono il 36–37% dell'energia nei freni e
+  l'11–12% delle frenate; le fermate non cambiano (differenze nel rumore). Il tempo
+  di viaggio invece sale del 19% (previsione) e del 23% (oracolo), molto più
+  del +2% della tabella da un'ora con il conteggio precedente: le due misure non
+  sono confrontabili (durata e conteggio diversi) e la causa di questo aumento
+  non è ancora analizzata. Tra previsione e oracolo le differenze sono nel
+  rumore.
+- **GLOSA di SUMO (range 100 m, velocità minima 5 m/s, `max-speedfactor` 1,0):**
+  fermate −1,5%, energia e frenate nel rumore. Il tempo medio più alto viene
+  da un solo seme (il seme 1, con più teletrasporti e più attesa d'ingresso);
+  con i semi 2 e 3 è uguale a «nessuno». Il dispositivo era attivo su ogni auto:
+  auto con il dispositivo = auto partite (1.999 in ogni corsa) e, nel tripinfo,
+  ogni viaggio finito ha `glosa` tra i dispositivi.
+- **Il confronto con il GLOSA di SUMO non è alla pari.** Il GLOSA legge il
+  programma del semaforo in SUMO. Sui 9 impianti con dati reali lo scenario
+  imposta lo stato secondo per secondo (programma `online`, con una fase da
+  86.400 s): il GLOSA crede che lo stato attuale duri 24 ore, quindi non ne
+  conosce il futuro e lì praticamente non agisce. Sui 26 impianti senza dati,
+  che in SUMO girano sul programma statico, ne conosce invece il futuro esatto,
+  da oracolo; DriveNow quelli li deve imparare dalle auto e all'inizio non ne sa
+  nulla.
+
+Comandi (per ogni seme `s` e modo `m`; circa 3 min per «nessuno» e per il
+GLOSA, 7–12 min per previsione e oracolo, una corsa alla volta):
+
+```bash
+python tools/hamburg_experiment.py $m --scenario willy-brandt --minutes 30 --drain 30 --seed $s \
+    --out wbs_${m}_${s}.json      # m = none | sumo-glosa | predict | oracle
+# per sumo-glosa anche: --tripinfo wbs_sumo-glosa_${s}.trip.xml (verifica del dispositivo)
+```
+
+I valori per seme e le medie sono in `docs/benchmarks/wbs-conteggio.json`.
+
+**Conteggio precedente, un'ora** (solo viaggi finiti, tempo dall'ingresso in
+rete; non rifatta, salvo le righe «Ora di punta» qui sopra in versione ridotta):
 
 | Traffico | Consiglio | Fermate | Frenate | Energia nei freni | Tempo |
 |---|---|---|---|---|---|
@@ -375,9 +438,10 @@ massimo ottenibile con una previsione perfetta.
 | | previsione | 2,90 | 10,13 | 326 kJ | 259 s |
 | | oracolo | 2,89 | 10,13 | 328 kJ | 259 s |
 
-L'energia buttata nei freni cala del 18–20% e le frenate dal 4 al 13%. Le
-fermate, invece, quasi non cambiano. Contando dove si fermano le auto (metà
-traffico, primi 25 minuti), il motivo si vede:
+Con il conteggio precedente l'energia buttata nei freni calava del 18–20% e le
+frenate dal 4 al 13%. Le fermate, invece, quasi non cambiano. Contando dove si
+fermano le auto (metà traffico, primi 25 minuti, conteggio precedente), il
+motivo si vede:
 
 | Dove avviene la fermata | Quota |
 |---|---|
@@ -485,8 +549,11 @@ Il modello non conosce le corsie: un'auto ferma nella corsia di svolta può
 far rallentare chi va dritto. Nonostante questo il bilancio resta positivo.
 
 Riassunto, Willy-Brandt-Straße all'ora di punta, 0% contro 100% di auto
-DriveNow: fermate 3,44 → 3,04 (−12%), energia nei freni 387 → 221 kJ (−43%),
-tempo di viaggio 329 → 337 s (+2%).
+DriveNow, conteggio precedente (un'ora): fermate 3,44 → 3,04 (−12%), energia
+nei freni 387 → 221 kJ (−43%), tempo di viaggio 329 → 337 s (+2%). Con ogni
+auto contata, nella versione ridotta da 30 minuti (tabella in [Effetto in
+simulazione](#effetto-in-simulazione)): fermate invariate, energia nei freni
+409 → 259 kJ (−37%), tempo dalla richiesta 392 → 468 s (+19%).
 
 ### Quando un semaforo cambia orario
 

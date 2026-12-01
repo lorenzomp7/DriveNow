@@ -1,0 +1,389 @@
+{
+ "note": "Willy-Brandt-Straße, versione ridotta, ogni auto contata (tools/hamburg_experiment.py)",
+ "params": {
+  "scenario": "willy-brandt",
+  "demand": "assumed",
+  "scale": 1.0,
+  "penetration": "1.0 (0 per none)",
+  "minutes": 30,
+  "warmup_min": 0,
+  "drain_min": 30,
+  "seeds": [
+   1,
+   2,
+   3
+  ],
+  "departed": 1999
+ },
+ "glosa_check": {
+  "1": {
+   "glosa": {
+    "range": 100.0,
+    "min-speed": 5.0,
+    "max-speedfactor": 1.0
+   },
+   "glosa_equipped": 1999,
+   "departed": 1999,
+   "tripinfo": {
+    "with_glosa_device": 1981,
+    "trips": 1981
+   }
+  },
+  "2": {
+   "glosa": {
+    "range": 100.0,
+    "min-speed": 5.0,
+    "max-speedfactor": 1.0
+   },
+   "glosa_equipped": 1999,
+   "departed": 1999,
+   "tripinfo": {
+    "with_glosa_device": 1991,
+    "trips": 1991
+   }
+  },
+  "3": {
+   "glosa": {
+    "range": 100.0,
+    "min-speed": 5.0,
+    "max-speedfactor": 1.0
+   },
+   "glosa_equipped": 1999,
+   "departed": 1999,
+   "tripinfo": {
+    "with_glosa_device": 1989,
+    "trips": 1989
+   }
+  }
+ },
+ "modes": {
+  "none": {
+   "seeds": [
+    1,
+    2,
+    3
+   ],
+   "mean": {
+    "stops": 3.88,
+    "brake_events": 13.34,
+    "brake_energy_kj": 408.8,
+    "travel_time": 391.53,
+    "travel_time_on_road": 376.87,
+    "insertion_delay": 14.67,
+    "travel_time_all": 400.63,
+    "trips": 1990.33,
+    "vehicles_total": 1999,
+    "unfinished": 8.67,
+    "still_in_network": 8.67,
+    "teleports": 26.67
+   },
+   "sd": {
+    "stops": 0.01,
+    "brake_events": 0.16,
+    "brake_energy_kj": 0.62,
+    "travel_time": 5.33,
+    "travel_time_on_road": 4.2,
+    "insertion_delay": 1.27,
+    "travel_time_all": 4.45,
+    "trips": 1.15,
+    "vehicles_total": 0.0,
+    "unfinished": 1.15,
+    "still_in_network": 1.15,
+    "teleports": 0.58
+   },
+   "per_seed": [
+    {
+     "stops": 3.87,
+     "brake_events": 13.49,
+     "brake_energy_kj": 409.3,
+     "travel_time": 385.9,
+     "travel_time_on_road": 372.7,
+     "insertion_delay": 13.2,
+     "travel_time_all": 396.1,
+     "trips": 1989,
+     "vehicles_total": 1999,
+     "unfinished": 10,
+     "still_in_network": 10,
+     "teleports": 27,
+     "seed": 1
+    },
+    {
+     "stops": 3.88,
+     "brake_events": 13.36,
+     "brake_energy_kj": 408.1,
+     "travel_time": 392.2,
+     "travel_time_on_road": 376.8,
+     "insertion_delay": 15.4,
+     "travel_time_all": 400.8,
+     "trips": 1991,
+     "vehicles_total": 1999,
+     "unfinished": 8,
+     "still_in_network": 8,
+     "teleports": 27,
+     "seed": 2
+    },
+    {
+     "stops": 3.88,
+     "brake_events": 13.18,
+     "brake_energy_kj": 409.0,
+     "travel_time": 396.5,
+     "travel_time_on_road": 381.1,
+     "insertion_delay": 15.4,
+     "travel_time_all": 405.0,
+     "trips": 1991,
+     "vehicles_total": 1999,
+     "unfinished": 8,
+     "still_in_network": 8,
+     "teleports": 26,
+     "seed": 3
+    }
+   ]
+  },
+  "sumo-glosa": {
+   "seeds": [
+    1,
+    2,
+    3
+   ],
+   "mean": {
+    "stops": 3.82,
+    "brake_events": 13.5,
+    "brake_energy_kj": 408.6,
+    "travel_time": 417.9,
+    "travel_time_on_road": 390.9,
+    "insertion_delay": 27.03,
+    "travel_time_all": 429.5,
+    "trips": 1987,
+    "vehicles_total": 1999,
+    "unfinished": 12,
+    "still_in_network": 12,
+    "teleports": 32
+   },
+   "sd": {
+    "stops": 0.01,
+    "brake_events": 0.13,
+    "brake_energy_kj": 2.18,
+    "travel_time": 44.86,
+    "travel_time_on_road": 23.99,
+    "insertion_delay": 20.85,
+    "travel_time_all": 48.68,
+    "trips": 5.29,
+    "vehicles_total": 0.0,
+    "unfinished": 5.29,
+    "still_in_network": 5.29,
+    "teleports": 12.49
+   },
+   "per_seed": [
+    {
+     "stops": 3.83,
+     "brake_events": 13.64,
+     "brake_energy_kj": 411.1,
+     "travel_time": 469.7,
+     "travel_time_on_road": 418.6,
+     "insertion_delay": 51.1,
+     "travel_time_all": 485.7,
+     "trips": 1981,
+     "vehicles_total": 1999,
+     "unfinished": 18,
+     "still_in_network": 18,
+     "teleports": 46,
+     "seed": 1
+    },
+    {
+     "stops": 3.81,
+     "brake_events": 13.39,
+     "brake_energy_kj": 407.1,
+     "travel_time": 392.0,
+     "travel_time_on_road": 376.7,
+     "insertion_delay": 15.4,
+     "travel_time_all": 400.6,
+     "trips": 1991,
+     "vehicles_total": 1999,
+     "unfinished": 8,
+     "still_in_network": 8,
+     "teleports": 28,
+     "seed": 2
+    },
+    {
+     "stops": 3.83,
+     "brake_events": 13.46,
+     "brake_energy_kj": 407.6,
+     "travel_time": 392.0,
+     "travel_time_on_road": 377.4,
+     "insertion_delay": 14.6,
+     "travel_time_all": 402.2,
+     "trips": 1989,
+     "vehicles_total": 1999,
+     "unfinished": 10,
+     "still_in_network": 10,
+     "teleports": 22,
+     "seed": 3
+    }
+   ]
+  },
+  "predict": {
+   "seeds": [
+    1,
+    2,
+    3
+   ],
+   "mean": {
+    "stops": 3.89,
+    "brake_events": 11.69,
+    "brake_energy_kj": 259.37,
+    "travel_time": 467.67,
+    "travel_time_on_road": 442.4,
+    "insertion_delay": 25.3,
+    "travel_time_all": 469.97,
+    "trips": 1996.67,
+    "vehicles_total": 1999,
+    "unfinished": 2.33,
+    "still_in_network": 2.33,
+    "teleports": 26.33
+   },
+   "sd": {
+    "stops": 0.04,
+    "brake_events": 0.12,
+    "brake_energy_kj": 0.95,
+    "travel_time": 8.2,
+    "travel_time_on_road": 7.25,
+    "insertion_delay": 0.98,
+    "travel_time_all": 10.6,
+    "trips": 2.52,
+    "vehicles_total": 0.0,
+    "unfinished": 2.52,
+    "still_in_network": 2.52,
+    "teleports": 1.53
+   },
+   "per_seed": [
+    {
+     "stops": 3.92,
+     "brake_events": 11.82,
+     "brake_energy_kj": 260.1,
+     "travel_time": 474.3,
+     "travel_time_on_road": 448.3,
+     "insertion_delay": 26.1,
+     "travel_time_all": 479.4,
+     "trips": 1994,
+     "vehicles_total": 1999,
+     "unfinished": 5,
+     "still_in_network": 5,
+     "teleports": 26,
+     "seed": 1
+    },
+    {
+     "stops": 3.85,
+     "brake_events": 11.59,
+     "brake_energy_kj": 259.7,
+     "travel_time": 458.5,
+     "travel_time_on_road": 434.3,
+     "insertion_delay": 24.2,
+     "travel_time_all": 458.5,
+     "trips": 1999,
+     "vehicles_total": 1999,
+     "unfinished": 0,
+     "still_in_network": 0,
+     "teleports": 25,
+     "seed": 2
+    },
+    {
+     "stops": 3.89,
+     "brake_events": 11.66,
+     "brake_energy_kj": 258.3,
+     "travel_time": 470.2,
+     "travel_time_on_road": 444.6,
+     "insertion_delay": 25.6,
+     "travel_time_all": 472.0,
+     "trips": 1997,
+     "vehicles_total": 1999,
+     "unfinished": 2,
+     "still_in_network": 2,
+     "teleports": 28,
+     "seed": 3
+    }
+   ]
+  },
+  "oracle": {
+   "seeds": [
+    1,
+    2,
+    3
+   ],
+   "mean": {
+    "stops": 3.92,
+    "brake_events": 11.8,
+    "brake_energy_kj": 261.47,
+    "travel_time": 479.67,
+    "travel_time_on_road": 457.3,
+    "insertion_delay": 22.33,
+    "travel_time_all": 486.43,
+    "trips": 1992.33,
+    "vehicles_total": 1999,
+    "unfinished": 6.67,
+    "still_in_network": 6.67,
+    "teleports": 28.33
+   },
+   "sd": {
+    "stops": 0.03,
+    "brake_events": 0.09,
+    "brake_energy_kj": 3.32,
+    "travel_time": 14.42,
+    "travel_time_on_road": 16.07,
+    "insertion_delay": 1.7,
+    "travel_time_all": 16.84,
+    "trips": 2.31,
+    "vehicles_total": 0.0,
+    "unfinished": 2.31,
+    "still_in_network": 2.31,
+    "teleports": 1.53
+   },
+   "per_seed": [
+    {
+     "stops": 3.94,
+     "brake_events": 11.9,
+     "brake_energy_kj": 265.1,
+     "travel_time": 484.3,
+     "travel_time_on_road": 462.8,
+     "insertion_delay": 21.4,
+     "travel_time_all": 492.5,
+     "trips": 1991,
+     "vehicles_total": 1999,
+     "unfinished": 8,
+     "still_in_network": 8,
+     "teleports": 30,
+     "seed": 1
+    },
+    {
+     "stops": 3.93,
+     "brake_events": 11.72,
+     "brake_energy_kj": 258.6,
+     "travel_time": 491.2,
+     "travel_time_on_road": 469.9,
+     "insertion_delay": 21.3,
+     "travel_time_all": 499.4,
+     "trips": 1991,
+     "vehicles_total": 1999,
+     "unfinished": 8,
+     "still_in_network": 8,
+     "teleports": 28,
+     "seed": 2
+    },
+    {
+     "stops": 3.89,
+     "brake_events": 11.77,
+     "brake_energy_kj": 260.7,
+     "travel_time": 463.5,
+     "travel_time_on_road": 439.2,
+     "insertion_delay": 24.3,
+     "travel_time_all": 467.4,
+     "trips": 1995,
+     "vehicles_total": 1999,
+     "unfinished": 4,
+     "still_in_network": 4,
+     "teleports": 27,
+     "seed": 3
+    }
+   ]
+  }
+ }
+}
