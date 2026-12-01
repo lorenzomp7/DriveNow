@@ -132,15 +132,23 @@ def main():
             out = {'status': 'passed', 'libsignal_revision': revision, 'ticks': args.steps,
                    'vehicle_advice_samples': observed, 'benchmark': False}
             if agent is not None:
-                yellows = sum(1 for rows in colours.values() for t, st in rows if 'y' in st and t > 1)
+                # LibSignal's «yellows» show 'r' on the links that lose their green: count every
+                # colour state that is not one of the greens of its own program
+                greens = {inter.id: {p.state for p in inter.green_phases} for inter in world.intersections}
+                between = sum(1 for tls, rows in colours.items() for t, st in rows if st not in greens[tls])
                 out.update({'signal_forecast': f'committed windows of a rule-keeping agent ({args.committed}), '
                                                'read from the colours',
                             'min_green': args.min_green, 'max_green': args.max_green, 'yellow_assumed': args.yellow,
-                            'switches': agent.switches, 'yellow_changes_seen': yellows,
+                            'switches': agent.switches, 'states_between_greens_seen': between,
+                            'lights_breaking_the_rules': sorted(source.inconsistent),
                             'certain_given': source.certain_given, 'likely_given': source.likely_given,
-                            'advice_with_a_light': light_advice, 'false_green_s': false_green})
+                            'advice_with_a_light': light_advice,
+                            # only certain windows are recorded and checked: with none given
+                            # there is nothing to verify
+                            'false_green_s': false_green if source.certain_given else None})
                 assert false_green == 0, f'{false_green} s of promised green were not green'
-                assert source.certain_given + source.likely_given > 0, 'No green windows were given'
+                if not source.inconsistent:
+                    assert source.certain_given + source.likely_given > 0, 'No green windows were given'
             else:
                 out.update({'learned_forecasts': source.forecasts if source else 0,
                             'nonempty_green_forecasts': source.nonempty_forecasts if source else 0,

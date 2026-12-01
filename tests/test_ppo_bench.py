@@ -113,6 +113,7 @@ def test_colours_alone_never_promise_a_false_green_in_sumo():
             if colours.check(w.t, tolerance=w.dt / 2):
                 false_green += w.dt
         assert colours.certain_given > 100
+        assert colours.inconsistent == set()       # the real 3 s yellow matches the rules
         assert false_green == 0.0
     finally:
         w.close()

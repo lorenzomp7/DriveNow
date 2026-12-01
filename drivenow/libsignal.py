@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import hashlib
 import math
+from typing import Optional
 
 from .advisor import Advisor
 from .committed import AgentTiming, CommittedSignalSource
@@ -29,7 +30,8 @@ from .network import load_sumo_net
 
 class LibSignalAdvisor:
     def __init__(self, world, *, windows_fn=None, penetration=0.5, seed=1, network=None, learn_signals=False,
-                 timing: AgentTiming = None, mode: str = None, net_path: str = None, record=False):
+                 timing: Optional[AgentTiming] = None, mode: Optional[str] = None,
+                 net_path: Optional[str] = None, record=False):
         if not math.isfinite(penetration) or not 0 <= penetration <= 1:
             raise ValueError('penetration must be between 0 and 1')
         if sum((bool(learn_signals), windows_fn is not None, timing is not None)) > 1:

@@ -28,6 +28,13 @@ It reads the present state in one of two ways (``state_from``):
   phase index and the elapsed time of the XML mean nothing. A change seen between two
   observations happened somewhere in between: the certain windows are those that hold for
   both ends of that interval. Until a change has been seen the source abstains (None).
+  The rules must be the true ones, the yellow included: a change between the two greens
+  that does not take ``yellow + all_red`` (a direct switch when the rules say there is a
+  yellow, an intermediate phase when they say there is none, or one of another length)
+  marks the light ``inconsistent``, and it gets no window from then on. LibSignal's own
+  «yellow» phases show 'r' on the links that lose their green: any colours that are
+  neither green of the program count as the intermediate phase. Colours read more than
+  ``max_age`` seconds before the call are too old: no window.
 """
 
 from __future__ import annotations
@@ -171,7 +178,8 @@ class CommittedSignalSource:
     """
 
     def __init__(self, conn, net_path: str, timing: AgentTiming, mode: str = "committed",
-                 horizon: float = 180.0, record: bool = False, state_from: str = "program") -> None:
+                 horizon: float = 180.0, record: bool = False, state_from: str = "program",
+                 max_age: float = 0.5, transition_tolerance: float = 0.5) -> None:
         if mode not in ("certain", "committed"):
             raise ValueError("mode is 'certain' or 'committed'")
         if state_from not in ("program", "colors"):
@@ -181,6 +189,12 @@ class CommittedSignalSource:
         # colours: movement key -> (state or None, change seen after, change seen at or before)
         self._seen: Dict[Tuple[str, Optional[str]], Tuple[Optional[str], Optional[float], Optional[float]]] = {}
         self._observed_at: Optional[float] = None
+        self.max_age = max_age                          # s: older colours give no window
+        self.transition_tolerance = transition_tolerance
+        self.inconsistent: set = set()                  # lights whose changes break the rules
+        # light -> [class ('A', 'B' or 'mid'), entered the class after, at or before, last green]
+        self._tl: Dict[str, list] = {}
+        self._greens = _program_greens(net_path) if state_from == "colors" else {}
         self.movements: Dict[Tuple[str, Optional[str]], _Movement] = _movements(net_path)
         self.record = record
         self.promised: Dict[Tuple[str, Optional[str]], List[Window]] = {}
@@ -199,6 +213,7 @@ class CommittedSignalSource:
         for key, m in self.movements.items():
             if m.tl not in states:
                 states[m.tl] = self.conn.trafficlight.getRedYellowGreenState(m.tl)
+                self._follow_light(m.tl, states[m.tl], now)
             st = _colour_state(states[m.tl], m)
             old = self._seen.get(key)
             if old is None:
@@ -206,6 +221,37 @@ class CommittedSignalSource:
             elif old[0] != st:
                 self._seen[key] = (st, self._observed_at, now)
         self._observed_at = now
+
+    def _follow_light(self, tl: str, state: str, now: float) -> None:
+        """Check the changes between the two greens against yellow + all_red."""
+        greens = self._greens.get(tl)
+        if greens is None or tl in self.inconsistent:
+            return
+        cls = _green_class(state, *greens)
+        change, tol = self.timing.yellow + self.timing.all_red, self.transition_tolerance
+        prev = self._tl.get(tl)
+        lo, hi = self._observed_at, now
+        bad = False
+        if prev is None:
+            self._tl[tl] = [cls, None, None, cls if cls != "mid" else None]
+            return
+        if cls == prev[0]:
+            # still in the intermediate phase, for longer than the rules allow?
+            bad = cls == "mid" and prev[2] is not None and now - prev[2] > change + tol
+        elif cls == "mid":                              # a green ends
+            bad = change <= tol                         # the rules say there is no intermediate phase
+            prev[:3] = [cls, lo, hi]
+        elif prev[0] == "mid":                          # the next green begins
+            if prev[1] is not None and lo is not None:
+                d_min, d_max = lo - prev[2], hi - prev[1]
+                bad = change < d_min - tol or change > d_max + tol
+            bad = bad or prev[3] == cls                 # back to the same green: not a two-green agent
+            self._tl[tl] = [cls, lo, hi, cls]
+        else:                                           # straight from one green to the other
+            bad = lo is not None and change > (hi - lo) + tol
+            self._tl[tl] = [cls, lo, hi, cls]
+        if bad:
+            self.inconsistent.add(tl)
 
     def state(self, m: _Movement, now: float) -> Tuple[str, float]:
         if self.state_from == "colors":
@@ -228,6 +274,8 @@ class CommittedSignalSource:
             st, lo, hi = self._seen.get(key, (None, None, None))
             if st is None or lo is None or self._observed_at is None or now + EPS < self._observed_at:
                 return None      # unknown colours, or no change seen yet: abstain
+            if now - self._observed_at > self.max_age or m.tl in self.inconsistent:
+                return None      # colours too old, or the light does not keep the rules given
             a = committed_windows(st, lo, now, self.timing, self.horizon)
             b = committed_windows(st, hi, now, self.timing, self.horizon)
             return Committed(_intersect(a.certain, b.certain), a.likely)
@@ -308,6 +356,28 @@ def _movements(net_path: str) -> Dict[Tuple[str, Optional[str]], _Movement]:
             other_links = tuple(i for i, c in enumerate(states[o]) if c in "Gg")
             out[(frm, to)] = _Movement(tl, tuple(sorted(set(idx))), g, g + 1, o, o + 1, other_links)
     return out
+
+
+def _program_greens(net_path: str) -> Dict[str, Tuple[Tuple[int, ...], Tuple[int, ...]]]:
+    """light -> (links green in its first green, links green in its second), two-green programs."""
+    out = {}
+    for tl in ET.parse(net_path).getroot().iter("tlLogic"):
+        states = [p.attrib["state"] for p in tl.iter("phase")]
+        if len(states) == 4:
+            out[tl.attrib["id"]] = tuple(tuple(i for i, c in enumerate(states[p]) if c in "Gg") for p in (0, 2))
+    return out
+
+
+def _green_class(state: str, a: Tuple[int, ...], b: Tuple[int, ...]) -> str:
+    """'A' or 'B' when the colours are one of the two greens, 'mid' for anything else."""
+    def on(links):
+        return all(i < len(state) and state[i] in "Gg" for i in links)
+    only_a, only_b = set(a) - set(b), set(b) - set(a)
+    if on(a) and not any(state[i] in "Gg" for i in only_b if i < len(state)):
+        return "A"
+    if on(b) and not any(state[i] in "Gg" for i in only_a if i < len(state)):
+        return "B"
+    return "mid"
 
 
 def _colour_state(state: str, m: _Movement) -> Optional[str]:

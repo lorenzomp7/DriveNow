@@ -116,14 +116,17 @@ def test_colours_abstain_until_a_change_is_seen():
         assert src(N_IN, None, t) is None and src(E_IN, None, t) is None
 
 
+T0 = AgentTiming(min_green=5, max_green=60, yellow=0, decision_interval=1)   # straight from green to green
+
+
 def test_colours_give_windows_from_the_change_both_ends_of_its_interval():
-    lights, src = colour_source(EW, T, mode="certain")
+    lights, src = colour_source(EW, T0, mode="certain")
     src.observe(10.0)
     lights.state = NS
     src.observe(11.0)                # NS turned green somewhere in (10, 11]
     out = src(N_IN, None, 11.0)
-    lo = committed_windows("green", since=10.0, now=11.0, timing=T).certain
-    hi = committed_windows("green", since=11.0, now=11.0, timing=T).certain
+    lo = committed_windows("green", since=10.0, now=11.0, timing=T0).certain
+    hi = committed_windows("green", since=11.0, now=11.0, timing=T0).certain
     want = [(max(a[0], b[0]), min(a[1], b[1])) for a in lo for b in hi if min(a[1], b[1]) > max(a[0], b[0])]
     assert out is not None and out[0] == want and out[2] is True
     assert want == [(0.0, 4.0)]      # the earlier start bounds how long the green is sure
@@ -148,11 +151,14 @@ def test_program_mode_is_unchanged_and_rejects_unknown_sources():
 class RuleLights(Lights):
     """An agent that keeps its rules: min/max green, switches either directly or through a yellow."""
 
-    def __init__(self, min_green, max_green, yellow, seed):
+    def __init__(self, min_green, max_green, yellow, seed, mid="y"):
         import random
         super().__init__(NS)
         self.rng, self.min_green, self.max_green, self.yellow = random.Random(seed), min_green, max_green, yellow
         self.green, self.since, self.in_yellow = "NS", 0, None
+        # mid="y": a yellow as in the network files; mid="r": LibSignal's «yellow» phases,
+        # where the links that lose their green show 'r'
+        self.mid = (NS_Y, EW_Y) if mid == "y" else ("rrrsrrrrrsrr", "srrrrrsrrrrr")
 
     def tick(self, t):
         if self.in_yellow is not None:
@@ -168,7 +174,7 @@ class RuleLights(Lights):
                     self.green = "EW" if self.green == "NS" else "NS"
                     self.since = t
         if self.in_yellow is not None:
-            self.state = NS_Y if self.green == "NS" else EW_Y
+            self.state = self.mid[0] if self.green == "NS" else self.mid[1]
         else:
             self.state = NS if self.green == "NS" else EW
 
@@ -187,6 +193,7 @@ def test_colours_never_promise_a_false_green_to_a_rule_keeping_agent(yellow, mod
             for key in list(src.movements):
                 src(key[0], key[1], float(t))
             assert src.check(float(t), tolerance=0.5) == [], (seed, t)
+        assert src.inconsistent == set()
         if mode == "certain":
             assert src.certain_given > 0 and src.likely_given == 0
         else:   # certain windows only when they tell all; otherwise the likely ones, flagged not certain
@@ -208,3 +215,48 @@ def test_wrong_rules_are_caught_by_the_check():
             src(key[0], key[1], float(t))
         wrong += bool(src.check(float(t), tolerance=0.5))
     assert wrong > 0
+
+
+def _run_rules(lights, timing, ticks=600, mode="certain"):
+    src = CommittedSignalSource(SimpleNamespace(trafficlight=lights), NET, timing, mode=mode,
+                                state_from="colors", record=True)
+    false = 0
+    for t in range(ticks):
+        lights.tick(t)
+        src.observe(float(t))
+        for key in list(src.movements):
+            src(key[0], key[1], float(t))
+        false += bool(src.check(float(t), tolerance=0.5))
+    return src, false
+
+
+@pytest.mark.parametrize("max_green", [8, 30])
+@pytest.mark.parametrize("mid", ["y", "r"])
+@pytest.mark.parametrize("true_yellow,assumed", [(3, 0), (0, 3)])
+def test_a_wrong_yellow_makes_the_light_abstain(true_yellow, assumed, mid, max_green):
+    """Rules with the wrong yellow promise greens that are not there; the transitions seen
+    in the colours show the mistake, and from then on that light gets no window."""
+    timing = AgentTiming(min_green=5, max_green=max_green, yellow=assumed, decision_interval=1)
+    for seed in (1, 2, 3):
+        src, false = _run_rules(RuleLights(5, max_green, true_yellow, seed, mid=mid), timing)
+        assert false == 0, (seed, false)
+        assert src.inconsistent == {"intersectionCenter"}
+        assert src(N_IN, None, 599.0) is None and src(E_IN, None, 599.0) is None
+
+
+@pytest.mark.parametrize("mid", ["y", "r"])
+def test_the_right_yellow_is_not_mistaken_for_a_wrong_one(mid):
+    timing = AgentTiming(min_green=5, max_green=8, yellow=3, decision_interval=1)
+    src, false = _run_rules(RuleLights(5, 8, 3, 1, mid=mid), timing)
+    assert false == 0 and src.inconsistent == set() and src.certain_given > 0
+
+
+def test_old_observations_give_no_windows():
+    lights, src = colour_source(EW, T0, mode="certain")
+    src.observe(10.0)
+    lights.state = NS
+    src.observe(11.0)
+    assert src(N_IN, None, 11.0) is not None
+    assert src.windows(N_IN, None, 11.4) is not None      # within the tolerance
+    assert src.windows(N_IN, None, 13.0) is None          # colours not read for 2 s: abstain
+    assert src(N_IN, None, 13.0) is None
