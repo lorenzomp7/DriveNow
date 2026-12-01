@@ -21,9 +21,13 @@ parametri della simulazione. Una seconda pagina avvia la guida autonoma
   deve dire «scendi»; poi «Velocità giusta», «Alza il piede fino a…», «Il verde
   non si prende…»; a 0 e 3 km/h «In coda: riparti con calma», mai «Accelera» né
   «scendi»; con finestre solo probabili «Stima del verde incerta», mai «arrivi col
-  verde». Queste prove usano `?dir_hold=0`; una seconda pagina, con la tenuta
-  normale di 1 s, verifica che la nuova indicazione arrivi solo dopo 1 s e
-  «aspetta» subito;
+  verde». Queste prove usano `?dir_hold=0`. Una seconda pagina, con la tenuta
+  normale di 1 s, verifica che il passaggio a «Accelera» arrivi solo dopo 1 s e
+  che da «Accelera» le indicazioni di prudenza («In coda», «Stima del verde
+  incerta», «Alza il piede», «Il verde non si prende») arrivino al primo frame.
+  Una terza pagina mette davanti all'auto delle strisce pedonali: a 0, 15, 38 e
+  50 km/h deve restare «Strisce pedonali tra 60 m: non accelerare», senza testi
+  del semaforo;
 - **consiglio scaduto** (punto 50): la prova tiene il lock del server, che smette
   di produrre frame; dopo almeno 1,5 s il pannello deve essere grigio con
   «Collegamento perso», dopo almeno 4,5 s il consiglio nascosto

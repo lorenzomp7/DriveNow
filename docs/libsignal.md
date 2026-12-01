@@ -95,11 +95,24 @@ bridge = LibSignalAdvisor(world, timing=AgentTiming(min_green=5, max_green=30, y
   verde all'altro **senza giallo** (si legge in `pseudo_step`: `current_phase_time` non
   torna più a 0), quindi con LibSignal si usa `yellow=0`. Le sue fasi intermedie, quando
   ci sono, mostrano `r` e non `y`.
-- **Regole smentite → astensione.** La fonte controlla ogni cambio tra i due verdi: un
-  passaggio diretto quando le regole prevedono un giallo, una fase intermedia quando non
-  lo prevedono, o di durata diversa da `yellow + all_red` (oltre 0,5 s), segnano il
-  semaforo (`source.inconsistent`) e da lì non riceve più finestre. Anche colori letti più
-  di `max_age` (0,5 s) prima della richiesta non danno finestre.
+- **Regole smentite → astensione.** La fonte controlla ogni cambio tra i due verdi. Dalle
+  osservazioni prima e dopo il cambio la durata vera della fase intermedia sta strettamente
+  tra un minimo e un massimo (con osservazioni ogni secondo, per esempio, tra 2 e 4 s per un
+  giallo di 3 s): se `yellow + all_red` non sta in quell'intervallo il semaforo è
+  incoerente. Basta quindi anche un secondo di differenza, senza tolleranze aggiunte. Lo
+  stesso vale per un passaggio diretto quando le regole prevedono un giallo e per una fase
+  intermedia quando non lo prevedono. Un semaforo incoerente finisce in
+  `source.inconsistent` e da lì non riceve più finestre.
+- **Prima la prova, poi la certezza.** Nessuna finestra certa finché il semaforo non ha
+  mostrato un cambio completo verde → (intermedio) → verde coerente con le regole
+  (`source.verified`); intanto, in modo «committed», solo finestre probabili.
+- **Stato visibile e ripartenza.** `source.inconsistent` e `source.verified` dicono a che
+  punto è ogni semaforo (lo smoke li riporta nel JSON: `lights_breaking_the_rules`,
+  `lights_verified`). Uno stato incoerente non si azzera da solo: per ripartire (regole
+  corrette, `world.reset()`) si crea un nuovo adapter, cioè una nuova fonte. Non osservare
+  durante l'avvio di LibSignal (le 500 fasi in cui scopre le fasi con il programma del file,
+  che ha i suoi gialli): creare l'adapter dopo `world.reset()`, come nello smoke.
+- Colori letti più di `max_age` (0,5 s) prima della richiesta non danno finestre.
 - `timing`, `windows_fn` e `learn_signals` si escludono a vicenda; `mode` senza `timing` è
   un errore. Serve il file della rete (`world.net` o `net_path=`) per conoscere i movimenti.
   Funziona con programmi a due verdi (verde, giallo, verde, giallo) come le griglie di
@@ -139,11 +152,13 @@ Con `--committed committed` (o `certain`) lo script usa invece un agente a regol
 `LibSignalAdvisor(timing=...)` con `--yellow` (default 0, come LibSignal); conta i secondi
 di finestre certe smentite dal colore vero (`false_green_s`, deve restare 0; `null` se
 non è stata data nessuna finestra certa, quindi non c'era nulla da verificare), gli stati
-diversi dai verdi del programma di LibSignal e i semafori che violano le regole. Esito del
+diversi dai verdi del programma di LibSignal, i semafori che violano le regole
+(`lights_breaking_the_rules`) e quelli verificati da un cambio coerente (`lights_verified`).
+Esito del
 01/12/2026, 600 passi, giallo 0: con «solo certe» 40 finestre certe e 0 s di verde
 promesso falso; con «certe + probabili» nessuna finestra certa data, quindi la metrica non
-è verificabile in quella corsa; nessuno stato intermedio visto. Con `--yellow 3` il
-semaforo viene segnalato e non riceve finestre. Dettagli in [ppo-semafori.md](ppo-semafori.md).
+è verificabile in quella corsa; nessuno stato intermedio visto. Con `--yellow 1` e
+`--yellow 3` il semaforo viene segnalato al primo cambio e non riceve finestre. Dettagli in [ppo-semafori.md](ppo-semafori.md).
 
 Il workflow `LibSignal integration` ripete queste verifiche e i test del ponte.
 La prova locale ha prodotto 1.865 campioni veicolo; è un controllo di

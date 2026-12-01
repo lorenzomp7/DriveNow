@@ -45,8 +45,11 @@ Poi apri <http://localhost:8000>. La mappa si aggiorna 5 volte al secondo:
   «⏱ Il verde non si prende: lascia scorrere l'auto». A un'auto ferma in coda
   dice «In coda: riparti con calma» (né «Accelera» né «scendi»); con un verde solo
   probabile «Stima del verde incerta», mai «arrivi col verde»; vicino alle strisce
-  pedonali o a una strada chiusa mai «Accelera». Una nuova indicazione si mostra
-  dopo 1 s, così il titolo non sfarfalla al bordo della fascia («aspetta» subito).
+  pedonali o a una strada chiusa restano i loro testi («Strisce pedonali tra N m:
+  non accelerare»). Il passaggio a «Accelera» o «Velocità giusta» si mostra dopo
+  1 s, così il titolo non sfarfalla al bordo della fascia; le indicazioni di
+  prudenza («In coda», «Stima del verde incerta», «Alza il piede», «Il verde non
+  si prende») compaiono subito.
   Se i dati dal server si interrompono, dopo 2 s il pannello diventa grigio
   («Collegamento perso») e dopo 5 s il consiglio sparisce, anche dalla mappa,
   finché non torna il collegamento (soglie impostabili con

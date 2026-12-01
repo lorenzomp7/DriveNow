@@ -152,6 +152,7 @@ in rosso hanno più auto ferme di quelli in verde), una sola corsa per riga:
 |---|---|---|---|---|---|---|---|---|
 | solo certe | 0 s | 27 | 0 | no | 40 | 0 | 698 | 0 s |
 | certe + probabili | 0 s | 27 | 0 | no | 0 | 336 | 365 | — (nessuna finestra certa data: non verificabile in questa corsa) |
+| solo certe | 1 s | 28 | 0 | sì | 0 | 0 | 0 | — |
 | solo certe | 3 s | 28 | 0 | sì | 0 | 0 | 0 | — |
 | certe + probabili | 3 s | 28 | 0 | sì | 0 | 0 | 0 | — |
 
@@ -167,12 +168,19 @@ verde vero è già finito. Che LibSignal `127af9f`, dopo l'avvio, cambi verde se
 legge nel codice (`pseudo_step`: `current_phase_time` non torna più a 0, quindi si chiama
 direttamente `_change_phase`); la prova lo conferma: nessuno stato diverso dai verdi del suo
 programma (le sue fasi intermedie mostrano `r`, non `y`, e sono contate anch'esse). Per
-questo la fonte controlla ogni cambio tra i due verdi: se non dura `yellow + all_red`
-(±0,5 s) il semaforo viene segnalato e da quel momento non riceve più finestre, come nelle
-righe con giallo supposto 3 s. I test (`tests/test_committed.py`,
-`test_a_wrong_yellow_makes_the_light_abstain`) provano i due versi (vero 3 s e supposto 0;
-vero 0 e supposto 3), con verde massimo 8 e 30 s: nessun verde certo falso. Con verde
-massimo 30 s, in questa corsa, l'attesa del verde non ha dato finestre certe.
+questo la fonte controlla ogni cambio tra i due verdi: la durata vera della fase intermedia
+sta strettamente tra il minimo e il massimo permessi dalle osservazioni prima e dopo il
+cambio, e se `yellow + all_red` ne esce (anche di un secondo, senza tolleranze aggiunte) il
+semaforo viene segnalato e da quel momento non riceve più finestre, come nelle righe con
+giallo supposto 1 e 3 s. Inoltre nessuna finestra certa viene data prima che il semaforo
+abbia mostrato un cambio completo coerente con le regole. I test (`tests/test_committed.py`:
+`test_a_wrong_yellow_makes_the_light_abstain`,
+`test_a_yellow_wrong_by_a_second_is_caught_before_any_certain_window`) provano gialli
+sbagliati nei due versi (vero 3 e supposto 0, vero 0 e supposto 3; di un secondo: 3/2, 4/3,
+2/3, 3/4; e 3/1), con verde massimo 8 e 30 s: nessun verde certo falso, mai una finestra
+certa data. Con il giallo giusto e osservazioni sfasate rispetto ai cambi nessun falso
+allarme. Con verde massimo 30 s, in questa corsa, l'attesa del verde non ha dato finestre
+certe.
 
 Resta del punto 7: lo stesso calcolo per `AdaptivePlan` nel simulatore interno (dopo il
 punto 23) e i programmi con più di due verdi (punto 61).
