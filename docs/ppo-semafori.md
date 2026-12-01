@@ -104,6 +104,16 @@ passo 0,2 s, semi 1, 2, 3, pesi sha256 `6a234a23e975…`:
 Media ± deviazione standard tra i semi (viaggi: media); Δ rispetto agli stessi semafori
 senza consiglio. Dati per corsa in `docs/benchmarks/ppo-2x2.csv`.
 
+Questa tabella è misurata con il **conteggio precedente** (solo viaggi conclusi entro
+1250 s, tempo dall'ingresso in rete) e `docs/benchmarks/ppo-2x2.*` non è stato rigenerato.
+Dal Piano N°6 `ppo_bench` conta ogni auto: dopo `--duration` non genera più auto, si ferma
+appena la rete è vuota (al più a `--until`), il tempo parte dalla partenza programmata e le
+auto non finite sono contate a parte; le nuove colonne sono «Auto finite / totali» e
+«Attesa all'ingresso» (vedi [Come si conta](../README.md#come-si-conta-ogni-auto-conta)).
+Con il ciclo fisso c'è anche il caso `fixed::sumo-glosa`: tutte le auto con il dispositivo
+GLOSA di SUMO al posto di DriveNow (`--glosa-range` ecc.), confronto nel README alla
+sezione «Confronto con il GLOSA di SUMO» (`docs/benchmarks/glosa-2x2.*`, `glosa-3x3.*`).
+
 Cosa dice:
 
 - **Nessun verde promesso falso.** Nelle corse in cui il consiglio riceve finestre certe

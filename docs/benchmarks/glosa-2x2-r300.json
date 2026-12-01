@@ -1,0 +1,154 @@
+{
+  "meta": {
+    "net": "2_2_intersections.net.xml",
+    "demand": 300.0,
+    "duration": 1800.0,
+    "until": 3600.0,
+    "warmup": 0.0,
+    "dt": 0.2,
+    "seeds": [
+      1,
+      2,
+      3
+    ],
+    "routes_sha256": {
+      "1": "c03abf47e91b9fbfce53d506de2f0e1d8b4e0ec4c4542f5815da4bd1292e1d42",
+      "2": "c16f81462aa7e3ae025b2d483cb18638a2933359a35282258795881e4046ca3c",
+      "3": "2c799d0c99e16c0196a3c3c430863c07d32bb0d8e8a438d4fcacf7c02a6430d5"
+    },
+    "agent": "nessuno (solo ciclo fisso)",
+    "agent_detail": {
+      "kind": "none"
+    },
+    "glosa": {
+      "range": 300.0,
+      "min-speed": 5.0,
+      "max-speedfactor": 1.0
+    },
+    "timings": {
+      "raw": {
+        "min_green": 0.0,
+        "max_green": null,
+        "yellow": 3.0,
+        "all_red": 0.0,
+        "decision_interval": 1.0,
+        "decision_offset": 0.0
+      },
+      "rules": {
+        "min_green": 5.0,
+        "max_green": 60.0,
+        "yellow": 3.0,
+        "all_red": 0.0,
+        "decision_interval": 1.0,
+        "decision_offset": 0.0
+      }
+    }
+  },
+  "summary": [
+    {
+      "controller": "fixed",
+      "timing": "",
+      "advice": "sumo-glosa",
+      "seeds": 3,
+      "trips": 1177.33,
+      "trips_sd": 48.52,
+      "vehicles_total": 1177.33,
+      "vehicles_total_sd": 48.52,
+      "unfinished": 0.0,
+      "unfinished_sd": 0.0,
+      "insertion_delay_s": 0.03,
+      "insertion_delay_s_sd": 0.06,
+      "travel_time_s": 93.67,
+      "travel_time_s_sd": 0.95,
+      "stops": 0.17,
+      "stops_sd": 0.02,
+      "brake_energy_kj": 120.37,
+      "brake_energy_kj_sd": 2.56,
+      "false_green_s": 0.0,
+      "false_green_s_sd": 0.0
+    }
+  ],
+  "runs": [
+    {
+      "controller": "fixed",
+      "timing": "",
+      "advice": "sumo-glosa",
+      "seed": 1,
+      "penetration": 1.0,
+      "trips": 1128,
+      "vehicles_total": 1128,
+      "unfinished": 0,
+      "insertion_delay_s": 0.1,
+      "travel_time_on_road_s": 92.6,
+      "end_s": 1912.4,
+      "teleports": 0,
+      "glosa_equipped": 1128,
+      "departed": 1128,
+      "travel_time_s": 92.7,
+      "stops": 0.16,
+      "brake_energy_kj": 117.7,
+      "red_runs": 0,
+      "false_green_s": 0.0,
+      "certain_windows": "",
+      "likely_windows": "",
+      "switches": "",
+      "forced": "",
+      "refused": "",
+      "wall_s": 18.6
+    },
+    {
+      "controller": "fixed",
+      "timing": "",
+      "advice": "sumo-glosa",
+      "seed": 2,
+      "penetration": 1.0,
+      "trips": 1179,
+      "vehicles_total": 1179,
+      "unfinished": 0,
+      "insertion_delay_s": 0.0,
+      "travel_time_on_road_s": 94.6,
+      "end_s": 1911.0,
+      "teleports": 0,
+      "glosa_equipped": 1179,
+      "departed": 1179,
+      "travel_time_s": 94.6,
+      "stops": 0.19,
+      "brake_energy_kj": 122.8,
+      "red_runs": 0,
+      "false_green_s": 0.0,
+      "certain_windows": "",
+      "likely_windows": "",
+      "switches": "",
+      "forced": "",
+      "refused": "",
+      "wall_s": 24.8
+    },
+    {
+      "controller": "fixed",
+      "timing": "",
+      "advice": "sumo-glosa",
+      "seed": 3,
+      "penetration": 1.0,
+      "trips": 1225,
+      "vehicles_total": 1225,
+      "unfinished": 0,
+      "insertion_delay_s": 0.0,
+      "travel_time_on_road_s": 93.7,
+      "end_s": 1932.6,
+      "teleports": 0,
+      "glosa_equipped": 1225,
+      "departed": 1225,
+      "travel_time_s": 93.7,
+      "stops": 0.15,
+      "brake_energy_kj": 120.6,
+      "red_runs": 0,
+      "false_green_s": 0.0,
+      "certain_windows": "",
+      "likely_windows": "",
+      "switches": "",
+      "forced": "",
+      "refused": "",
+      "wall_s": 28.3
+    }
+  ]
+}

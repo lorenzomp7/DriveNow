@@ -39,9 +39,11 @@ Poi apri <http://localhost:8000>. La mappa si aggiorna 5 volte al secondo:
 - **il pannello "Il tuo veicolo"** segue un'auto e le dà il consiglio come lo
   vedrebbe un guidatore: velocità consigliata, fascia, prossimo incrocio,
   conto alla rovescia del semaforo e, alla voce "Poi", il semaforo dopo;
-- **il confronto** misura, sui viaggi completati, fermate, frenate, energia
-  buttata nei freni e tempo di viaggio delle auto che seguono il consiglio
-  rispetto a quelle che non lo seguono.
+- **il confronto** misura fermate, frenate, energia buttata nei freni e tempo
+  di viaggio delle auto che seguono il consiglio rispetto a quelle che non lo
+  seguono. Conta ogni auto: un'auto che non riesce a entrare in una strada piena
+  aspetta all'ingresso e quell'attesa entra nel suo tempo di viaggio (vedi
+  [Come si conta](#come-si-conta-ogni-auto-conta)).
 
 Clic su un'auto per seguirla, rotella per lo zoom, trascina per spostarti.
 
@@ -169,19 +171,29 @@ semaforo, a una rotonda o a una precedenza.
 ## Risultati in simulazione
 
 Traffico simulato con il 100% delle auto DriveNow contro lo 0%, valori medi per
-viaggio:
+auto finita, **ogni auto contata** (vedi [Come si conta](#come-si-conta-ogni-auto-conta)):
 
-| Rete | Fermate | Frenate | Energia nei freni | Tempo di viaggio |
-|---|---|---|---|---|
-| Città demo (simulatore interno, 3 semi, 30 min) | 1,33 → 0,59 | 2,70 → 1,50 | 99 → 25 kJ | 107 → 112 s (+4%) |
-| Griglia 2×2 della repo base (SUMO, 30 min) | 1,35 → 0,16 | 2,60 → 0,73 | 146 → 20 kJ | 92 → 95 s (+3%) |
-| Griglia 3×3 della repo base (SUMO, 30 min) | 2,23 → 0,23 | 4,59 → 1,11 | 230 → 28 kJ | 133 → 136 s (+2%) |
+| Rete | Fermate | Frenate | Energia nei freni | Tempo di viaggio | Auto finite / totali |
+|---|---|---|---|---|---|
+| Città demo (simulatore interno) | 1,38 → 0,63 | 2,81 → 1,65 | 99 → 27 kJ | 110 → 115 s (+5%) | 1.357 / 1.357 |
+| Griglia 2×2 della repo base (SUMO) | 1,43 → 0,23 | – | 152 → 20 kJ | 95 → 99 s (+4%) | 1.177 / 1.177 |
+| Griglia 3×3 della repo base (SUMO) | 2,26 → 0,30 | – | 232 → 30 kJ | 134 → 138 s (+3%) | 1.776 / 1.776 |
 
-Città demo: semi 1–3, 220 auto/ora per ingresso, nessun riscaldamento
-(contano i viaggi finiti dall'inizio), circa 1.180 viaggi finiti per seme. Il
-simulatore interno fa entrare a turno le auto che girano nella stessa strada
-(prima le lasciava sovrapporsi): rispetto alla misura precedente le fermate
-DriveNow salgono da 0,52 a 0,59 e l'energia nei freni da 23 a 25 kJ.
+Parametri comuni: semi 1–3 (media dei tre; le deviazioni standard tra i semi
+sono in `docs/benchmarks/`), nessun riscaldamento, passo 0,2 s, traffico generato
+per 30 minuti e poi nessuna auto nuova finché la rete è vuota (al massimo altri
+30 minuti; in tutte le corse si è svuotata, quindi nessuna auto non finita).
+Città demo: 220 auto/ora per ingresso (`tools/demo_experiment.py`, risultati in
+`docs/benchmarks/demo-conteggio.*`). Griglie: 300 auto/ora per ingresso, ciclo
+fisso noto, «100%» = DriveNow con il piano noto (`tools/ppo_bench.py --cases
+fixed::none fixed::plan`, risultati in `docs/benchmarks/glosa-2x2.*` e
+`glosa-3x3.*`); `ppo_bench` non conta le frenate, da qui il trattino. In ogni
+caso le stesse auto (stessi semi e stesso file di rotte) nei due gruppi.
+
+Con il conteggio precedente la città demo dava 1,34 → 0,59 fermate, 99 → 25 kJ e
+108 → 112 s: le stesse conclusioni, ma su meno auto, perché il 7% circa delle auto
+generate trovava l'ingresso occupato e veniva scartato (1.188 viaggi finiti per
+seme contro 1.357 auto, vedi `docs/benchmarks/demo-conteggio-vecchio.*`).
 
 Il piccolo aumento del tempo di viaggio ha due cause. Chi segue DriveNow
 rallenta prima delle rotonde invece di frenare all'ultimo. E non sfrutta mai
@@ -195,7 +207,93 @@ più d'uno (`max_signals`) per cercare un'onda verde. In simulazione però
 costava circa 3 s a viaggio senza togliere fermate, perché le code ai
 semafori successivi non sono prevedibili.
 
+### Come si conta: ogni auto conta
+
+Come in GreenWave, nei confronti nessuna auto sparisce e l'attesa per entrare
+conta (Piano N°6):
+
+- **Tempo di viaggio dalla richiesta d'ingresso.** Nel simulatore interno
+  un'auto generata quando il suo ingresso è occupato aspetta in coda fuori dalla
+  rete invece di sparire; in SUMO il tempo parte dalla partenza programmata nel
+  file di rotte (`departDelay` compreso). Il tempo dal solo ingresso in rete resta
+  in `travel_time_on_road`, l'attesa in `insertion_delay`.
+- **Fine della generazione e svuotamento.** Gli strumenti di confronto smettono di
+  generare auto alla durata indicata e continuano finché la rete è vuota, con un
+  tetto (`--drain` in `tools/hamburg_experiment.py`, `--until` in
+  `tools/ppo_bench.py`, `--drain` in `tools/demo_experiment.py`).
+- **Auto non finite contate.** Al tetto, le auto ancora in rete e quelle ancora in
+  attesa d'ingresso sono riportate come `unfinished` (di cui `unfinished_waiting`
+  mai entrate), con `vehicles_total` = finite + non finite. Anche le auto tolte da
+  SUMO per una chiusura senza alternative sono contate. `travel_time_all` è la
+  media su tutte le auto, con le non finite contate solo fino alla fine: un limite
+  inferiore.
+- **Riscaldamento.** Nei mondi di Amburgo e WZDx un'auto è «misurata» se ha
+  chiesto di entrare dopo il riscaldamento, non se è entrata dopo.
+- **Server dal vivo.** Il server gira senza fine: lì la coda d'ingresso è limitata
+  a 50 auto per ingresso (oltre si scartano e si contano in `rejected`).
+
+`SimConfig(entry_queue=False)` e `tools/sim_profile.py sim --old-count` rifanno il
+conteggio precedente (stessa impronta dei risultati di prima). **Le tabelle delle
+altre sezioni (Amburgo, WZDx, auto che guidano da sole, `docs/ppo-semafori.md`)
+sono misurate con il conteggio precedente** (solo viaggi finiti, tempo
+dall'ingresso in rete) e non sono state rifatte, salvo dove indicato.
+
+### Confronto con il GLOSA di SUMO
+
+SUMO ha un suo dispositivo GLOSA (`device.glosa`): alle auto che lo hanno dà una
+velocità per arrivare al semaforo col verde, leggendo il programma del semaforo
+in SUMO, a partire da una distanza `range` (100 m di default). È un GLOSA già
+pronto e documentato, quindi un riferimento per capire quanto del beneficio
+viene dalle scelte di DriveNow (lasciare il piede invece di frenare, margini,
+code, varchi) e quanto dal GLOSA in sé (Piano N°8).
+
+Griglie della repo base, ciclo fisso (il programma lo conoscono sia SUMO sia
+DriveNow: confronto alla pari), 300 auto/ora per ingresso per 30 minuti poi
+svuotamento, semi 1–3, ogni auto contata (tutte finite in ogni corsa), il 100%
+delle auto con il consiglio indicato:
+
+| Rete | Consiglio | Fermate | Energia nei freni | Tempo |
+|---|---|---|---|---|
+| 2×2 | nessuno | 1,43 ± 0,03 | 152 ± 2 kJ | 95,0 ± 0,9 s |
+| | GLOSA di SUMO, 100 m | 1,33 ± 0,03 | 153 ± 2 kJ | 94,8 ± 0,8 s |
+| | GLOSA di SUMO, 300 m (sensibilità) | 0,17 ± 0,02 | 120 ± 3 kJ | 93,7 ± 1,0 s |
+| | DriveNow (piano noto) | 0,23 ± 0,04 | 20 ± 1 kJ | 99,1 ± 1,8 s |
+| 3×3 | nessuno | 2,26 ± 0,02 | 232 ± 1 kJ | 134,2 ± 0,7 s |
+| | GLOSA di SUMO, 100 m | 2,15 ± 0,03 | 234 ± 1 kJ | 134,2 ± 0,7 s |
+| | GLOSA di SUMO, 300 m (sensibilità) | 0,30 ± 0,02 | 175 ± 1 kJ | 132,9 ± 0,7 s |
+| | DriveNow (piano noto) | 0,30 ± 0,03 | 30 ± 1 kJ | 138,5 ± 1,2 s |
+
+Media ± deviazione standard tra i semi. Il dispositivo era attivo su ogni auto
+(auto con il dispositivo = auto entrate, in ogni corsa: 1.128, 1.179 e 1.225 sulla
+2×2, 1.832, 1.747 e 1.750 sulla 3×3). Parametri del GLOSA: velocità minima 5 m/s,
+`max-speedfactor` 1,0 (mai sopra il limite; il default di SUMO è 1,1),
+`use-queue` spento (richiede semafori con rilevatori). La riga a 300 m è una
+prova di sensibilità dichiarata, non il default di SUMO.
+
+- Con il range di default (100 m) il GLOSA di SUMO quasi non agisce: −5/−7% di
+  fermate, energia nei freni invariata. A 100 m dalla linea c'è poco da fare.
+- Con 300 m toglie quasi tutte le fermate, come DriveNow, ed è anche un po' più
+  veloce (−1%); ma l'energia nei freni cala solo del 21–25%, contro l'87% di
+  DriveNow. Il GLOSA di SUMO raggiunge la velocità consigliata con il modello di
+  guida di SUMO, cioè frenando; DriveNow lascia il piede e fa scendere la velocità
+  da sola. Il calcolo dell'energia (`record_motion`) è lo stesso per tutti.
+- DriveNow costa il 3–4% di tempo: non sfrutta il giallo e rallenta prima.
+
+Comandi (circa 10 minuti di calcolo per rete):
+
+```bash
+python tools/ppo_bench.py --agent random --net data/sumo/2_2_intersections.net.xml --demand 300 \
+    --duration 1800 --until 3600 --warmup 0 --seeds 1 2 3 \
+    --cases fixed::none fixed::sumo-glosa fixed::plan --out docs/benchmarks/glosa-2x2
+python tools/ppo_bench.py ... --cases fixed::sumo-glosa --glosa-range 300   # riga di sensibilità
+```
+
+(`--agent random` serve solo a non caricare il PPO: con soli casi `fixed`
+nessun agente comanda i semafori.)
+
 ## Dati reali: Amburgo
+
+> Le tabelle di questa sezione sono misurate con il conteggio precedente (solo viaggi finiti, tempo dall'ingresso in rete; vedi [Come si conta](#come-si-conta-ogni-auto-conta)), salvo dove è indicato «ogni auto contata».
 
 Per provare DriveNow su dati veri ci sono due scenari reali di Amburgo,
 entrambi nell'ora di punta di giovedì 14 settembre 2023, dalle 17 alle 18:
@@ -1578,6 +1676,8 @@ Le persone del simulatore vedono tutto senza errori e reagiscono subito:
 il confronto con loro è a loro favore.
 
 ### Risultati
+
+> Le tabelle di questa sezione sono misurate con il conteggio precedente (solo viaggi finiti, tempo dall'ingresso in rete; vedi [Come si conta](#come-si-conta-ogni-auto-conta)), salvo dove è indicato «ogni auto contata».
 
 `tools/perception_experiment.py`: semi 1, 2 e 3, 30 minuti ciascuno, nessun
 riscaldamento (contano i viaggi finiti dall'inizio), 220 auto all'ora per
