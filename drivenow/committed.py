@@ -233,7 +233,11 @@ class CommittedSignalSource:
         A change seen between the observations at ``lo`` and ``hi`` happened in (lo, hi]; the
         intermediate phase therefore lasted strictly between ``d_min`` (left after the last
         observation that still showed it, entered at or before the first) and ``d_max``.
-        The length of the rules must lie in that open interval (EPS only for rounding)."""
+        The length of the rules must lie in that open interval (EPS only for rounding).
+        A consistent change verifies the light only if it was measured finely enough to rule
+        out rules wrong by 1 s: ``change - 1 <= d_min`` and ``d_max <= change + 1`` (hence
+        ``d_max - d_min <= 2``), or ``hi - lo <= 1`` for a direct change; a coarser one
+        neither verifies nor accuses."""
         greens = self._greens.get(tl)
         if greens is None or tl in self.inconsistent:
             return
@@ -255,11 +259,14 @@ class CommittedSignalSource:
             if prev[1] is not None and prev[3] is not None:
                 d_min, d_max = lo - prev[2], hi - prev[1]
                 bad = change <= d_min + EPS or change >= d_max - EPS or prev[3] == cls
-                whole = True
+                # a proof only if measured finely enough to rule out rules wrong by 1 s:
+                # (d_min, d_max) must leave out change - 1 and change + 1 (so it is at most
+                # 2 s wide, each edge within 1 s, and placed around the rules' length)
+                whole = d_min >= change - 1.0 - EPS and d_max <= change + 1.0 + EPS
             self._tl[tl] = [cls, lo, hi, cls]
         else:                                           # straight from one green to the other
             bad = change >= (hi - lo) - EPS             # it lasted less than hi - lo
-            whole = True
+            whole = hi - lo <= 1.0 + EPS                # a proof only if seen within 1 s
             self._tl[tl] = [cls, lo, hi, cls]
         if bad:
             self.inconsistent.add(tl)

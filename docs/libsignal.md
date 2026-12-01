@@ -99,13 +99,26 @@ bridge = LibSignalAdvisor(world, timing=AgentTiming(min_green=5, max_green=30, y
   osservazioni prima e dopo il cambio la durata vera della fase intermedia sta strettamente
   tra un minimo e un massimo (con osservazioni ogni secondo, per esempio, tra 2 e 4 s per un
   giallo di 3 s): se `yellow + all_red` non sta in quell'intervallo il semaforo è
-  incoerente. Basta quindi anche un secondo di differenza, senza tolleranze aggiunte. Lo
+  incoerente. Basta quindi anche un secondo di differenza, senza tolleranze aggiunte,
+  **purché il cambio sia misurato abbastanza fine**: con osservazioni ogni secondo sì; con
+  osservazioni più rade un giallo sbagliato di 1 s può stare nell'intervallo e passare
+  inosservato (vedi sotto: allora il cambio non vale come prova). Lo
   stesso vale per un passaggio diretto quando le regole prevedono un giallo e per una fase
   intermedia quando non lo prevedono. Un semaforo incoerente finisce in
   `source.inconsistent` e da lì non riceve più finestre.
 - **Prima la prova, poi la certezza.** Nessuna finestra certa finché il semaforo non ha
-  mostrato un cambio completo verde → (intermedio) → verde coerente con le regole
-  (`source.verified`); intanto, in modo «committed», solo finestre probabili.
+  mostrato un cambio completo verde → (intermedio) → verde coerente con le regole **e
+  misurato abbastanza fine da escludere un errore di 1 s** (`source.verified`): per la fase
+  intermedia l'intervallo (minimo, massimo) deve lasciare fuori `yellow + all_red ± 1 s`
+  (quindi è largo al più 2 s, ciascun bordo noto entro 1 s); per il passaggio diretto le due
+  osservazioni distano al più 1 s. Un cambio coerente ma misurato più largo non verifica e
+  non accusa: si resta senza finestre certe finché non arriva un cambio misurato bene.
+  Intanto, in modo «committed», solo finestre probabili.
+- **Passo di osservazione.** `observe()` va chiamata una volta per passo di simulazione,
+  dopo il passo. Con un passo regolare di 1 s (o osservazioni irregolari che talvolta
+  stringono i bordi entro 1 s) i semafori vengono verificati; con un passo regolare
+  superiore a 1 s (1,5 s, 2 s…) nessun cambio è misurato abbastanza fine e **le finestre
+  certe possono non arrivare mai** (in modo «committed» restano quelle probabili).
 - **Stato visibile e ripartenza.** `source.inconsistent` e `source.verified` dicono a che
   punto è ogni semaforo (lo smoke li riporta nel JSON: `lights_breaking_the_rules`,
   `lights_verified`). Uno stato incoerente non si azzera da solo: per ripartire (regole

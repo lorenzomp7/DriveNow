@@ -298,6 +298,78 @@ def test_the_right_yellow_with_shifted_observations_raises_no_alarm(yellow, offs
     assert false == 0 and src.certain_given > 0
 
 
+def _run_sampled(lights, timing, times, mode="certain"):
+    """Decisions at whole seconds, colours read at ``times`` (any spacing)."""
+    src = CommittedSignalSource(SimpleNamespace(trafficlight=lights), NET, timing, mode=mode,
+                                state_from="colors", record=True)
+    false, k = 0, 0
+    for now in times:
+        while k <= now + 1e-9:
+            lights.tick(k)
+            k += 1
+        src.observe(now)
+        for key in list(src.movements):
+            src(key[0], key[1], now)
+        false += bool(src.check(now, tolerance=0.5))
+    return src, false
+
+
+def _irregular(seed, lo=0.2, hi=1.5, until=600.0):
+    import random
+    rng, t, out = random.Random(seed), 0.0, []
+    while t < until:
+        out.append(round(t, 3))
+        t += rng.uniform(lo, hi)
+    return out
+
+
+SAMPLINGS = {
+    "regular_2s": lambda seed: [2.0 * i for i in range(300)],
+    "regular_1.5s": lambda seed: [1.5 * i for i in range(400)],
+    "irregular_0.2-1.5s": _irregular,
+    "irregular_0.2-1s": lambda seed: _irregular(seed, 0.2, 1.0),
+}
+
+
+@pytest.mark.parametrize("sampling", list(SAMPLINGS))
+@pytest.mark.parametrize("mid", ["y", "r"])
+@pytest.mark.parametrize("true_yellow,assumed", [(3, 2), (4, 3), (2, 3), (3, 4)])
+def test_sparse_observations_never_verify_a_yellow_wrong_by_a_second(true_yellow, assumed, mid,
+                                                                    sampling):
+    """A change measured too coarsely to tell a 1 s error apart is no proof: with observations
+    every 2 s or irregular ones a yellow wrong by 1 s must give no false certain green."""
+    for max_green in (8, 30):
+        timing = AgentTiming(min_green=5, max_green=max_green, yellow=assumed, decision_interval=1)
+        for seed in (1, 2, 3):
+            src, false = _run_sampled(RuleLights(5, max_green, true_yellow, seed, mid=mid), timing,
+                                      SAMPLINGS[sampling](seed))
+            assert false == 0, (max_green, seed, false)
+            if sampling == "regular_2s":     # no change is ever measured finely enough
+                assert src.verified == set() and src.certain_given == 0
+
+
+@pytest.mark.parametrize("yellow", [0, 3])
+def test_coarse_steps_with_the_right_yellow_raise_no_alarm_and_give_no_false_green(yellow):
+    timing = AgentTiming(min_green=5, max_green=8, yellow=yellow, decision_interval=1)
+    for seed in (1, 2, 3):
+        src, false = _run_sampled(RuleLights(5, 8, yellow, seed, mid="r"), timing,
+                                  SAMPLINGS["regular_2s"](seed))
+        assert false == 0 and src.inconsistent == set()
+        assert src.verified == set() and src.certain_given == 0   # too coarse to verify
+
+
+@pytest.mark.parametrize("yellow", [0, 3])
+def test_irregular_steps_with_the_right_yellow_still_verify(yellow):
+    """Some changes of an irregular stream are measured finely enough: the right rules are
+    verified and certain windows given, none of them false."""
+    timing = AgentTiming(min_green=5, max_green=30, yellow=yellow, decision_interval=1)
+    for seed in (1, 2, 3):
+        src, false = _run_sampled(RuleLights(5, 30, yellow, seed, mid="r"), timing,
+                                  SAMPLINGS["irregular_0.2-1.5s"](seed))
+        assert false == 0 and src.inconsistent == set()
+        assert src.verified == {"intersectionCenter"} and src.certain_given > 0
+
+
 def test_no_certain_window_before_a_whole_change_is_seen():
     timing = AgentTiming(min_green=5, max_green=30, yellow=3, decision_interval=1)
     lights = RuleLights(5, 30, 3, 1)
