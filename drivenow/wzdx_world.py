@@ -85,7 +85,13 @@ class WzdxWorld(ProbeReports, SumoWorld):
             self._report_probes()
 
     def _on_arrival(self, veh) -> None:
-        if veh.t_start >= self.warmup:
+        if veh.requested >= self.warmup:   # by the scheduled departure (Piano N°6)
             self.measured[veh.equipped].add(veh, self.t)
             if self.zone_edges.intersection(veh.route):
                 self.through_zone[veh.equipped].add(veh, self.t)
+
+    def _on_unfinished(self, veh, entered: bool) -> None:
+        if veh.requested >= self.warmup:
+            self.measured[veh.equipped].add_unfinished(veh, self.t, entered)
+            if self.zone_edges.intersection(veh.route):
+                self.through_zone[veh.equipped].add_unfinished(veh, self.t, entered)

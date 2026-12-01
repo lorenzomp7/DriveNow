@@ -52,6 +52,42 @@ def read_routes(path: str) -> Dict[str, List[str]]:
     return out
 
 
+def read_departs(path: str) -> Dict[str, float]:
+    """Vehicle id -> scheduled departure (s), from a SUMO route file (numeric ``depart`` only)."""
+    import xml.etree.ElementTree as ET
+
+    out: Dict[str, float] = {}
+    for v in ET.parse(path).getroot().iter("vehicle"):
+        try:
+            out[v.attrib["id"]] = float(v.attrib.get("depart", ""))
+        except ValueError:
+            pass
+    return out
+
+
+# SUMO's own GLOSA device (Piano N°8), as a reference: SUMO's defaults for range (100 m) and minimum
+# speed (5 m/s); never above the limit (max-speedfactor 1.0, SUMO's default is 1.1).
+GLOSA_DEFAULT = {"range": 100.0, "min-speed": 5.0, "max-speedfactor": 1.0}
+BASELINES = (None, "sumo-glosa")
+
+
+def glosa_args(penetration: float, glosa: Dict[str, float]) -> List[str]:
+    """SUMO options that give the device ``glosa`` to a share ``penetration`` of the cars."""
+    out = ["--device.glosa.probability", str(float(penetration)), "--device.glosa.deterministic", "true"]
+    for k in ("range", "min-speed", "max-speedfactor"):
+        out += [f"--device.glosa.{k}", str(float(glosa[k]))]
+    return out
+
+
+def glosa_in_tripinfo(xml_or_path: str) -> tuple:
+    """(trips whose car had SUMO's GLOSA device, trips) in a tripinfo output (file path or XML text)."""
+    import xml.etree.ElementTree as ET
+
+    root = ET.fromstring(xml_or_path) if xml_or_path.lstrip().startswith("<") else ET.parse(xml_or_path).getroot()
+    trips = list(root.iter("tripinfo"))
+    return sum(1 for t in trips if any(d.startswith("glosa") for d in t.attrib.get("devices", "").split())), len(trips)
+
+
 def _sumo_binary(gui: bool) -> str:
     if "SUMO_HOME" not in os.environ:
         try:
@@ -87,9 +123,26 @@ class SumoWorld:
         teleport: float = -1,
         scale: float = 1.0,
         additional: Optional[str] = None,
+        baseline: Optional[str] = None,
+        glosa: Optional[Dict[str, float]] = None,
+        extra_args: Optional[List[str]] = None,
     ) -> None:
         import traci
 
+        if baseline not in BASELINES:
+            raise ValueError(f"baseline: one of {BASELINES}")
+        # Piano N°8: with "sumo-glosa" a share ``penetration`` of the cars has SUMO's own GLOSA
+        # device instead of DriveNow: no DriveNow advice is computed, no car is steered.
+        self.baseline = baseline
+        self.glosa = dict(GLOSA_DEFAULT, **(glosa or {}))
+        self.departed = 0          # cars that entered the network
+        self.glosa_equipped = 0    # ...of which with SUMO's GLOSA device
+        self.teleports = 0
+        # Piano N°6: every car counts. ``generate_until`` (s): cars scheduled later are taken out
+        # before they enter; ``finish`` counts the cars not done as unfinished.
+        self.generate_until: Optional[float] = None
+        self._closed = False
+        self.seed = seed
         self.net_path = os.path.abspath(net_path)
         self.net = load_sumo_net(self.net_path, fallback_cycle=cycle_length)
         self.advisor = Advisor(self.net)
@@ -159,6 +212,8 @@ class SumoWorld:
             self.routes = read_routes(self._route_file)
         else:
             self.routes = self._write_routes(demand, duration)
+        # Scheduled departures. With --scale SUMO may add copies with other ids: those are not cut.
+        self.departs: Dict[str, float] = read_departs(self._route_file)
         cmd = [
             _sumo_binary(gui), "-n", self.net_path, "-r", self._route_file,
             "--step-length", str(dt), "--no-step-log", "true", "--no-warnings", "true",
@@ -169,6 +224,10 @@ class SumoWorld:
         ]
         if additional:   # SUMO additional file(s), e.g. the detectors an agent reads (tools/ppo_bench.py)
             cmd += ["-a", additional]
+        if baseline == "sumo-glosa":
+            cmd += glosa_args(penetration, self.glosa)
+        if extra_args:   # e.g. --tripinfo-output
+            cmd += list(extra_args)
         traci.start(cmd, label=label)
         self.conn = traci.getConnection(label)
         self._install_plans()
@@ -220,6 +279,65 @@ class SumoWorld:
     def _on_arrival(self, veh: Vehicle) -> None:
         """Hook for subclasses: a vehicle finished its trip."""
 
+    def _on_unfinished(self, veh: Vehicle, entered: bool) -> None:
+        """Hook for subclasses: a vehicle counted as unfinished (on the road, or never let in)."""
+
+    # -- counting every car (Piano N°6) ------------------------------------------------------
+
+    def _group_of_unborn(self, vid: str) -> bool:
+        """The group of a car that never entered: with the GLOSA baseline, its device; else, with
+        0 or 100 % DriveNow, certain; in between a draw that depends only on seed and id."""
+        if self.baseline == "sumo-glosa":
+            try:
+                self.conn.vehicle.getParameter(vid, "device.glosa.minSpeed")
+                return True
+            except Exception:
+                pass
+        if self.penetration <= 0.0:
+            return False
+        if self.penetration >= 1.0:
+            return True
+        return random.Random(f"{self.seed}:{vid}").random() < self.penetration
+
+    def _count_unfinished(self, veh: Vehicle, entered: bool) -> None:
+        self.stats[veh.equipped].add_unfinished(veh, self.t, entered)
+        self._on_unfinished(veh, entered)
+
+    def _unborn(self, vid: str, t_request: float) -> Vehicle:
+        return Vehicle(vid, list(self.routes.get(vid, [])), self._group_of_unborn(vid), self.t, t_request=t_request)
+
+    def _cut_generation(self) -> None:
+        """Take out the cars scheduled after ``generate_until`` that SUMO has loaded."""
+        cut = self.generate_until
+        for vid in [v for v in self._waiting if self.departs.get(v, -1.0) > cut + 1e-9]:
+            try:
+                self.conn.vehicle.remove(vid)
+            except Exception:  # pragma: no cover - already gone
+                pass
+            self._waiting.discard(vid)
+
+    def finish(self) -> None:
+        """End of counting (only once): the cars on the road and those waiting to enter (their
+        departure is due but SUMO could not insert them) are counted as unfinished."""
+        if self._closed:
+            return
+        self._closed = True
+        for veh in self.vehicles.values():
+            self._count_unfinished(veh, True)
+        for vid in self.conn.simulation.getPendingVehicles():
+            self._count_unfinished(self._unborn(vid, self.t - self.conn.vehicle.getDepartDelay(vid)), False)
+
+    def run_until_empty(self, max_seconds: float = 1800.0) -> None:
+        """Stop generating now (unless ``generate_until`` is set) and run until no car is left,
+        for at most ``max_seconds``; then count what is left (``finish``)."""
+        if self.generate_until is None:
+            self.generate_until = self.t
+        self._cut_generation()
+        t_end = self.t + max_seconds
+        while self.t < t_end - 1e-9 and self.conn.simulation.getMinExpectedNumber() > 0:
+            self.step()
+        self.finish()
+
     # -- stepping ---------------------------------------------------------------
 
     def step(self) -> None:
@@ -232,12 +350,28 @@ class SumoWorld:
         self.t = c.simulation.getTime()
 
         departed = c.simulation.getDepartedIDList()
+        self.teleports += c.simulation.getStartingTeleportNumber()
+        if self.baseline is not None and departed and not self.departed:
+            self._check_baseline()
         for vid in departed:
             c.vehicle.subscribe(vid, [tc.VAR_ROAD_ID, tc.VAR_LANEPOSITION, tc.VAR_SPEED,
                                       tc.VAR_POSITION, tc.VAR_ANGLE, tc.VAR_ROUTE_INDEX,
                                       tc.VAR_LANE_INDEX])
-            veh = Vehicle(vid, self.routes.get(vid, []), self.rng.random() < self.penetration, self.t,
-                          display=AdviceDisplay(**self.display_options))
+            if self.baseline == "sumo-glosa":
+                try:
+                    c.vehicle.getParameter(vid, "device.glosa.minSpeed")
+                    equipped = True
+                except Exception:
+                    equipped = False
+                self.glosa_equipped += equipped
+            else:
+                equipped = self.rng.random() < self.penetration
+            self.departed += 1
+            # The time asked to enter: SUMO's scheduled departure, so a car that waited because the
+            # entry was full has that wait in its travel time (GreenWave's departDelay).
+            veh = Vehicle(vid, self.routes.get(vid, []), equipped, self.t,
+                          display=AdviceDisplay(**self.display_options),
+                          t_request=self.t - c.vehicle.getDepartDelay(vid))
             self.vehicles[vid] = veh
             if veh.equipped and self.vehicle_mix:
                 r = self._mix_rng.random()
@@ -274,6 +408,8 @@ class SumoWorld:
         loaded = c.simulation.getLoadedIDList()
         self._waiting.update(loaded)
         self._waiting.difference_update(departed)
+        if self.generate_until is not None and self.t >= self.generate_until - 1e-9:
+            self._cut_generation()
         if self._apply_events:
             if (self._closed_edges or self._lanes_shut) and loaded:
                 self._reroute(loaded, waiting=True)
@@ -320,6 +456,8 @@ class SumoWorld:
         if self.occupancy_source != "truth":
             self._feed_fleet()
 
+        if self.baseline is not None:
+            return   # SUMO's GLOSA drives its cars itself: no DriveNow advice, nobody steered
         self._advice_clock -= self.dt
         if self._advice_clock <= 0:
             self._advice_clock = 0.6
@@ -338,6 +476,10 @@ class SumoWorld:
             if self._road_events:
                 self._zone_check()
         self._drive_equipped()
+
+    def _check_baseline(self) -> None:
+        if self.vehicle_mix or self.gps != "perfect" or self.profiles != "fixed" or self.occupancy_source != "truth":
+            raise ValueError("the sumo-glosa baseline does not combine with vehicle_mix, gps, profiles or a fleet")
 
     def _where(self, veh: Vehicle) -> Optional[tuple]:
         """(route index, position on that edge, speed) as the advice knows them, or None: too uncertain."""
@@ -486,6 +628,12 @@ class SumoWorld:
                     except Exception:
                         new = None
             if new is None:
+                if not self._closed:   # Piano N°6: a car taken out is not lost from the counts
+                    if veh is not None:
+                        self._count_unfinished(veh, True)
+                    else:
+                        t_req = min(self.departs.get(vid, self.t), self.t)
+                        self._count_unfinished(self._unborn(vid, t_req), False)
                 try:
                     if veh is not None:
                         c.vehicle.unsubscribe(vid)   # or SUMO keeps asking for a car it no longer has
@@ -632,7 +780,7 @@ class SumoWorld:
             "vehicles": rows,
             "signals": signal_states(self.net, self.t),
             "stats": {"drivenow": self.stats[True].summary(), "normal": self.stats[False].summary(),
-                      "live": len(self.vehicles)},
+                      "live": len(self.vehicles), "queued": len(self.conn.simulation.getPendingVehicles())},
         }
 
     def sumo_state(self, node_id: str) -> str:

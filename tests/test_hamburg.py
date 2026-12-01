@@ -170,3 +170,29 @@ def test_open_street_data_in_the_hamburg_simulation():
         assert plain._route_file.endswith("routes.rou.xml")
     finally:
         plain.close()
+
+
+def test_hamburg_sumo_glosa_baseline_counts_every_car():
+    # Piano N°6 and N°8: SUMO's own GLOSA on the recorded lights, every car counted at the end.
+    pytest.importorskip("traci")
+    from drivenow.hamburg.world import HamburgWorld
+
+    try:
+        w = HamburgWorld(scenario="gaertnerstrasse", penetration=1.0, label="hh_glosa", baseline="sumo-glosa",
+                         warmup=30.0)
+    except RuntimeError as exc:
+        pytest.skip(str(exc))
+    try:
+        assert not w.learn_lights
+        for _ in range(int(90 / w.dt)):
+            w.step()
+        assert w.departed > 0 and w.glosa_equipped == w.departed
+        on_road = len(w.vehicles)
+        w.finish()
+        g = w.stats[True]
+        assert g.unfinished >= on_road and w.stats[False].trips == 0
+        # Measured: only the cars that asked to enter after the warm-up.
+        m = w.measured[True]
+        assert 0 < m.trips + m.unfinished < g.trips + g.unfinished
+    finally:
+        w.close()
