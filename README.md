@@ -78,7 +78,9 @@ dalla repo), e il consiglio riceve solo le finestre a cui l'agente è impegnato
 Sugli stessi veicoli, tre semi: nessun verde promesso falso; con il piano noto il consiglio
 toglie il 90 % delle fermate, con l'agente le fermate non calano ma l'energia nei freni sì
 (12-31 %); usare solo le finestre certe con un agente che ha un verde minimo costa il 9 % di
-tempo, certe + probabili no. Dettagli, comandi e limiti in
+tempo, certe + probabili no. Questi numeri sono precedenti alla regola sul semaforo senza dati
+(punto 8 di «Come funziona il calcolo»), che cambia i casi «solo certe»: per rifarli uguali
+`--unknown-lights ignore`. Dettagli, comandi e limiti in
 [docs/ppo-semafori.md](docs/ppo-semafori.md).
 
 ### Repository integrate (`third_party/`)
@@ -165,8 +167,11 @@ Tutto il calcolo è in `drivenow/glosa.py`, separato da mappa e simulazione.
    (o il tetto di una rotonda, di una coda o di un cantiere prima) e il
    pannello dice «Semaforo senza dati tra X m: guida secondo il semaforo»
    (`Advisor.unknown_lights = "block"`, default; `"ignore"` è il comportamento
-   precedente, che lo saltava). Una coda ferma davanti a quel semaforo fa
-   scorrere l'auto fino alla coda, anche se più avanti c'è un semaforo con dati.
+   precedente, che lo saltava). Oltre quel semaforo contano solo i tetti che
+   abbassano la velocità (una coda ferma, una rotonda, una precedenza), mai un
+   verde. Una coda ferma davanti a quel semaforo o subito oltre fa scorrere
+   l'auto fino alla coda, anche se più avanti c'è un semaforo con dati. Con
+   `turns="common"` basta un'uscita senza dati perché il semaforo sia senza dati.
 9. **Da quanto lontano parte il consiglio.** `Advisor.activation` (metri,
    default nessun limite oltre i 700 m di `lookahead`): oltre quella distanza il
    semaforo non viene consigliato, il pannello dice solo «Semaforo tra X m» e la
@@ -385,6 +390,12 @@ auto (`--learner check`), domanda `assumed`, scala 1,0 e 100% di auto
 DriveNow. Due semi per riga (1 e 2): due semi non sono una prova, ma dicono
 quanto balla il risultato.
 
+**Tutte le corse con `block` di questa sezione precedono due correzioni di
+`block`, non ancora rimisurate:** una coda ferma subito oltre il semaforo senza
+dati ora fa scorrere l'auto fino alla coda, come con `ignore` (prima era
+ignorata); con `turns="common"` (non usato qui) un'uscita senza dati rende senza
+dati il semaforo. La prima può cambiare un po' i numeri di `block`.
+
 **Semaforo senza dati (`unknown_lights`).** Un'ora, nessun warm-up, misura
 su tutti i viaggi finiti:
 
@@ -393,16 +404,22 @@ su tutti i viaggi finiti:
 | `ignore`: semaforo senza dati saltato (comportamento precedente) | 3,03 | 9,52 | 222 kJ | 334 s | 2.856 |
 | `block`: nessun consiglio oltre quel semaforo (default) | 2,93 | 9,48 | 228 kJ | 339 s | 2.797 |
 
-La riga `ignore` rifà esattamente i numeri delle tabelle precedenti
+Queste due corse sono state fatte con il codice del solo N°1 (commit `ca01435`),
+equivalente a quello delle corse successive per i default (nessuna soglia di
+attivazione, margine di 1 s). La riga
+`ignore` rifà esattamente i numeri delle tabelle precedenti
 (3,03 fermate, 222 kJ, 334 s, 2.856 viaggi). Con `block` le fermate calano del
 3%, l'energia nei freni sale del 3%, il tempo dell'1,6% (tra i due semi di
 `ignore` ballano 10 s) e i viaggi finiti sono il 2% in meno: non si consiglia
 più di rallentare per un verde oltre un semaforo che può essere rosso. In
 circa un aggiornamento del consiglio su dieci c'è davanti un semaforo senza
 dati. `block` resta il default perché il consiglio non deve mai contare su un
-semaforo di cui non si sa nulla; nessun tetto di velocità davanti a quel
-semaforo (`unknown_entry=None`), che farebbe rallentare a ogni semaforo
-non coperto.
+semaforo di cui non si sa nulla. Nessun tetto di velocità davanti a quel
+semaforo (`unknown_entry=None`, `--unknown-kmh` negli strumenti): il tetto non è
+stato misurato, e che farebbe rallentare a ogni semaforo non coperto è
+un'ipotesi. Oltre il semaforo senza dati contano ancora solo i tetti che
+abbassano la velocità: una coda ferma, una rotonda, una precedenza (mai i suoi
+varchi come finestre).
 
 **Le altre tabelle di Amburgo in questo README sono state misurate prima di
 questa regola**, cioè come `--unknown-lights ignore`: per confrontarle con nuove
@@ -431,8 +448,8 @@ Nessuna collisione e nessun passaggio col rosso in tutte le corse.
   dell'effetto (un seme è come la base, l'altro molto peggio). Nessun
   vincitore chiaro: `Advisor.activation` resta `None` (nessuna soglia oltre i
   700 m di `lookahead`).
-- **Margine delle previsioni.** Con 7 s l'energia nei freni cala del 3% in
-  entrambi i semi, a parità di tempo, con l'1% di viaggi finiti in meno; con
+- **Margine delle previsioni.** Con 7 s l'energia nei freni cala del 2–4% in
+  ciascun seme (seme 1 −3,6%, seme 2 −2,0%), a parità di tempo, con l'1% di viaggi finiti in meno; con
   3 s dell'1%. È poco più dello scarto tra i semi della base (4,6 kJ) e
   misurato su corse brevi: un candidato da confermare con corse da un'ora,
   non ancora un guadagno chiaro. `forecast_margin` e `likely_margin` restano
@@ -1438,9 +1455,11 @@ SUMO assegna quindi un piano fisso stimato. Ci sono due casi:
 - **tempi noti:** il consiglio conosce quel piano, come se la città lo trasmettesse (SPaT);
 - **tempi imparati:** il consiglio impara ogni accesso dalle auto DriveNow (`probe.ProbeLearner`),
   come per i semafori senza dati di Amburgo. Un semaforo non ancora imparato non dà consiglio:
-  non vale mai come verde.
+  non vale mai come verde, e con il default `unknown_lights="block"` nemmeno i semafori oltre.
 
-**Le prove:**
+**Le prove** (misurate prima della regola sul semaforo senza dati, punto 8 di «Come funziona
+il calcolo»: un semaforo non ancora imparato veniva saltato, oggi blocca il consiglio per i
+semafori oltre; per confrontarle con nuove corse usare `--unknown-lights ignore`):
 - 105 simulazioni: 3 scenari × 7 condizioni × 5 seed;
 - 60 minuti ciascuna, di cui 10 di riscaldamento non contati;
 - traffico ipotizzato di 900 auto/h entranti (per queste strade non ci sono conteggi aperti);

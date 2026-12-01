@@ -343,6 +343,9 @@ class Advisor:
                         other = self._signal(edge.id, way, t)
                         if other is not None:
                             sig = _common_signal(sig, other)
+                        elif self.unknown_lights == "block":
+                            sig = None   # a way out without data may be red: the light is without data
+                            break
             if node.kind == SIGNAL:
                 first_light = False
             if node.kind == SIGNAL and blocked:

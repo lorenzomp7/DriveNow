@@ -845,3 +845,89 @@ def test_common_green_keeps_the_forecast_flag():
     ways = [n for n in net.edges["W0>J00"].next_edges if net.turn("W0>J00", n) != "t"]
     c, _ = adv.controls_ahead(["W0>J00", straight], 0, 0.0, 0.0, {}, 0.0, ways)
     assert c[0].windows == [(0.0, 30.0)] and c[0].margin == 5.0
+
+
+# -- Correzioni della revisione: tetti oltre un semaforo senza dati, uscite senza dati -------
+
+def test_caps_beyond_an_unknown_light_still_apply_but_never_greens():
+    v = 50 * KMH
+    unknown = Control("unknown", 100.0, "U", entry_speed=math.inf)
+    # A standing queue just beyond the light without data: coast up to it.
+    a = advise([unknown, Control("yield", 130.0, "queue", entry_speed=0.0)], v, v, P)
+    assert a.kind == "cap" and a.high == pytest.approx(coast_cap(130.0, 0.0, P))
+    assert "unknown:U" in a.notes and "yield:queue" in a.notes
+    # A roundabout beyond a light (known or not) beyond the unknown one: only its cap counts.
+    near = Control("unknown", 40.0, "U", entry_speed=math.inf)
+    sig = Control("signal", 60.0, "S", windows=[(200.0, 230.0)])
+    a = advise([near, sig, Control("yield", 90.0, "R", entry_speed=25 * KMH)], v, v, P)
+    assert a.kind == "cap" and a.controls_used == 0
+    assert a.high == pytest.approx(coast_cap(90.0, 25 * KMH, P))
+    # A give-way line with known gaps beyond it: its cap only, never its gaps as windows.
+    gap = Control("gap", 60.0, "G", windows=[(30.0, 40.0)], entry_speed=20 * KMH)
+    a = advise([near, gap], v, v, P)
+    assert a.kind == "cap" and a.window is None and a.eta is None
+    assert a.high == pytest.approx(coast_cap(60.0, 20 * KMH, P))
+    # Nothing that caps beyond it: free, as before.
+    a = advise([unknown, sig], v, v, P)
+    assert a.kind == "free" and a.target == pytest.approx(v)
+
+
+def test_nothing_after_a_far_light_is_used():
+    v = 50 * KMH
+    beyond = Control("signal", 300.0, "S", windows=[(200.0, 230.0)])
+    assert advise([beyond], v, v, P).kind in ("slow", "stop")
+    a = advise([Control("far", 100.0, "F"), beyond], v, v, P, max_signals=2)
+    assert a.kind == "free" and a.controls_used == 0 and a.notes == ["far:F"]
+
+
+def test_standing_queue_just_beyond_a_light_without_data_is_coasted_to():
+    """Review: with 'block' a queue beyond the light without data used to be ignored."""
+    from drivenow.advisor import Advisor
+    from drivenow.network import demo_city
+
+    net = demo_city()
+    route = ["W0>J00", "J00>J10", "J10>J20"]
+    adv = Advisor(net, windows_fn=lambda e, n, t: None)
+    occ = {"J00>J10": [(30.0, 0.0), (37.0, 0.0)]}
+    adv.unknown_lights = "ignore"
+    old, _ = adv.advise(route, 0, 150.0, 50 * KMH, 0.0, occ)
+    assert old.kind == "cap" and "yield:queue" in old.notes
+    adv.unknown_lights = "block"
+    a, nc = adv.advise(route, 0, 150.0, 50 * KMH, 0.0, occ)
+    assert a.kind == "cap" and a.high == pytest.approx(old.high)
+    assert "yield:queue" in a.notes and "unknown:J00" in a.notes and nc.kind == "queue"
+
+
+def test_common_green_with_a_way_out_without_data_is_a_light_without_data():
+    """Review: with turns='common' a way out without data must not be skipped."""
+    from drivenow.advisor import Advisor
+    from drivenow.network import demo_city
+
+    net = demo_city()
+    route = ["W0>J00", "J00>J10"]
+    adv = Advisor(net, windows_fn=lambda e, n, t: ([(0.0, 60.0)], "g")
+                  if e == "W0>J00" and n == "J00>J10" else None)
+    adv.turns = "common"
+    a, nc = adv.advise(route, 0, 0.0, 50 * KMH, 0.0, {})
+    assert a.kind not in ("go", "slow", "stop") and "unknown:J00" in a.notes
+    assert nc.kind == "unknown"
+    adv.unknown_lights = "ignore"     # the old behaviour: only the ways out with data count
+    a, _ = adv.advise(route, 0, 0.0, 50 * KMH, 0.0, {})
+    assert a.kind == "go"
+
+
+def test_speed_field_uses_the_forecast_margin():
+    from drivenow.advisor import Advisor
+    from drivenow.network import demo_city
+
+    net = demo_city()
+    sig = ([(0.0, 30.0)], "g", True, None, None, True)
+    adv = Advisor(net, windows_fn=lambda e, n, t: sig if e == "W0>J00" else None)
+    plain = adv.speed_field(0.0, {})["W0>J00"]
+    adv.forecast_margin = 7.0
+    wide = adv.speed_field(0.0, {})["W0>J00"]
+    assert plain != wide
+    # Green until 30 s: with 7 s from the end, the band starting at the far end is narrower or gone.
+    for (s, lo, hi), (_, lo2, hi2) in zip(plain, wide):
+        if hi2 is not None:
+            assert hi is not None and lo2 >= lo

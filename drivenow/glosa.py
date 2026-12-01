@@ -271,8 +271,10 @@ class Control:
     kind ``limit``: a lower temporary speed limit from ``distance`` on (roadworks), to be
     reached at no more than ``entry_speed``; unlike ``yield`` the lights beyond still count.
     kind ``unknown``: a traffic light of which nothing is known (no data, no forecast, out of
-    order). It may be red, so nothing beyond it is used: no light behind it can promise a green.
-    It is crossed at no more than ``entry_speed`` (``math.inf``: no cap of its own).
+    order). It may be red, so no light behind it is used: none can promise a green. Only what
+    can lower the speed still counts beyond it: the cap of the next standing queue, roundabout or
+    give-way line (never the gaps of a give-way line as windows). It is crossed at no more than
+    ``entry_speed`` (``math.inf``: no cap of its own).
     kind ``far``: a traffic light beyond the distance from which the advice is active. It ends
     the look-ahead like ``unknown`` but caps nothing: the car drives freely until it is nearer.
     """
@@ -382,7 +384,7 @@ def _advise(
             if cap < v_cap:
                 v_cap = cap
                 notes.append(f"{c.kind}:{c.node}")
-    for c in controls:
+    for i, c in enumerate(controls):
         if c.kind == "limit":
             continue
         if c.kind == "far":
@@ -395,6 +397,19 @@ def _advise(
                 cap = coast_cap(c.distance, c.entry_speed, profile)
                 if cap < v_cap:
                     v_cap = cap
+            # What lies beyond can still only lower the speed: a standing queue, a roundabout or a
+            # give-way line (its cap only, never its gaps as windows). No light beyond is used.
+            for c2 in controls[i + 1:]:
+                if c2.kind == "far":
+                    break
+                if c2.kind == "unknown" and c2.entry_speed < math.inf:
+                    v_cap = min(v_cap, coast_cap(c2.distance, c2.entry_speed, profile))
+                if c2.kind in ("yield", "gap"):
+                    cap = coast_cap(c2.distance, c2.entry_speed, profile)
+                    if cap < v_cap:
+                        v_cap = cap
+                        notes.append(f"yield:{c2.node}")
+                    break
             break
         if c.kind in ("yield", "gap"):
             cap = coast_cap(c.distance, c.entry_speed, profile)
