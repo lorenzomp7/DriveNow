@@ -261,8 +261,9 @@ La quota di secondi giusti negli ultimi 120 s è la qualità del momento
   velocità, come per gli orari ancora sospetti imparati dalle auto;
 - sotto 0,5 il semaforo è trattato come un semaforo senza dati: nessun
   consiglio, nessun conto alla rovescia, e sulla mappa un cerchio grigio con
-  «?». Nel pannello compare «previsione affidabile al 93%» oppure
-  «previsione troppo incerta».
+  «?». Nel pannello, dopo la fusione con la modifica 1, comparirà «Semaforo
+  senza dati»; per i semafori mostrati il pannello scrive «previsione
+  affidabile al 93%».
 
 Con meno di 60 secondi confrontabili (stato ignoto, nessuna previsione) la
 qualità è sconosciuta: mai certa, ma non basta da sola a nascondere il
@@ -277,11 +278,12 @@ a sì/no con la soglia dell'80%, come fa trafficpilot: un secondo è verde
 la probabilità è tra 0,3 e 0,7, nemmeno per allungare un verde già acceso
 (soglie `--p-certain`, `--p-probable`, `--unsure`). Con i valori di default i
 secondi probabili sono quindi quelli dal 70% in su. Le finestre «probabili»
-seguono la regola già usata per i semafori incerti: possono cambiare il
-consiglio solo di poco (al massimo 10 km/h più lento di quello calcolato con le
-sole finestre certe), altrimenti valgono solo le finestre certe
-(`glosa.advise`, campo `Control.sure_windows`). Di default è spento: vedi le
-misure più sotto.
+possono cambiare il consiglio solo di poco, in entrambe le direzioni: se il
+consiglio con le finestre probabili differisce di più di 10 km/h da quello
+calcolato con le sole finestre certe, o se uno dei due è un «fermati» e
+l'altro no, valgono solo le finestre certe (`glosa.advise`, campo
+`Control.sure_windows`, nota `probable-dropped:`). Di default è spento: vedi
+le misure più sotto, fatte quando il limite valeva solo per i rallentamenti.
 
 **Gruppi di cicli simili (punto 3).** Con `--predictor cluster` (anche nel
 server: `python -m drivenow.server --hamburg willy-brandt --predictor cluster`)
@@ -360,10 +362,13 @@ L'"oracolo" usa il futuro registrato al posto della previsione e indica il
 massimo ottenibile con una previsione perfetta.
 
 Le tabelle da un'ora su Amburgo, in questa sezione e in quelle che seguono
-(Gärtnerstraße compresa), sono state misurate prima della qualità in tempo reale (punto 2), cioè come oggi con
-`--no-quality`. Con la qualità attiva, il default attuale, i valori cambiano:
-l'effetto è misurato a 30 minuti in «Qualità, classi e gruppi di cicli» qui
-sotto.
+(Gärtnerstraße compresa), sono state misurate prima di due cambi della
+previsione: la qualità in tempo reale (punto 2), che allora non c'era (come
+oggi con `--no-quality`), e la correzione del profilo per i segnali senza
+ancora nessun dato registrato, che allora risultavano «mai verde» (a
+Willy-Brandt-Straße 3 segnali nei primi 894 s). Con il codice attuale i
+valori cambiano: l'effetto della qualità è misurato a 30 minuti in «Qualità,
+classi e gruppi di cicli» qui sotto.
 
 | Traffico | Consiglio | Fermate | Frenate | Energia nei freni | Tempo |
 |---|---|---|---|---|---|
@@ -465,8 +470,8 @@ i due semi di una delle due varianti confrontate. Che cosa si vede:
 
 - **Qualità (punto 2) contro nessuna qualità.** A Willy-Brandt-Straße
   l'energia nei freni sale del 4,8% (+10,0 kJ per viaggio, con 1,1 kJ di
-  differenza tra i semi): **è un peggioramento chiaro**, l'unico della
-  griglia. Fermate, frenate e tempo sono nel rumore. Lì nessun semaforo
+  differenza tra i semi): **è un peggioramento oltre la variabilità dei due
+  semi**, l'unico della griglia. Fermate, frenate e tempo sono nel rumore. Lì nessun semaforo
   scende sotto 0,5, ma il 24% delle previsioni è «incerto» (tra 0,5 e 0,9);
   una previsione incerta può chiedere solo piccoli rallentamenti, quindi più
   auto arrivano al rosso e frenano. A Gärtnerstraße (90% certe, 7% incerte,
@@ -478,7 +483,9 @@ i due semi di una delle due varianti confrontate. Che cosa si vede:
   finiti in questa griglia.
 - **Tre classi (punto 36) contro la qualità.** Nel rumore, salvo le frenate
   a Gärtnerstraße (+2,7%, peggio, oltre la differenza tra i semi). Nessun
-  vantaggio: `classes=False` resta il default.
+  vantaggio: `classes=False` resta il default. Queste corse sono state fatte
+  quando il limite di 10 km/h valeva solo per i rallentamenti; ora vale anche
+  verso l'alto, e le tre classi andrebbero rimisurate prima di attivarle.
 - **Gruppi di cicli (punto 3) contro la qualità.** Tutto nel rumore. Nessun
   vantaggio in guida, e offline i verdi promessi falsi raddoppiano a
   Willy-Brandt-Straße: `predictor="profile"` resta il default.

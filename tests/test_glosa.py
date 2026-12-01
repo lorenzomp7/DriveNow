@@ -599,7 +599,7 @@ def test_probable_window_kept_for_a_small_change():
     only_sure = advise(_light([(26, 80)], True), 50 * KMH, 50 * KMH)
     assert full.kind == "slow" and full.target == pytest.approx(only_full.target)
     assert abs(full.target - only_sure.target) < 10 * KMH
-    assert "uncertain:L" in full.notes
+    assert "probable:L" in full.notes
 
 
 def test_probable_window_dropped_when_it_would_make_the_car_coast():
@@ -608,7 +608,32 @@ def test_probable_window_dropped_when_it_would_make_the_car_coast():
     got = advise(_probable([(100, 120)], []), 50 * KMH, 50 * KMH)
     ref = advise(_light([], True), 50 * KMH, 50 * KMH)
     assert got.kind == ref.kind and got.target == pytest.approx(ref.target)
-    assert "uncertain-skipped:L" in got.notes and got.kind != "free"
+    assert got.kind == "stop"   # both are a stop: nothing to drop
+
+
+def test_probable_window_cannot_raise_the_advice_much():
+    # A probable green early in the window would let the car keep the limit; the
+    # certain green alone asks for a much slower speed. The probable stretch may
+    # change the advice by at most uncertain_drop, upwards as well as downwards.
+    got = advise(_probable([(20, 80)], [(40, 80)]), 50 * KMH, 50 * KMH)
+    full = advise(_light([(20, 80)], True), 50 * KMH, 50 * KMH)
+    sure = advise(_light([(40, 80)], True), 50 * KMH, 50 * KMH)
+    assert full.target - sure.target > 10 * KMH          # a large step upwards
+    assert got.kind == sure.kind and got.target == pytest.approx(sure.target)
+    assert "probable-dropped:L" in got.notes
+
+
+def test_probable_green_cannot_turn_a_stop_into_a_slow():
+    got = advise(_probable([(40, 80)], []), 50 * KMH, 50 * KMH)
+    assert advise(_light([(40, 80)], True), 50 * KMH, 50 * KMH).kind == "slow"
+    assert got.kind == "stop" and "probable-dropped:L" in got.notes
+
+
+def test_probable_window_kept_when_both_reach_the_same_green_now():
+    # Same advice with or without the probable stretch: it stays, whatever the kind.
+    got = advise(_probable([(0, 80)], [(0, 60)]), 50 * KMH, 50 * KMH)
+    assert got.kind == advise(_light([(0, 80)], True), 50 * KMH, 50 * KMH).kind
+    assert "probable:L" in got.notes and "probable-dropped:L" not in got.notes
 
 
 def test_probable_and_uncertain_light_still_can_be_left_out():

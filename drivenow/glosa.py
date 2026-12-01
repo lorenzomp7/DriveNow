@@ -321,9 +321,12 @@ def advise(
     the light is left out. A wrong forecast then costs little time, and a right
     one still spares some braking.
 
-    Windows with probable stretches (``sure_windows`` set) follow the same rule,
-    but the alternative keeps the light with its certain windows only, instead of
-    leaving it out: the probable stretches may only change the advice a little.
+    Windows with probable stretches (``sure_windows`` set) are limited both
+    ways and for every kind of advice: the alternative keeps the light with its
+    certain windows only, and if the two advices differ by more than
+    ``uncertain_drop``, or only one of them is a stop, the certain one is used
+    (note ``probable-dropped:<node>``; ``probable:<node>`` when kept). A
+    probable green can thus neither slow the car much nor speed it up much.
     """
     res = _advise(controls, v0, speed_limit, profile, margins, max_signals)
     first = None
@@ -333,17 +336,27 @@ def advise(
         if c.kind == "signal":
             first = c
             break
-    if first is None or res.kind not in ("slow", "stop"):
+    if first is None:
         return res
     if first.sure_windows is not None:
         sure_only = replace(first, windows=list(first.sure_windows), sure_windows=None)
         alt = advise([sure_only if c is first else c for c in controls], v0, speed_limit, profile, margins,
                      max_signals, uncertain_drop)
-    elif first.certain:
+        if (res.kind == "stop") != (alt.kind == "stop"):
+            differs = True
+        elif res.target is None or alt.target is None:
+            differs = res.target is not alt.target
+        else:
+            differs = abs(res.target - alt.target) > uncertain_drop
+        if differs:
+            alt.notes.append(f"probable-dropped:{first.node}")
+            return alt
+        res.notes.append(f"probable:{first.node}")
         return res
-    else:
-        alt = advise([c for c in controls if c is not first], v0, speed_limit, profile, margins, max_signals,
-                     uncertain_drop)
+    if first.certain or res.kind not in ("slow", "stop"):
+        return res
+    alt = advise([c for c in controls if c is not first], v0, speed_limit, profile, margins, max_signals,
+                 uncertain_drop)
     if res.kind == "stop" or res.target is None or alt.target is None or res.target < alt.target - uncertain_drop:
         alt.notes.append(f"uncertain-skipped:{first.node}")
         return alt
