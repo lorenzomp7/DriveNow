@@ -537,3 +537,19 @@ def test_no_forecast_before_the_signal_has_any_record():
     rows = [(t, c, ds) for ds in h.times for t, c in zip(h.times[ds], h.codes[ds]) if ds == 2 or t >= 1000 + 20 * 60]
     p = CyclePredictor(SignalHistory(rows), {1: 2})
     assert p.green_windows(1, 1000 + 10 * 60 + 5, 120) is None
+
+
+def test_offline_accuracy_leaves_out_moments_of_a_stalled_feed():
+    # Gärtnerstraße's recording is silent from 314 s to 1550 s: from 914 s the world
+    # withdraws every forecast, and the offline measure leaves those moments out too.
+    import importlib.util
+    path = os.path.join(os.path.dirname(__file__), "..", "tools", "forecast_accuracy.py")
+    spec = importlib.util.spec_from_file_location("forecast_accuracy", path)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    res = mod.main(["--scenario", "gaertnerstrasse", "--minutes", "25", "--stride", "500",
+                    "--predictor", "profile", "--classes", "off"])
+    v = res["variants"][0]
+    n = len(res["signals"])
+    assert v["stale_moments"] > 0 and v["stale_moments"] <= n      # the origin at 1000 s
+    assert v["moments"] + v["stale_moments"] <= 3 * n

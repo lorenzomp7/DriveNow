@@ -337,10 +337,16 @@ verde promesso falso / verde non previsto», in %:
 
 | Gärtnerstraße | 5 s | 30 s | 90 s |
 |---|---|---|---|
-| Profilo (default) | 96,7 / 1,6 / 1,7 | 96,3 / 1,8 / 1,9 | 95,9 / 2,0 / 2,1 |
-| Profilo, tre classi (certe + probabili) | 96,0 / 2,0 / 2,1 | 95,8 / 2,1 / 2,0 | 95,4 / 2,4 / 2,1 |
-| Gruppi di cicli, poi profilo | 97,6 / 1,4 / 1,1 | 96,1 / 2,0 / 1,8 | 95,9 / 2,0 / 2,1 |
-| Gruppi di cicli, poi gruppo più numeroso | 97,5 / 1,4 / 1,1 | 95,8 / 2,4 / 1,8 | 94,8 / 3,3 / 1,9 |
+| Profilo (default) | 96,0 / 1,9 / 2,1 | 95,6 / 2,2 / 2,2 | 95,2 / 2,3 / 2,5 |
+| Profilo, tre classi (certe + probabili) | 95,1 / 2,4 / 2,5 | 95,1 / 2,5 / 2,4 | 94,6 / 2,8 / 2,6 |
+| Gruppi di cicli, poi profilo | 97,1 / 1,6 / 1,3 | 95,4 / 2,4 / 2,2 | 95,2 / 2,3 / 2,5 |
+| Gruppi di cicli, poi gruppo più numeroso | 97,1 / 1,6 / 1,3 | 95,3 / 2,5 / 2,1 | 94,5 / 3,2 / 2,3 |
+
+A Gärtnerstraße la registrazione non ha nessuna riga da 314 s a 1550 s:
+dagli istanti in cui il flusso tace da più di 10 minuti (da 914 s) la
+previsione è tolta, e la misura li lascia fuori (4826 momenti su 27360;
+`stale_moments` nel JSON), invece di confrontarli con l'ultimo stato
+registrato prima del buco.
 
 - I gruppi di cicli indovinano più spesso il verde dei prossimi secondi, ma a
   Willy-Brandt-Straße raddoppiano i verdi promessi falsi a 5–30 s. Usare il
@@ -356,13 +362,13 @@ qualità, con la quota dei momenti):
 
 | Fascia di qualità | Willy-Brandt-Straße | Gärtnerstraße |
 |---|---|---|
-| Da 0,9: certa | 95,3% / 1,0% (74% dei momenti) | 99,2% / 0,3% (90%) |
-| 0,5–0,9: incerta | 74,4% / 2,0% (26%) | 77,9% / 9,5% (9%) |
-| Sotto 0,5: nascosta | nessun momento | 52,9% / 34,6% (1,5%) |
+| Da 0,9: certa | 95,3% / 1,0% (74% dei momenti) | 99,1% / 0,3% (86%) |
+| 0,5–0,9: incerta | 74,4% / 2,0% (26%) | 77,4% / 9,9% (10%) |
+| Sotto 0,5: nascosta | nessun momento | 52,9% / 34,6% (1,8%) |
 
-Queste misure offline sono precedenti alla regola dei dati fermi: a
-Gärtnerstraße i momenti tra 914 s e 1550 s contano ancora come previsioni
-mostrate, confrontate con l'ultimo stato registrato prima del buco.
+Il resto dei momenti ha una qualità ancora sconosciuta (meno di 60 secondi
+confrontabili): lo 0,1% a Willy-Brandt-Straße, il 2% a Gärtnerstraße, subito
+dopo la ripresa del flusso.
 
 A Gärtnerstraße, nei momenti sotto 0,5, una volta su tre la previsione
 promette un verde che non arriva: sono i momenti che ora non vengono più
@@ -440,11 +446,13 @@ warm-up, su cui si calcolano le medie per viaggio; "ancora in rete" sono le
 auto non arrivate alla fine. In tutte le corse: nessuna collisione e nessun
 rosso bruciato.
 
-Le righe di Gärtnerstraße con la qualità attiva sono state misurate prima
-della regola dei dati fermi (vedi «Previsione dei semafori»): ora, da 914 s
-a 1550 s, cioè per circa 10,6 dei 25 minuti misurati, tutte le previsioni
-di Gärtnerstraße sono tolte, e quelle righe vanno rimisurate. Willy-Brandt-Straße
-non cambia: il suo flusso non tace mai per più di 7 s.
+Le righe di Gärtnerstraße con la qualità attiva sono misurate con la regola
+dei dati fermi (vedi «Previsione dei semafori»): da 914 s a 1550 s, cioè per
+circa 10,6 dei 25 minuti misurati, tutte le previsioni di Gärtnerstraße sono
+tolte. Willy-Brandt-Straße non ne è toccata: il suo flusso non tace mai per
+più di 7 s. Le tre classi di Willy-Brandt-Straße sono state misurate prima
+che il limite delle finestre probabili valesse anche verso l'alto; quelle di
+Gärtnerstraße con la regola attuale.
 
 Willy-Brandt-Straße:
 
@@ -473,18 +481,18 @@ Gärtnerstraße (metà traffico):
 | Senza qualità (`--no-quality`) | 1 | 243 | 0,75 | 2,64 | 101,1 kJ | 147,9 s | 70 |
 | | 2 | 242 | 0,76 | 2,64 | 100,8 kJ | 145,5 s | 71 |
 | | **media** | 242,5 | 0,76 | 2,64 | 100,9 kJ | 146,7 s | 70,5 |
-| Solo «nascosto» sotto 0,5 (`--quality-certain 0.5`) | 1 | 243 | 0,76 | 2,64 | 100,0 kJ | 151,7 s | 70 |
-| | 2 | 243 | 0,78 | 2,68 | 100,3 kJ | 146,9 s | 70 |
-| | **media** | 243 | 0,77 | 2,66 | 100,2 kJ | 149,3 s | 70 |
-| Qualità (default) | 1 | 243 | 0,74 | 2,62 | 101,3 kJ | 145,9 s | 70 |
-| | 2 | 244 | 0,75 | 2,64 | 102,2 kJ | 148,2 s | 69 |
-| | **media** | 243,5 | 0,74 | 2,63 | 101,8 kJ | 147,1 s | 69,5 |
-| Qualità + tre classi (`--classes`) | 1 | 243 | 0,74 | 2,70 | 101,4 kJ | 143,2 s | 70 |
-| | 2 | 244 | 0,76 | 2,70 | 103,2 kJ | 150,2 s | 69 |
-| | **media** | 243,5 | 0,75 | 2,70 | 102,3 kJ | 146,7 s | 69,5 |
-| Qualità + gruppi di cicli (`--predictor cluster`) | 1 | 243 | 0,74 | 2,63 | 102,0 kJ | 146,3 s | 70 |
-| | 2 | 244 | 0,76 | 2,64 | 101,6 kJ | 142,3 s | 69 |
-| | **media** | 243,5 | 0,75 | 2,63 | 101,8 kJ | 144,3 s | 69,5 |
+| Solo «nascosto» sotto 0,5 (`--quality-certain 0.5`) | 1 | 243 | 0,73 | 2,70 | 105,4 kJ | 152,4 s | 70 |
+| | 2 | 242 | 0,74 | 2,72 | 105,2 kJ | 144,2 s | 71 |
+| | **media** | 242,5 | 0,73 | 2,71 | 105,3 kJ | 148,3 s | 70,5 |
+| Qualità (default) | 1 | 243 | 0,72 | 2,72 | 105,6 kJ | 150,1 s | 70 |
+| | 2 | 243 | 0,71 | 2,71 | 106,4 kJ | 143,5 s | 70 |
+| | **media** | 243 | 0,71 | 2,71 | 106,0 kJ | 146,8 s | 70 |
+| Qualità + tre classi (`--classes`) | 1 | 244 | 0,74 | 2,72 | 104,2 kJ | 149,3 s | 69 |
+| | 2 | 242 | 0,70 | 2,70 | 105,2 kJ | 135,5 s | 71 |
+| | **media** | 243 | 0,72 | 2,71 | 104,7 kJ | 142,4 s | 70 |
+| Qualità + gruppi di cicli (`--predictor cluster`) | 1 | 243 | 0,72 | 2,72 | 106,4 kJ | 145,7 s | 70 |
+| | 2 | 244 | 0,74 | 2,73 | 106,6 kJ | 141,7 s | 69 |
+| | **media** | 243,5 | 0,73 | 2,73 | 106,5 kJ | 143,7 s | 69,5 |
 
 Una differenza tra le medie è «nel rumore» se è minore della differenza tra
 i due semi di una delle due varianti confrontate. Che cosa si vede:
@@ -492,32 +500,47 @@ i due semi di una delle due varianti confrontate. Che cosa si vede:
 - **Qualità (punto 2) contro nessuna qualità.** A Willy-Brandt-Straße
   l'energia nei freni sale del 4,8% (+10,0 kJ per viaggio, con 1,1 kJ di
   differenza tra i semi): **è un peggioramento oltre la variabilità dei due
-  semi**, l'unico della griglia. Fermate, frenate e tempo sono nel rumore. Lì nessun semaforo
+  semi**. Fermate, frenate e tempo sono nel rumore. Lì nessun semaforo
   scende sotto 0,5, ma il 24% delle previsioni è «incerto» (tra 0,5 e 0,9);
   una previsione incerta può chiedere solo piccoli rallentamenti, quindi più
-  auto arrivano al rosso e frenano. A Gärtnerstraße (90% certe, 7% incerte,
-  3% nascoste) tutto è nel rumore.
+  auto arrivano al rosso e frenano.
+- **Qualità a Gärtnerstraße.** Il 52% delle richieste di previsione cade nel
+  buco dei dati e viene tolto (36% certe, 12% incerte). Rispetto a nessuna
+  qualità l'energia nei freni sale del 5,0% (+5,1 kJ, 0,8 kJ tra i semi) e le
+  frenate del 2,8%, mentre le fermate calano del 5,3%: tutto oltre la
+  variabilità dei due semi; tempo e viaggi finiti nel rumore. Il costo viene
+  dai dati fermi: in simulazione i semafori seguono la registrazione, quindi
+  nel buco restano davvero fermi sull'ultimo stato, e il vecchio «fermati»
+  dato per certo era giusto. Su strada un impianto continua a ciclare anche
+  se il suo flusso tace, e quella previsione sarebbe sbagliata: la regola
+  resta. Prima della regola, con le stesse corse, la qualità a Gärtnerstraße
+  era tutta nel rumore.
 - **Solo «nascosto» sotto 0,5** (`--quality-certain 0.5`: le previsioni da
-  0,5 in su restano certe): tutto nel rumore in entrambi gli scenari. A
-  Willy-Brandt-Straße il secondo seme perde 58 viaggi finiti con una
-  differenza minima nelle opzioni: è la misura di quanto ballano i viaggi
-  finiti in questa griglia.
-- **Tre classi (punto 36) contro la qualità.** Nel rumore, salvo le frenate
-  a Gärtnerstraße (+2,7%, peggio, oltre la differenza tra i semi). Nessun
-  vantaggio: `classes=False` resta il default. Queste corse sono state fatte
-  quando il limite di 10 km/h valeva solo per i rallentamenti; ora vale anche
-  verso l'alto, e le tre classi andrebbero rimisurate prima di attivarle.
-- **Gruppi di cicli (punto 3) contro la qualità.** Tutto nel rumore. Nessun
-  vantaggio in guida, e offline i verdi promessi falsi raddoppiano a
-  Willy-Brandt-Straße: `predictor="profile"` resta il default.
+  0,5 in su restano certe). A Willy-Brandt-Straße tutto nel rumore; il
+  secondo seme perde 58 viaggi finiti con una differenza minima nelle
+  opzioni: è la misura di quanto ballano i viaggi finiti in questa griglia.
+  A Gärtnerstraße quasi lo stesso effetto della qualità completa (+4,3% di
+  energia nei freni, +2,7% di frenate, −2,6% di fermate), perché lì il costo
+  viene dai dati fermi, che tolgono la previsione anche con questa opzione.
+- **Tre classi (punto 36) contro la qualità.** A Willy-Brandt-Straße nel
+  rumore (corse con la regola vecchia). A Gärtnerstraße, con la regola
+  attuale, l'energia nei freni cala dell'1,2% (1,0 kJ tra i semi, appena
+  oltre) e il resto è nel rumore. Nessun vantaggio chiaro: `classes=False`
+  resta il default.
+- **Gruppi di cicli (punto 3) contro la qualità.** Tutto nel rumore, salvo
+  le frenate a Gärtnerstraße (+0,4%, minimo). Nessun vantaggio in guida, e
+  offline i verdi promessi falsi raddoppiano a Willy-Brandt-Straße:
+  `predictor="profile"` resta il default.
 
 **Default.** La qualità resta attiva con le soglie 0,9 e 0,5 della scheda:
 nasconde le previsioni sotto 0,5, che a Gärtnerstraße promettono un verde
 falso una volta su tre, e il pannello mostra quanto è affidabile ogni
 semaforo. Il prezzo misurato è il +4,8% di energia nei freni a
-Willy-Brandt-Straße; chi vuole solo la parte che nasconde, che nella griglia
-non costa nulla, usa `--quality-certain 0.5`. Due semi da 30 minuti non
-bastano per scegliere fra le due; servirebbero più semi e corse da un'ora.
+Willy-Brandt-Straße, dovuto alle previsioni «incerte»; chi vuole solo la
+parte che nasconde, che lì non costa nulla, usa `--quality-certain 0.5`. Il
++5,0% di Gärtnerstraße viene invece dai dati fermi, ed è un effetto della
+registrazione congelata in simulazione. Due semi da 30 minuti non bastano
+per scegliere fra le due soglie; servirebbero più semi e corse da un'ora.
 
 Un semaforo nascosto non diventa il «prossimo semaforo» del pannello:
 l'advisor salta i segnali senza finestre. Dopo la fusione con il punto 1
@@ -1656,13 +1679,15 @@ La previsione, misurata sui segnali usati dalla simulazione:
 
 | Fra | 5 s | 15 s | 30 s | 60 s | 90 s |
 |---|---|---|---|---|---|
-| Stato corretto | 96,7% | 96,5% | 96,3% | 96,0% | 95,9% |
-| Previsto verde, era rosso | 1,6% | 1,7% | 1,8% | 2,0% | 2,0% |
-| Verde reale non previsto | 1,7% | 1,8% | 1,9% | 2,0% | 2,1% |
+| Stato corretto | 96,0% | 95,8% | 95,6% | 95,3% | 95,2% |
+| Previsto verde, era rosso | 1,9% | 2,0% | 2,2% | 2,4% | 2,3% |
+| Verde reale non previsto | 2,1% | 2,2% | 2,2% | 2,3% | 2,5% |
 
 (Rimisurata con `tools/forecast_accuracy.py`: i 38 segnali di `links.json`
-presenti nella registrazione, ogni 5 s per 60 minuti; i valori di prima
-differivano di 0,1 punti al massimo.)
+presenti nella registrazione, ogni 5 s per 60 minuti, senza gli istanti in
+cui il flusso dei dati tace da più di 10 minuti, da 914 s a 1550 s. Prima
+quegli istanti erano confrontati con l'ultimo stato registrato prima del
+buco, e la tabella dava 96,8% a 5 s.)
 
 Metà del traffico stimato (a pieno traffico la rete ritagliata si
 intasa), un'ora, 0% contro 100% di auto DriveNow. "Asse" sono i viaggi che

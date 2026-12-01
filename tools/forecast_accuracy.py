@@ -11,7 +11,10 @@ cycles, N°3), ``--cluster-later`` for the cluster method, ``--classes`` off/on
 (N°36: with classes, "certain" counts only the certain windows, "all" also the
 probable ones). For every variant the live quality (N°2) of the forecast the advice
 uses is measured too: the same table split by quality band, and the share of
-moments with a forecast that is not hidden (quality >= 0.5).
+moments with a forecast that is not hidden (quality >= 0.5). Moments at which the
+whole feed has been silent for more than 10 minutes are left out and counted as
+``stale_moments``: there the world withdraws every forecast, and the recording only
+holds the last state seen.
 
 Deterministic, standard library only.
 
@@ -117,8 +120,13 @@ def main(argv=None) -> dict:
         qm = QualityMonitor(history, lambda ds, s, hz, p=p, c=classes: forecast(p, c, ds, s, hz)[0])
         all_c, sure_c = new_counts(), new_counts()
         bands = {b: new_counts() for b in ("certain", "uncertain", "hidden", "unknown")}
-        moments, shown = 0, 0
+        moments, shown, stale = 0, 0, 0
         for t in origins:
+            if qm.stale(t):
+                # The whole feed has been silent for more than 10 min: the world withdraws
+                # every forecast, and the recorded "state" is only the last one held.
+                stale += sum(1 for ds in signals if forecast(p, classes, ds, t, max(HORIZONS) + 1)[0] is not None)
+                continue
             for ds in signals:
                 w, sure = forecast(p, classes, ds, t, max(HORIZONS) + 1)
                 if w is None:
@@ -138,7 +146,8 @@ def main(argv=None) -> dict:
                 shown += st != "hidden"
         v = {"predictor": pred, "cluster_later": later if pred == "cluster" else None, "classes": classes,
              "all": table(all_c), "by_quality": {b: table(c) for b, c in bands.items()},
-             "coverage": round(100 * shown / moments, 1) if moments else None, "moments": moments}
+             "coverage": round(100 * shown / moments, 1) if moments else None, "moments": moments,
+             "stale_moments": stale}
         if classes:
             v["certain_only"] = table(sure_c)
         if a.check_past:
