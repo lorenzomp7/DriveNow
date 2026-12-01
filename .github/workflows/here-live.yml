@@ -1,0 +1,28 @@
+name: HERE Traffic live check
+# Punto 22: legge HERE (flusso e incidenti) sui due corridoi di Amburgo e lo confronta con la
+# Verkehrslage. Solo a mano (Actions → «HERE Traffic live check» → Run workflow): ogni giro usa
+# 4 richieste HERE delle 5.000 gratuite al mese. La chiave arriva dal secret HERE_API_KEY.
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Read HERE and the Verkehrslage
+        env:
+          HERE_API_KEY: ${{ secrets.HERE_API_KEY }}
+        run: python tools/here_live_check.py --out here-live | tee -a "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: here-live
+          path: here-live/
+          if-no-files-found: ignore
+          retention-days: 30
