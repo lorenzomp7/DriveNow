@@ -32,6 +32,9 @@ make a slash command available. Do not delegate unless explicitly authorized.
 ## Project constraints
 
 - Keep the standard-library demo runnable with `python -m drivenow.server`.
+  The same demo runs on the shared Oracle VM (`deploy/`, workflow `deploy-backend.yml`, GateVM project
+  `drivenow`): files the server needs at runtime must be in the Dockerfile `COPY` lines and in the
+  workflow package (`tests/test_deploy.py` checks it). The VM IP lives only in the `VM_HOST` secret.
   Optional development tools must not become server dependencies.
 - Keep the advice engine in `drivenow/glosa.py` independent of UI and simulator.
 - Preserve units and the meaning of signal windows, uncertainty and queue data.

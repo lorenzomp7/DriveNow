@@ -1,0 +1,78 @@
+"""Deploy della demo sulla VM (deploy/, workflow «Deploy backend», cancello di GateVM).
+
+Il comando del container gira davvero, solo con i file che il Dockerfile copia, e risponde sugli
+indirizzi che controllano il deploy e il controllo di salute dell'immagine.
+"""
+import json
+import re
+import shutil
+import socket
+import subprocess
+import sys
+import time
+import urllib.request
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+DOCKERFILE = (ROOT / "deploy" / "Dockerfile").read_text(encoding="utf-8")
+COMPOSE = (ROOT / "deploy" / "compose.yml").read_text(encoding="utf-8")
+WORKFLOW = (ROOT / ".github" / "workflows" / "deploy-backend.yml").read_text(encoding="utf-8")
+
+
+def _copied():
+    return [m.group(1) for m in re.finditer(r"^COPY\s+(\S+)\s+\S+$", DOCKERFILE, re.M)]
+
+
+def _cmd():
+    return json.loads(re.search(r"^CMD\s+(\[.*\])$", DOCKERFILE, re.M).group(1))
+
+
+def _free_port():
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
+
+
+def test_comando_del_container_con_i_soli_file_copiati(tmp_path):
+    for src in _copied():
+        shutil.copytree(ROOT / src, tmp_path / src, ignore=shutil.ignore_patterns("__pycache__"))
+    cmd = _cmd()
+    assert cmd[:3] == ["python", "-m", "drivenow.server"]
+    assert cmd[cmd.index("--host") + 1] == "0.0.0.0" and cmd[cmd.index("--port") + 1] == "8000"
+    port = _free_port()
+    cmd[cmd.index("--port") + 1] = str(port)
+    proc = subprocess.Popen([sys.executable, *cmd[1:]], cwd=tmp_path, stdout=subprocess.DEVNULL,
+                            stderr=subprocess.PIPE)
+    base = f"http://127.0.0.1:{port}"
+    try:
+        deadline = time.time() + 20
+        while True:
+            try:
+                fleet = json.load(urllib.request.urlopen(base + "/api/fleet", timeout=2))
+                break
+            except OSError:
+                assert proc.poll() is None, proc.stderr.read().decode()
+                assert time.time() < deadline, "il server non risponde"
+                time.sleep(0.2)
+        assert set(fleet) == {"cars", "edges"}
+        assert "DriveNow" in urllib.request.urlopen(base + "/", timeout=5).read().decode()
+        assert "/api/fleet" in DOCKERFILE.split("HEALTHCHECK", 1)[1]
+    finally:
+        proc.terminate()
+        proc.wait(timeout=10)
+
+
+def test_compose_e_workflow_per_il_cancello():
+    # container «drivenow» (PREFIX e UPSTREAM drivenow:8000 di progetti/drivenow.conf in GateVM) sulla rete «web»
+    assert re.search(r"^\s+container_name: drivenow$", COMPOSE, re.M)
+    assert re.search(r"^\s+image: drivenow-", COMPOSE, re.M)
+    assert re.search(r"^\s+networks: \[web\]$", COMPOSE, re.M)
+    assert re.search(r"^\s+external: true$", COMPOSE, re.M)
+    assert "EXPOSE 8000" in DOCKERFILE
+    # il pacchetto per la VM contiene tutto quello che il Dockerfile copia, e il deploy parte quando cambia
+    tar = re.search(r"tar -czf \S+ (?:--exclude=\S+ )*(.+)$", WORKFLOW, re.M).group(1).split()
+    for src in [*_copied(), "deploy"]:
+        assert src in tar
+        assert f"{src}/**" in WORKFLOW
+    assert "APP: drivenow" in WORKFLOW
+    assert "VM_HOST: ${{ secrets.VM_HOST }}" in WORKFLOW

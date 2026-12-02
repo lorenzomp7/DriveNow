@@ -1,0 +1,83 @@
+# Pubblica la demo di DriveNow (python -m drivenow.server: pagina e API insieme) sulla VM Oracle,
+# separata dagli altri progetti della stessa VM: container «drivenow», cartella /opt/apps/drivenow e
+# indirizzo proprio drivenow.<IP con i trattini>.sslip.io. Parte a ogni push su main che tocca il
+# server, la pagina o deploy/, oppure a mano da Actions (anche da main_claude).
+#
+# Servono il secret VM_HOST (IP della VM: secret e non variabile, così GitHub lo nasconde nei log
+# pubblici; mai scritto nella repo) e il secret VM_SSH_KEY (chiave privata SSH di deploy di DriveNow).
+# La sua chiave pubblica si autorizza sulla VM solo per DriveNow con deploy-gate-add-key (cancello
+# delle chiavi, repo GateVM): il passo «Chiave SSH» la stampa, con il comando da eseguire.
+name: Deploy backend
+
+on:
+  push:
+    branches: [main]
+    paths: [drivenow/**, web/**, deploy/**, .github/workflows/deploy-backend.yml]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy-backend
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      APP: drivenow
+      VM_HOST: ${{ secrets.VM_HOST }}
+      VM_USER: ${{ vars.VM_USER || 'ubuntu' }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Test
+        run: |
+          python -m pip install --quiet pytest
+          python -m pytest -q
+      - name: Chiave SSH
+        env:
+          VM_SSH_KEY: ${{ secrets.VM_SSH_KEY }}
+        run: |
+          [ -n "$VM_HOST" ] || { echo "::error::Manca il secret VM_HOST (IP della VM) in Settings → Secrets and variables → Actions"; exit 1; }
+          # anche la forma con i trattini del nome sslip.io resta nascosta nei log
+          echo "::add-mask::${VM_HOST//./-}"
+          install -m 700 -d ~/.ssh
+          [ -n "$VM_SSH_KEY" ] || { echo "::error::Manca il secret VM_SSH_KEY (Settings → Secrets and variables → Actions)"; exit 1; }
+          printf '%s\n' "$VM_SSH_KEY" > ~/.ssh/id_vm && chmod 600 ~/.ssh/id_vm
+          # la chiave pubblica non è segreta: serve per autorizzare GitHub sulla VM
+          pub="$(ssh-keygen -y -f ~/.ssh/id_vm)" || { echo "::error::VM_SSH_KEY non è una chiave privata SSH valida"; exit 1; }
+          echo "Chiave pubblica di deploy: $pub"
+          printf 'Chiave pubblica di deploy:\n\n```\n%s\n```\n' "$pub" >> "$GITHUB_STEP_SUMMARY"
+          ssh-keyscan -T 15 -H "$VM_HOST" >> ~/.ssh/known_hosts
+          # la chiave passa dal cancello della VM (repo GateVM): risponde solo «check» e «deploy» di questo progetto
+          out="$(ssh -i ~/.ssh/id_vm -o BatchMode=yes -o ConnectTimeout=20 "$VM_USER@$VM_HOST" check 2>&1)" || true
+          if [ "$out" != "cancello: $APP" ]; then
+            echo "::error::La chiave di deploy non è autorizzata per $APP sulla VM (risposta: $out). Dal PC: Get-Content \"\$HOME\.ssh\drivenow_deploy.pub\" | ssh -i \"\$HOME\.ssh\oracle-vm.key\" ubuntu@<IP della VM> \"sudo deploy-gate-add-key $APP\""
+            exit 1
+          fi
+      - name: Copia sulla VM e avvia
+        run: |
+          echo "::add-mask::${VM_HOST//./-}"
+          echo "API_HOST=$APP.${VM_HOST//./-}.sslip.io" >> "$GITHUB_ENV"
+          # pacchetto su stdin al cancello della VM: estrae, controlla deploy/compose.yml, avvia, aggiorna Caddy
+          tar -czf "$RUNNER_TEMP/pacchetto.tgz" --exclude=__pycache__ drivenow web deploy
+          ssh -i "$HOME/.ssh/id_vm" -o BatchMode=yes -o ServerAliveInterval=30 "$VM_USER@$VM_HOST" deploy < "$RUNNER_TEMP/pacchetto.tgz"
+      - name: Controllo
+        run: |
+          echo "::add-mask::${VM_HOST//./-}"
+          for i in $(seq 1 20); do
+            if body="$(curl -fsS "https://$API_HOST/api/fleet")" && curl -fsS -o /dev/null "https://$API_HOST/"; then
+              echo "$body"
+              # il riepilogo non scrive l'indirizzo: contiene l'IP della VM
+              printf 'Demo sulla VM: risponde.\n\n```\n%s\n```\n' "$body" >> "$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
+            sleep 6
+          done
+          echo "::error::La demo non risponde su https://$API_HOST/api/fleet"
+          exit 1

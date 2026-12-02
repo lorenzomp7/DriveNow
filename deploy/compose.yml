@@ -1,0 +1,21 @@
+# Demo di DriveNow sulla VM Oracle, separata da ogni altro progetto: container e indirizzo propri
+# (drivenow.<IP con i trattini>.sslip.io). Il Caddy della VM la raggiunge per nome sulla rete Docker
+# "web" (bootstrap.sh di GateVM; deploy con il cancello di GateVM, progetto «drivenow»).
+# Lo stato (simulazione, flotta) resta in memoria: niente volumi.
+services:
+  drivenow:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+    image: drivenow-server
+    container_name: drivenow
+    restart: unless-stopped
+    # PID 1 è Python, che non gestisce SIGTERM: con init il container si ferma subito
+    init: true
+    mem_limit: 256m
+    # la simulazione gira di continuo: al più una CPU della VM, il resto agli altri progetti
+    cpus: 1
+    networks: [web]
+networks:
+  web:
+    external: true

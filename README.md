@@ -45,6 +45,26 @@ Poi apri <http://localhost:8000>. La mappa si aggiorna 5 volte al secondo:
 
 Clic su un'auto per seguirla, rotella per lo zoom, trascina per spostarti.
 
+### Online sulla VM
+
+La stessa demo (pagina e API insieme, città demo) gira sulla VM Oracle Cloud in comune con gli altri progetti,
+all'indirizzo `https://drivenow.<IP della VM con i trattini>.sslip.io`. L'IP non è scritto nella repo, che è
+pubblica: sta solo nel secret `VM_HOST` (lo controlla `tests/test_vm_host.py`).
+
+| Dove | Nome | Contenuto |
+|---|---|---|
+| Secret | `VM_HOST` | IP della VM (secret e non variabile: GitHub lo nasconde nei log) |
+| Secret | `VM_SSH_KEY` | chiave privata di deploy di DriveNow (`drivenow_deploy`) |
+
+- `deploy/Dockerfile` e `deploy/compose.yml`: container `drivenow` (porta 8000) sulla rete `web` della VM, al più
+  256 MB e una CPU; nessun volume, lo stato resta in memoria.
+- `.github/workflows/deploy-backend.yml`: a ogni push su `main` che tocca `drivenow/`, `web/` o `deploy/` (o a mano
+  da Actions) esegue i test, manda il pacchetto al cancello della VM ([GateVM](https://github.com/lorenzomp7/GateVM),
+  progetto `drivenow`) e controlla `/api/fleet` e la pagina.
+- La chiave pubblica di `drivenow_deploy` si lega alla VM solo per questo progetto con `sudo deploy-gate-add-key drivenow`.
+- È una demo condivisa: i cursori (velocità, quota di auto DriveNow, domanda) valgono per tutti quelli che la
+  guardano in quel momento, e ogni riavvio del container riparte da capo.
+
 ### Con le reti di Traffc_light_control
 
 DriveNow è nato dalla repository Traffc_light_control (ora dismessa): ne usa
