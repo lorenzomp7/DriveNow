@@ -12,8 +12,10 @@
 # argomenti dei comandi né nei log; i file si cancellano alla fine. Le variabili di Render non elencate qui non si toccano.
 # Le chiavi in OBBLIGATORIE fermano il workflow se il secret manca (il servizio senza sarebbe insicuro o non partirebbe).
 #
-# Chiavi: Per ora nessuna chiave: il server pubblico non usa HERE finché DriveNow non ha un accesso con account
-# (regola del 01/12/2026). HERE_API_KEY resta solo per il workflow «HERE Traffic live check».
+# Chiavi: DRIVENOW_ADMIN_TOKEN, lo stesso della VM (obbligatoria: Render ne genera uno a caso alla creazione, render.yaml,
+# e senza quello di GitHub l'amministratore non potrebbe cambiare la demo di riserva). HERE_API_KEY no: il server
+# pubblico non usa HERE finché DriveNow non ha un accesso con account (regola del 01/12/2026); resta solo per il
+# workflow «HERE Traffic live check».
 name: Chiavi su Render
 
 on:
@@ -35,16 +37,17 @@ jobs:
     timeout-minutes: 5
     env:
       RENDER_API: https://api.render.com/v1
-      # nessun servizio ancora: id e nome si scrivono qui quando Claude lo crea (Piano DriveNow 66)
+      # nessun servizio ancora: id e nome si scrivono qui quando il Blueprint (render.yaml) lo crea
       RENDER_SERVICE_ID: ""
       RENDER_SERVICE_NAME: ""
-      CHIAVI: ""
-      OBBLIGATORIE: ""
+      CHIAVI: "DRIVENOW_ADMIN_TOKEN"
+      OBBLIGATORIE: "DRIVENOW_ADMIN_TOKEN"
       EVENTO: ${{ github.event_name }}
     steps:
       - name: Copia le chiavi su Render
         env:
           RENDER_API_KEY: ${{ secrets.RENDER_API_KEY }}
+          DRIVENOW_ADMIN_TOKEN: ${{ secrets.DRIVENOW_ADMIN_TOKEN }}
         run: |
           set -euo pipefail
           if [ -z "$CHIAVI" ]; then

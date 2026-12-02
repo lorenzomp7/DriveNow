@@ -1,0 +1,36 @@
+# Riserva su Render (piano Free) della demo di DriveNow: la stessa immagine della VM Oracle (deploy/Dockerfile,
+# Amburgo, Willy-Brandt-Straße dal vivo con SUMO), servizio e indirizzo propri, nessuna risorsa in comune con gli altri
+# progetti. La VM resta il server principale.
+#
+# Piano Free (scelto il 02/12/2026): 0,1 CPU e 512 MB (la demo usa circa 160 MB nell'ora più piena), si addormenta dopo
+# 15 minuti senza richieste e al risveglio la simulazione riparte da capo; con un decimo di CPU può andare a scatti.
+#
+# Creazione (una volta sola): Render → New → Blueprint → repo lorenzomp7/DriveNow, branch main.
+# Il nome del servizio non va cambiato: con un nome nuovo il Blueprint creerebbe un secondo servizio.
+# DRIVENOW_ADMIN_TOKEN: non si scrive su Render. Alla creazione Render ne genera uno a caso (generateValue), così velocità,
+# auto e traffico li cambia solo l'amministratore fin dal primo avvio; poi il workflow «Chiavi su Render»
+# (chiavi-render.yml) lo sostituisce con quello del secret di GitHub, lo stesso della VM.
+# Campi: https://render.com/docs/blueprint-spec
+services:
+  - type: web
+    name: DriveNow
+    runtime: docker
+    plan: free
+    region: frankfurt
+    branch: main
+    dockerfilePath: ./deploy/Dockerfile
+    dockerContext: .
+    healthCheckPath: /api/fleet
+    autoDeployTrigger: commit
+    # nuovo deploy solo se cambia un file dell'immagine (le COPY del Dockerfile: lo controlla tests/test_render.py)
+    buildFilter:
+      paths: [deploy/Dockerfile, deploy/requirements.txt, drivenow/**, web/**, data/hamburg/willy-brandt/**, render.yaml]
+    envVars:
+      # la porta su cui ascolta il comando del Dockerfile
+      - key: PORT
+        value: "8000"
+      # la pagina su GitHub Pages legge l'API e la diretta da qui
+      - key: DRIVENOW_ALLOWED_ORIGINS
+        value: https://lorenzomp7.github.io
+      - key: DRIVENOW_ADMIN_TOKEN
+        generateValue: true
