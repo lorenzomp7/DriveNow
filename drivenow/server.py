@@ -14,7 +14,10 @@ Endpoints:
   GET  /api/network   network geometry, sent once
   GET  /api/stream    Server-Sent Events: vehicles and lights 5 times a
                       second, the speed map once a second
-  POST /api/settings  {"speed": 2, "penetration": 0.5, "demand": 300}
+  GET  /api/admin     {"locked": true} when the settings need the administrator token
+  POST /api/settings  {"speed": 2, "penetration": 0.5, "demand": 300}; with the environment variable
+                      DRIVENOW_ADMIN_TOKEN set (the public demo on the VM) only requests with the
+                      header X-Admin-Token equal to it change them, the others get 401
   POST /api/report    {"car": "pseudonym", "edge": "...", "pos": 12.5, "v": 8.3}: a phone's
                       position into the fleet database (fleet.py); GET /api/fleet counts it
 """
@@ -22,6 +25,7 @@ Endpoints:
 from __future__ import annotations
 
 import argparse
+import hmac
 import json
 import math
 import os
@@ -110,7 +114,9 @@ class Runner:
                 w.cfg.demand = min(max(float(settings["demand"]), 0.0), 900.0)
 
 
-def make_handler(runner: Runner):
+def make_handler(runner: Runner, admin_token: Optional[str] = None):
+    """``admin_token``: if set, only requests carrying it in X-Admin-Token change the settings."""
+
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, fmt, *args):  # quiet
             pass
@@ -129,6 +135,9 @@ def make_handler(runner: Runner):
                 return self._send(200, runner.static.encode(), "application/json")
             if path == "/api/stream":
                 return self._stream()
+            if path == "/api/admin":
+                return self._send(200, json.dumps({"locked": admin_token is not None}).encode(),
+                                  "application/json")
             if path == "/api/fleet":
                 with runner.lock:
                     occ = runner.fleet.occupancy(time.time())
@@ -150,9 +159,13 @@ def make_handler(runner: Runner):
                 return self._report()
             if self.path != "/api/settings":
                 return self._send(404, b"not found", "text/plain")
+            if admin_token is not None:
+                given = self.headers.get("X-Admin-Token", "")
+                if not hmac.compare_digest(given.encode(), admin_token.encode()):
+                    return self._send(401, b"administrator only", "text/plain")
             n = int(self.headers.get("Content-Length", "0") or 0)
             try:
-                runner.apply(json.loads(self.rfile.read(n) or b"{}"))
+                runner.apply(json.loads(self.rfile.read(min(n, 4096)) or b"{}"))
             except (ValueError, TypeError):
                 return self._send(400, b"bad settings", "text/plain")
             self._send(204, b"", "text/plain")
@@ -193,6 +206,7 @@ def make_handler(runner: Runner):
             except (BrokenPipeError, ConnectionResetError):
                 return
 
+    Handler.admin_token = admin_token
     return Handler
 
 
@@ -248,8 +262,10 @@ def main(argv=None) -> None:
 
     runner = Runner(build_world(args), speed=args.speed)
     runner.start()
-    server = ThreadingHTTPServer((args.host, args.port), make_handler(runner))
-    print(f"DriveNow: http://{args.host}:{args.port}  ({runner.world.net.name})")
+    admin_token = os.environ.get("DRIVENOW_ADMIN_TOKEN", "").strip() or None
+    server = ThreadingHTTPServer((args.host, args.port), make_handler(runner, admin_token=admin_token))
+    lock = "  settings: administrator only" if admin_token else ""
+    print(f"DriveNow: http://{args.host}:{args.port}  ({runner.world.net.name}){lock}")
     try:
         server.serve_forever()
     except KeyboardInterrupt:

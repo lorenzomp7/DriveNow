@@ -4,12 +4,14 @@ Il comando del container gira davvero, solo con i file che il Dockerfile copia, 
 indirizzi che controllano il deploy e il controllo di salute dell'immagine.
 """
 import json
+import os
 import re
 import shutil
 import socket
 import subprocess
 import sys
 import time
+import urllib.error
 import urllib.request
 from pathlib import Path
 
@@ -41,8 +43,9 @@ def test_comando_del_container_con_i_soli_file_copiati(tmp_path):
     assert cmd[cmd.index("--host") + 1] == "0.0.0.0" and cmd[cmd.index("--port") + 1] == "8000"
     port = _free_port()
     cmd[cmd.index("--port") + 1] = str(port)
+    env = {**os.environ, "DRIVENOW_ADMIN_TOKEN": "codice-di-prova-123456"}
     proc = subprocess.Popen([sys.executable, *cmd[1:]], cwd=tmp_path, stdout=subprocess.DEVNULL,
-                            stderr=subprocess.PIPE)
+                            stderr=subprocess.PIPE, env=env)
     base = f"http://127.0.0.1:{port}"
     try:
         deadline = time.time() + 20
@@ -56,6 +59,14 @@ def test_comando_del_container_con_i_soli_file_copiati(tmp_path):
                 time.sleep(0.2)
         assert set(fleet) == {"cars", "edges"}
         assert "DriveNow" in urllib.request.urlopen(base + "/", timeout=5).read().decode()
+        # il controllo del workflow si aspetta esattamente questa risposta
+        assert urllib.request.urlopen(base + "/api/admin", timeout=5).read() == b'{"locked": true}'
+        req = urllib.request.Request(base + "/api/settings", data=b'{"speed": 5}', method="POST")
+        try:
+            urllib.request.urlopen(req, timeout=5)
+            raise AssertionError("cursori aperti a tutti")
+        except urllib.error.HTTPError as e:
+            assert e.code == 401
         assert "/api/fleet" in DOCKERFILE.split("HEALTHCHECK", 1)[1]
     finally:
         proc.terminate()
@@ -75,4 +86,8 @@ def test_compose_e_workflow_per_il_cancello():
         assert src in tar
         assert f"{src}/**" in WORKFLOW
     assert "APP: drivenow" in WORKFLOW
+    # il codice dell'amministratore arriva al container e il controllo verifica che i cursori siano bloccati
+    assert re.search(r"^\s+env_file: \.env$", COMPOSE, re.M)
+    assert "DRIVENOW_ADMIN_TOKEN: ${{ secrets.DRIVENOW_ADMIN_TOKEN }}" in WORKFLOW
+    assert "> deploy/.env" in WORKFLOW and '/api/admin' in WORKFLOW
     assert "VM_HOST: ${{ secrets.VM_HOST }}" in WORKFLOW

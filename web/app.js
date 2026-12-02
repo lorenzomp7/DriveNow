@@ -138,8 +138,65 @@ function pickEquipped(other) {
 }
 
 // ---------------------------------------------------------------- settings
-function post(settings) {
-  fetch("/api/settings", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(settings) });
+// On the public demo (GET /api/admin says locked) only the administrator, with the code
+// saved in this browser, changes speed, share of DriveNow cars and traffic; the others watch.
+const ADMIN_KEY = "drivenow:admin";
+const admin = { locked: false, token: null };
+const canEdit = () => !admin.locked || admin.token !== null;
+function settingsRequest(body, token) {
+  const headers = { "Content-Type": "application/json" };
+  if (token) headers["X-Admin-Token"] = token;
+  return fetch("/api/settings", { method: "POST", headers, body });
+}
+function syncAdmin() {
+  const edit = canEdit();
+  for (const el of [...document.querySelectorAll("#speed-seg button"), $("pen"), $("dem")]) el.disabled = !edit;
+  $("admin").hidden = !admin.locked;
+  $("admin-note").hidden = edit;
+  $("admin-form").hidden = edit;
+  $("admin-out").hidden = !(admin.locked && admin.token);
+}
+function setAdmin(token) {
+  admin.token = token;
+  try {
+    if (token) localStorage.setItem(ADMIN_KEY, token); else localStorage.removeItem(ADMIN_KEY);
+  } catch (e) { /* storage off: the code lasts until the page is closed */ }
+  syncAdmin();
+}
+async function tokenWorks(token) {
+  try { return (await settingsRequest("{}", token)).status === 204; } catch (e) { return false; }
+}
+async function initAdmin() {
+  try { admin.locked = (await (await fetch("/api/admin")).json()).locked === true; } catch (e) { admin.locked = false; }
+  let saved = null;
+  try { saved = localStorage.getItem(ADMIN_KEY); } catch (e) { /* storage off */ }
+  if (admin.locked && saved && await tokenWorks(saved)) admin.token = saved;
+  else if (saved) setAdmin(null);
+  syncAdmin();
+}
+$("admin-form").onsubmit = async (e) => {
+  e.preventDefault();
+  const token = $("admin-token").value.trim();
+  if (!token) return;
+  if (await tokenWorks(token)) {
+    $("admin-token").value = "";
+    $("admin-error").textContent = "";
+    setAdmin(token);
+  } else {
+    $("admin-error").textContent = "Codice sbagliato.";
+  }
+};
+$("admin-out").onclick = () => { setAdmin(null); settingsSynced = false; };
+async function post(settings) {
+  if (!canEdit()) return;
+  let r = null;
+  try { r = await settingsRequest(JSON.stringify(settings), admin.token); } catch (e) { return; }
+  if (r.status === 401) {
+    admin.locked = true;
+    setAdmin(null);
+    settingsSynced = false;
+    $("admin-error").textContent = "Il codice non vale più: accedi di nuovo.";
+  }
 }
 for (const b of document.querySelectorAll("#speed-seg button")) {
   b.onclick = () => post({ speed: Number(b.dataset.speed) });
@@ -519,7 +576,8 @@ function updateMeta() {
     $("clock").textContent = `${String(Math.floor(t / 60)).padStart(2, "0")}:${String(t % 60).padStart(2, "0")}`;
   }
   for (const b of document.querySelectorAll("#speed-seg button")) b.classList.toggle("on", Number(b.dataset.speed) === frame.speed);
-  if (!settingsSynced) {
+  // who cannot change the settings sees them follow the administrator's
+  if (!settingsSynced || !canEdit()) {
     settingsSynced = true;
     const pen = Math.round(frame.penetration * 100);
     $("pen").value = pen; $("pen-val").textContent = pen + "%";
@@ -552,6 +610,7 @@ function showFrame(f) {
 
 // Live: frames from the Python server.
 async function startLive() {
+  await initAdmin();
   loadNetwork(await (await fetch("/api/network")).json());
   const es = new EventSource("/api/stream");
   es.onopen = () => $("live").classList.add("on");

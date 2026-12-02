@@ -108,6 +108,15 @@
         <span>Traffico <b id="dem-val">240</b> auto/h per ingresso</span>
         <input id="dem" type="range" min="60" max="600" step="20" value="240">
       </label>
+      <div id="admin" class="admin" hidden>
+        <p id="admin-note" class="hint">Solo l'amministratore può cambiare velocità, auto con DriveNow e traffico.</p>
+        <form id="admin-form" class="row">
+          <input id="admin-token" type="password" autocomplete="current-password" placeholder="Codice amministratore" aria-label="Codice amministratore">
+          <button type="submit">Accedi</button>
+        </form>
+        <p id="admin-error" class="hint" role="alert"></p>
+        <button id="admin-out" type="button" hidden>Esci da amministratore</button>
+      </div>
     </section>
   </aside>
 </main>

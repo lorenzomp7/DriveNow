@@ -109,6 +109,69 @@ def check_autopilot():
         server.server_close()
 
 
+def check_admin_lock():
+    """Public demo (token set): visitors watch, only the administrator changes the settings."""
+    token = 'codice-di-prova-123456'
+    runner = Runner(Simulation(demo_city(), SimConfig(seed=1, penetration=0.5, demand=240)), speed=1)
+    server = ThreadingHTTPServer(('127.0.0.1', 0), make_handler(runner, admin_token=token))
+    server.daemon_threads = True
+    runner.start()
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    errors = []
+    try:
+        with sync_playwright() as p:
+            browser = p.chromium.launch(executable_path=os.environ.get("DRIVENOW_CHROMIUM"))
+            try:
+                for width, height in [(1440, 900), (390, 844)]:
+                    ctx = browser.new_context(viewport={'width': width, 'height': height})
+                    page = ctx.new_page()
+                    page.on('pageerror', lambda error: errors.append(str(error)))
+                    url = f'http://127.0.0.1:{server.server_port}'
+                    page.goto(url, wait_until='domcontentloaded')
+                    expect(page.locator('#live')).to_have_class(re.compile(r'\bon\b'))
+                    expect(page.locator('#admin')).to_be_visible()
+                    expect(page.locator('#admin-note')).to_be_visible()
+                    for sel in ['[data-speed="5"]', '#pen', '#dem']:
+                        expect(page.locator(sel)).to_be_disabled()
+                    page.locator('#admin-token').fill('sbagliato')
+                    page.locator('#admin-form button').click()
+                    expect(page.locator('#admin-error')).to_have_text('Codice sbagliato.')
+                    expect(page.locator('[data-speed="5"]')).to_be_disabled()
+                    assert runner.speed == 1
+                    # a visitor sees the administrator's changes
+                    other = ctx.browser.new_page(viewport={'width': width, 'height': height})
+                    other.on('pageerror', lambda error: errors.append(str(error)))
+                    other.goto(url, wait_until='domcontentloaded')
+                    page.locator('#admin-token').fill(token)
+                    page.locator('#admin-form button').click()
+                    expect(page.locator('[data-speed="5"]')).to_be_enabled()
+                    expect(page.locator('#admin-form')).to_be_hidden()
+                    with page.expect_response(lambda r: '/api/settings' in r.url and r.request.post_data_json == {'speed': 5}) as response:
+                        page.locator('[data-speed="5"]').click()
+                    assert response.value.status == 204 and runner.speed == 5
+                    expect(other.locator('[data-speed="5"]')).to_have_class('on')
+                    expect(other.locator('[data-speed="5"]')).to_be_disabled()
+                    with page.expect_response(lambda r: '/api/settings' in r.url and r.request.post_data_json == {'speed': 1}):
+                        page.locator('[data-speed="1"]').click()
+                    # the code stays in this browser after a reload, and «Esci» forgets it
+                    page.reload(wait_until='domcontentloaded')
+                    expect(page.locator('[data-speed="2"]')).to_be_enabled()
+                    page.locator('#admin-out').click()
+                    expect(page.locator('[data-speed="2"]')).to_be_disabled()
+                    assert page.evaluate('localStorage.getItem("drivenow:admin")') is None
+                    assert not errors, errors
+                    other.close()
+                    ctx.close()
+                    print(f'PASS: settings locked to the administrator ({width}x{height})')
+            finally:
+                browser.close()
+    finally:
+        runner._stop = True
+        server.shutdown()
+        server.server_close()
+
+
 if __name__ == '__main__':
     main()
     check_autopilot()
+    check_admin_lock()

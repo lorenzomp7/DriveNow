@@ -80,3 +80,67 @@ def test_phones_report_into_the_fleet_database():
         assert runner.fleet.cars["a1"][1:] == (edge, 10.0, 8.0)
     finally:
         srv.shutdown()
+
+
+def _admin_server(token):
+    sim = Simulation(demo_city(), SimConfig(seed=2, penetration=0.5))
+    runner = Runner(sim, speed=1)
+    srv = ThreadingHTTPServer(("127.0.0.1", 0), make_handler(runner, admin_token=token))
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    return sim, runner, srv, f"http://127.0.0.1:{srv.server_address[1]}"
+
+
+def _post_settings(base, body, token=None):
+    headers = {"Content-Type": "application/json"}
+    if token is not None:
+        headers["X-Admin-Token"] = token
+    req = urllib.request.Request(base + "/api/settings", data=body, headers=headers, method="POST")
+    try:
+        return urllib.request.urlopen(req).status
+    except urllib.error.HTTPError as e:
+        return e.code
+
+
+def test_only_the_administrator_changes_the_settings():
+    sim, runner, srv, base = _admin_server("segreto-di-prova-123456")
+    try:
+        assert json.load(urllib.request.urlopen(base + "/api/admin")) == {"locked": True}
+        assert _post_settings(base, b'{"penetration": 0.9, "speed": 5}') == 401
+        assert _post_settings(base, b'{"penetration": 0.9, "speed": 5}', "sbagliato") == 401
+        assert sim.cfg.penetration == 0.5 and runner.speed == 1
+        # {} only checks the token: the page uses it to verify a token before saving it
+        assert _post_settings(base, b"{}", "segreto-di-prova-123456") == 204
+        assert _post_settings(base, b'{"penetration": 0.9, "speed": 5}', "segreto-di-prova-123456") == 204
+        assert sim.cfg.penetration == 0.9 and runner.speed == 5
+    finally:
+        srv.shutdown()
+
+
+def test_without_a_token_the_local_demo_stays_open():
+    sim, runner, srv, base = _admin_server(None)
+    try:
+        assert json.load(urllib.request.urlopen(base + "/api/admin")) == {"locked": False}
+        assert _post_settings(base, b'{"speed": 3}') == 204 and runner.speed == 3
+    finally:
+        srv.shutdown()
+
+
+def test_main_reads_the_token_from_the_environment(monkeypatch):
+    import drivenow.server as server_mod
+    seen = {}
+
+    class FakeServer:
+        def __init__(self, addr, handler):
+            seen["handler"] = handler
+
+        def serve_forever(self):
+            pass
+
+    monkeypatch.setattr(server_mod, "ThreadingHTTPServer", FakeServer)
+    monkeypatch.setattr(server_mod.Runner, "start", lambda self: None)
+    monkeypatch.setenv("DRIVENOW_ADMIN_TOKEN", "  dal-ambiente-123456  ")
+    server_mod.main([])
+    assert seen["handler"].admin_token == "dal-ambiente-123456"
+    monkeypatch.setenv("DRIVENOW_ADMIN_TOKEN", "")
+    server_mod.main([])
+    assert seen["handler"].admin_token is None

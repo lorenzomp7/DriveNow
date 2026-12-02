@@ -55,6 +55,7 @@ pubblica: sta solo nel secret `VM_HOST` (lo controlla `tests/test_vm_host.py`).
 |---|---|---|
 | Secret | `VM_HOST` | IP della VM (secret e non variabile: GitHub lo nasconde nei log) |
 | Secret | `VM_SSH_KEY` | chiave privata di deploy di DriveNow (`drivenow_deploy`) |
+| Secret | `DRIVENOW_ADMIN_TOKEN` | codice dell'amministratore (almeno 16 caratteri: lettere, cifre, `-`, `_`) |
 
 - `deploy/Dockerfile` e `deploy/compose.yml`: container `drivenow` (porta 8000) sulla rete `web` della VM, al più
   256 MB e una CPU; nessun volume, lo stato resta in memoria.
@@ -62,8 +63,11 @@ pubblica: sta solo nel secret `VM_HOST` (lo controlla `tests/test_vm_host.py`).
   da Actions) esegue i test, manda il pacchetto al cancello della VM ([GateVM](https://github.com/lorenzomp7/GateVM),
   progetto `drivenow`) e controlla `/api/fleet` e la pagina.
 - La chiave pubblica di `drivenow_deploy` si lega alla VM solo per questo progetto con `sudo deploy-gate-add-key drivenow`.
-- È una demo condivisa: i cursori (velocità, quota di auto DriveNow, domanda) valgono per tutti quelli che la
-  guardano in quel momento, e ogni riavvio del container riparte da capo.
+- Velocità, quota di auto DriveNow e traffico li cambia solo l'amministratore: nella pagina, sotto i cursori,
+  «Codice amministratore» con il valore del secret `DRIVENOW_ADMIN_TOKEN` (il browser lo ricorda finché non premi
+  «Esci da amministratore»). Gli altri vedono i cursori bloccati, che seguono i valori scelti dall'amministratore.
+  Il server controlla il codice a ogni modifica (`X-Admin-Token`, altrimenti 401); in locale, senza la variabile
+  `DRIVENOW_ADMIN_TOKEN`, i cursori restano liberi come prima. Ogni riavvio del container riparte da capo.
 
 ### Con le reti di Traffc_light_control
 

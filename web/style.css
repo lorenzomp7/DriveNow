@@ -105,6 +105,16 @@ h1 { font-size: 17px; margin: 0; letter-spacing: .2px; }
 .row b { color: var(--text); }
 .seg { display: flex; gap: 4px; }
 input[type=range] { width: 100%; accent-color: var(--accent); }
+input[type=range]:disabled, .seg button:disabled { opacity: .5; cursor: not-allowed; }
+.admin { margin-top: 12px; }
+.admin .hint { margin: 0 0 6px; }
+.admin input, .admin button {
+  background: var(--card); color: var(--text); border: 1px solid var(--line); border-radius: 8px;
+  padding: 6px 10px; font-size: 13px; min-height: 32px;
+}
+.admin input { flex: 1; min-width: 0; }
+.admin button { cursor: pointer; }
+.admin button:hover { border-color: #3d4a5c; }
 
 @media (max-width: 900px) {
   .layout { grid-template-columns: 1fr; grid-template-rows: 58vh auto; }

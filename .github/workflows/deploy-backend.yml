@@ -7,6 +7,8 @@
 # pubblici; mai scritto nella repo) e il secret VM_SSH_KEY (chiave privata SSH di deploy di DriveNow).
 # La sua chiave pubblica si autorizza sulla VM solo per DriveNow con deploy-gate-add-key (cancello
 # delle chiavi, repo GateVM): il passo «Chiave SSH» la stampa, con il comando da eseguire.
+# Il secret DRIVENOW_ADMIN_TOKEN (almeno 16 caratteri) è il codice dell'amministratore: solo chi lo
+# inserisce nella pagina cambia velocità, auto con DriveNow e traffico; senza, il deploy si ferma.
 name: Deploy backend
 
 on:
@@ -39,6 +41,14 @@ jobs:
         run: |
           python -m pip install --quiet pytest
           python -m pytest -q
+      - name: Codice amministratore
+        env:
+          DRIVENOW_ADMIN_TOKEN: ${{ secrets.DRIVENOW_ADMIN_TOKEN }}
+        run: |
+          [ "${#DRIVENOW_ADMIN_TOKEN}" -ge 16 ] || { echo "::error::Manca il secret DRIVENOW_ADMIN_TOKEN (almeno 16 caratteri): senza, chiunque cambierebbe la simulazione"; exit 1; }
+          case "$DRIVENOW_ADMIN_TOKEN" in *[!A-Za-z0-9_-]*) echo "::error::DRIVENOW_ADMIN_TOKEN: solo lettere, cifre, - e _"; exit 1;; esac
+          umask 077
+          printf 'DRIVENOW_ADMIN_TOKEN=%s\n' "$DRIVENOW_ADMIN_TOKEN" > deploy/.env
       - name: Chiave SSH
         env:
           VM_SSH_KEY: ${{ secrets.VM_SSH_KEY }}
@@ -57,7 +67,7 @@ jobs:
           # la chiave passa dal cancello della VM (repo GateVM): risponde solo «check» e «deploy» di questo progetto
           out="$(ssh -i ~/.ssh/id_vm -o BatchMode=yes -o ConnectTimeout=20 "$VM_USER@$VM_HOST" check 2>&1)" || true
           if [ "$out" != "cancello: $APP" ]; then
-            echo "::error::La chiave di deploy non è autorizzata per $APP sulla VM (risposta: $out). Dal PC: Get-Content \"\$HOME\.ssh\drivenow_deploy.pub\" | ssh oracle \"sudo deploy-gate-add-key $APP\""
+            echo "::error::La chiave di deploy non è autorizzata per $APP sulla VM (risposta: $out). Dal PC: Get-Content \"\$HOME\.ssh\drivenow_deploy.pub\" | ssh -i \"\$HOME\.ssh\oracle-vm.key\" ubuntu@<IP della VM> \"sudo deploy-gate-add-key $APP\""
             exit 1
           fi
       - name: Copia sulla VM e avvia
@@ -71,7 +81,8 @@ jobs:
         run: |
           echo "::add-mask::${VM_HOST//./-}"
           for i in $(seq 1 20); do
-            if body="$(curl -fsS "https://$API_HOST/api/fleet")" && curl -fsS -o /dev/null "https://$API_HOST/"; then
+            if body="$(curl -fsS "https://$API_HOST/api/fleet")" && curl -fsS -o /dev/null "https://$API_HOST/" \
+               && [ "$(curl -fsS "https://$API_HOST/api/admin")" = '{"locked": true}' ]; then
               echo "$body"
               # il riepilogo non scrive l'indirizzo: contiene l'IP della VM
               printf 'Demo sulla VM: risponde.\n\n```\n%s\n```\n' "$body" >> "$GITHUB_STEP_SUMMARY"
@@ -79,5 +90,5 @@ jobs:
             fi
             sleep 6
           done
-          echo "::error::La demo non risponde su https://$API_HOST/api/fleet"
+          echo "::error::La demo non risponde su https://$API_HOST/api/fleet o i cursori non sono bloccati (/api/admin)"
           exit 1

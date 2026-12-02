@@ -10,6 +10,8 @@ services:
     image: drivenow-server
     container_name: drivenow
     restart: unless-stopped
+    # DRIVENOW_ADMIN_TOKEN: solo chi lo ha cambia velocità, auto e traffico; lo scrive il workflow «Deploy backend»
+    env_file: .env
     # PID 1 è Python, che non gestisce SIGTERM: con init il container si ferma subito
     init: true
     mem_limit: 256m
