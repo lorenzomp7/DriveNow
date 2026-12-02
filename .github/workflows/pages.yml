@@ -1,0 +1,56 @@
+# Pubblica la pagina di DriveNow (web/) su GitHub Pages: https://lorenzomp7.github.io/DriveNow/.
+# La pagina prende mappa, simulazione dal vivo e codice dell'amministratore dalla demo sulla VM
+# (workflow «Deploy backend»): config.js punta a drivenow.<IP della VM con i trattini>.sslip.io, costruito
+# dal secret VM_HOST (secret e non variabile: GitHub lo nasconde nei log; mai scritto nella repo).
+# Il server sulla VM accetta le richieste di https://lorenzomp7.github.io (DRIVENOW_ALLOWED_ORIGINS in
+# deploy/compose.yml).
+name: GitHub Pages
+
+on:
+  push:
+    branches: [main]
+    paths: [web/**, .github/workflows/pages.yml]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    env:
+      VM_HOST: ${{ secrets.VM_HOST }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Sito
+        run: |
+          [ -n "$VM_HOST" ] || { echo "::error::Manca il secret VM_HOST (IP della VM): senza, la pagina non trova la simulazione"; exit 1; }
+          echo "::add-mask::${VM_HOST//./-}"
+          mkdir _site
+          cp web/index.html web/app.js web/style.css _site/
+          printf '// Scritto dal workflow pages.yml: indirizzo della demo sulla VM.\nwindow.DRIVENOW_API = "https://drivenow.%s.sslip.io";\n' "${VM_HOST//./-}" > _site/config.js
+          # niente cache vecchie dopo un aggiornamento della pagina
+          v="${GITHUB_SHA::12}"
+          sed -i "s#src=\"config.js\"#src=\"config.js?v=$v\"#; s#src=\"app.js\"#src=\"app.js?v=$v\"#; s#href=\"style.css\"#href=\"style.css?v=$v\"#" _site/index.html
+          grep -q "config.js?v=$v" _site/index.html && grep -q "app.js?v=$v" _site/index.html
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: _site
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/configure-pages@v5
+      - id: deployment
+        uses: actions/deploy-pages@v4

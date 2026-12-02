@@ -18,6 +18,8 @@ Endpoints:
   POST /api/settings  {"speed": 2, "penetration": 0.5, "demand": 300}; with the environment variable
                       DRIVENOW_ADMIN_TOKEN set (the public demo on the VM) only requests with the
                       header X-Admin-Token equal to it change them, the others get 401
+The page can also be served from another site (GitHub Pages): DRIVENOW_ALLOWED_ORIGINS lists the
+origins, comma separated, allowed to read the API and the stream and to send the settings (CORS).
   POST /api/report    {"car": "pseudonym", "edge": "...", "pos": 12.5, "v": 8.3}: a phone's
                       position into the fleet database (fleet.py); GET /api/fleet counts it
 """
@@ -141,20 +143,40 @@ class Runner:
                 w.cfg.demand = min(max(float(settings["demand"]), 0.0), 900.0)
 
 
-def make_handler(runner: Runner, admin_token: Optional[str] = None):
-    """``admin_token``: if set, only requests carrying it in X-Admin-Token change the settings."""
+def make_handler(runner: Runner, admin_token: Optional[str] = None, allowed_origins=()):
+    """``admin_token``: if set, only requests carrying it in X-Admin-Token change the settings.
+    ``allowed_origins``: other sites (e.g. https://lorenzomp7.github.io) whose pages may use the API."""
+    origins = tuple(allowed_origins)
 
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, fmt, *args):  # quiet
             pass
+
+        def _cors(self) -> None:
+            self.send_header("Vary", "Origin")
+            origin = self.headers.get("Origin")
+            if origin and origin in origins:
+                self.send_header("Access-Control-Allow-Origin", origin)
 
         def _send(self, code: int, body: bytes, ctype: str) -> None:
             self.send_response(code)
             self.send_header("Content-Type", ctype)
             self.send_header("Content-Length", str(len(body)))
             self.send_header("Cache-Control", "no-store")
+            self._cors()
             self.end_headers()
             self.wfile.write(body)
+
+        def do_OPTIONS(self) -> None:
+            # preflight of a page on another allowed site: the administrator's code is a custom header
+            self.send_response(204)
+            self._cors()
+            if self.headers.get("Origin") in origins:
+                self.send_header("Access-Control-Allow-Methods", "GET, POST")
+                self.send_header("Access-Control-Allow-Headers", "Content-Type, X-Admin-Token")
+                self.send_header("Access-Control-Max-Age", "600")
+            self.send_header("Content-Length", "0")
+            self.end_headers()
 
         def do_GET(self) -> None:
             path = self.path.split("?", 1)[0]
@@ -216,6 +238,7 @@ def make_handler(runner: Runner, admin_token: Optional[str] = None):
             self.send_response(200)
             self.send_header("Content-Type", "text/event-stream")
             self.send_header("Cache-Control", "no-store")
+            self._cors()
             self.end_headers()
             seen = -1
             sent_field = None
@@ -234,6 +257,7 @@ def make_handler(runner: Runner, admin_token: Optional[str] = None):
                 return
 
     Handler.admin_token = admin_token
+    Handler.allowed_origins = origins
     return Handler
 
 
@@ -299,7 +323,9 @@ def main(argv=None) -> None:
                     factory=factory if args.restart_every > 0 else None)
     runner.start()
     admin_token = os.environ.get("DRIVENOW_ADMIN_TOKEN", "").strip() or None
-    server = ThreadingHTTPServer((args.host, args.port), make_handler(runner, admin_token=admin_token))
+    allowed = tuple(o.strip().rstrip("/") for o in os.environ.get("DRIVENOW_ALLOWED_ORIGINS", "").split(",") if o.strip())
+    server = ThreadingHTTPServer((args.host, args.port),
+                                 make_handler(runner, admin_token=admin_token, allowed_origins=allowed))
     lock = "  settings: administrator only" if admin_token else ""
     print(f"DriveNow: http://{args.host}:{args.port}  ({runner.world.net.name}){lock}")
     try:

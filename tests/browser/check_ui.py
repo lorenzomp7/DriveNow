@@ -171,7 +171,66 @@ def check_admin_lock():
         server.server_close()
 
 
+def check_github_pages():
+    """The page on another site (GitHub Pages) with config.js pointing at the server: map, stream and
+    administrator's code across origins (CORS)."""
+    import functools
+    import shutil
+    import tempfile
+    from http.server import SimpleHTTPRequestHandler
+
+    token = 'codice-di-prova-123456'
+    site = tempfile.mkdtemp(prefix='drivenow-pages-')
+    for f in ('index.html', 'app.js', 'style.css'):
+        shutil.copy(Path(__file__).resolve().parents[2] / 'web' / f, site)
+    pages = ThreadingHTTPServer(('127.0.0.1', 0), functools.partial(SimpleHTTPRequestHandler, directory=site))
+    pages.daemon_threads = True
+    threading.Thread(target=pages.serve_forever, daemon=True).start()
+    origin = f'http://127.0.0.1:{pages.server_port}'
+    runner = Runner(Simulation(demo_city(), SimConfig(seed=1)), speed=1)
+    api = ThreadingHTTPServer(('127.0.0.1', 0), make_handler(runner, admin_token=token, allowed_origins=[origin]))
+    api.daemon_threads = True
+    runner.start()
+    threading.Thread(target=api.serve_forever, daemon=True).start()
+    Path(site, 'config.js').write_text(f'window.DRIVENOW_API = "http://127.0.0.1:{api.server_port}/";\n')
+    errors = []
+    try:
+        with sync_playwright() as p:
+            browser = p.chromium.launch(executable_path=os.environ.get("DRIVENOW_CHROMIUM"))
+            try:
+                for width, height in [(1440, 900), (390, 844)]:
+                    page = browser.new_page(viewport={'width': width, 'height': height})
+                    page.on('pageerror', lambda error: errors.append(str(error)))
+                    page.on('console', lambda m: m.type == 'error' and errors.append(m.text))
+                    page.goto(origin + '/index.html', wait_until='domcontentloaded')
+                    expect(page.locator('#net-name')).not_to_have_text('…')
+                    expect(page.locator('#live')).to_have_class(re.compile(r'\bon\b'))
+                    expect(page.locator('#clock')).not_to_have_text('00:00', timeout=15000)
+                    expect(page.locator('[data-speed="5"]')).to_be_disabled()
+                    page.locator('#admin-token').fill(token)
+                    page.locator('#admin-form button').click()
+                    expect(page.locator('[data-speed="5"]')).to_be_enabled()
+                    with page.expect_response(lambda r: '/api/settings' in r.url and r.request.post_data_json == {'speed': 5}) as response:
+                        page.locator('[data-speed="5"]').click()
+                    assert response.value.status == 204 and runner.speed == 5
+                    page.locator('#admin-out').click()
+                    runner.apply({'speed': 1})
+                    assert not errors, errors
+                    page.close()
+                    print(f'PASS: page on another site (GitHub Pages) uses the server ({width}x{height})')
+            finally:
+                browser.close()
+    finally:
+        runner._stop = True
+        api.shutdown()
+        api.server_close()
+        pages.shutdown()
+        pages.server_close()
+        shutil.rmtree(site, ignore_errors=True)
+
+
 if __name__ == '__main__':
     main()
     check_autopilot()
     check_admin_lock()
+    check_github_pages()

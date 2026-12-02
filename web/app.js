@@ -8,6 +8,9 @@ const C = {
 };
 const KIND = ["free", "go", "slow", "stop", "cap"];
 const $ = (id) => document.getElementById(id);
+// Where the server is: empty when the server serves this page, the VM's address on GitHub Pages
+// (config.js, written by the Pages workflow from the secret VM_HOST).
+const API = String(window.DRIVENOW_API || "").replace(/\/+$/, "");
 
 let NET = null;
 const edges = new Map();
@@ -146,7 +149,7 @@ const canEdit = () => !admin.locked || admin.token !== null;
 function settingsRequest(body, token) {
   const headers = { "Content-Type": "application/json" };
   if (token) headers["X-Admin-Token"] = token;
-  return fetch("/api/settings", { method: "POST", headers, body });
+  return fetch(API + "/api/settings", { method: "POST", headers, body });
 }
 function syncAdmin() {
   const edit = canEdit();
@@ -167,7 +170,7 @@ async function tokenWorks(token) {
   try { return (await settingsRequest("{}", token)).status === 204; } catch (e) { return false; }
 }
 async function initAdmin() {
-  try { admin.locked = (await (await fetch("/api/admin")).json()).locked === true; } catch (e) { admin.locked = false; }
+  try { admin.locked = (await (await fetch(API + "/api/admin")).json()).locked === true; } catch (e) { admin.locked = false; }
   let saved = null;
   try { saved = localStorage.getItem(ADMIN_KEY); } catch (e) { /* storage off */ }
   if (admin.locked && saved && await tokenWorks(saved)) admin.token = saved;
@@ -611,8 +614,8 @@ function showFrame(f) {
 // Live: frames from the Python server.
 async function startLive() {
   await initAdmin();
-  loadNetwork(await (await fetch("/api/network")).json());
-  const es = new EventSource("/api/stream");
+  loadNetwork(await (await fetch(API + "/api/network")).json());
+  const es = new EventSource(API + "/api/stream");
   es.onopen = () => $("live").classList.add("on");
   es.onerror = () => $("live").classList.remove("on");
   es.addEventListener("frame", (ev) => showFrame(JSON.parse(ev.data)));

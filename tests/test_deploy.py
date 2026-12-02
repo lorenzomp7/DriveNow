@@ -113,3 +113,18 @@ def test_compose_e_workflow_per_il_cancello():
     assert "DRIVENOW_ADMIN_TOKEN: ${{ secrets.DRIVENOW_ADMIN_TOKEN }}" in WORKFLOW
     assert "> deploy/.env" in WORKFLOW and '/api/admin' in WORKFLOW
     assert "VM_HOST: ${{ secrets.VM_HOST }}" in WORKFLOW
+
+
+def test_pagina_su_github_pages():
+    pages = (ROOT / ".github" / "workflows" / "pages.yml").read_text(encoding="utf-8")
+    # ogni file della pagina va sul sito; config.js lo scrive il workflow con l'indirizzo della VM
+    for f in sorted(p.name for p in (ROOT / "web").iterdir() if p.is_file() and p.name != "config.js"):
+        assert f"web/{f}" in pages, f
+    assert "window.DRIVENOW_API" in pages and "drivenow.%s.sslip.io" in pages
+    assert "VM_HOST: ${{ secrets.VM_HOST }}" in pages
+    index = (ROOT / "web" / "index.html").read_text(encoding="utf-8")
+    assert index.index('src="config.js"') < index.index('src="app.js"')
+    # il server sulla VM accetta la pagina di GitHub Pages
+    assert re.search(r"^\s+DRIVENOW_ALLOWED_ORIGINS: https://lorenzomp7\.github\.io$", COMPOSE, re.M)
+    # in locale config.js è vuoto: la pagina usa il server che la serve
+    assert 'window.DRIVENOW_API = "";' in (ROOT / "web" / "config.js").read_text(encoding="utf-8")

@@ -193,3 +193,71 @@ def test_main_restart_every_builds_the_same_world_again(monkeypatch):
     assert again.cfg.penetration == 0.7 and again is not r.world
     server_mod.main([])
     assert runners[-1].factory is None
+
+
+def _cors_server(origins):
+    sim = Simulation(demo_city(), SimConfig(seed=2))
+    runner = Runner(sim, speed=1)
+    runner.start()
+    srv = ThreadingHTTPServer(("127.0.0.1", 0), make_handler(runner, admin_token="codice-di-prova-123456",
+                                                             allowed_origins=origins))
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    return runner, srv, f"http://127.0.0.1:{srv.server_address[1]}"
+
+
+def test_page_on_github_pages_reaches_the_server():
+    pages = "https://lorenzomp7.github.io"
+    runner, srv, base = _cors_server([pages])
+    try:
+        for path in ("/api/network", "/api/admin", "/api/fleet"):
+            r = urllib.request.urlopen(urllib.request.Request(base + path, headers={"Origin": pages}))
+            assert r.headers["Access-Control-Allow-Origin"] == pages and "Origin" in r.headers["Vary"]
+        # the stream too (EventSource from another origin)
+        time.sleep(0.5)
+        r = urllib.request.urlopen(urllib.request.Request(base + "/api/stream", headers={"Origin": pages}), timeout=5)
+        assert r.headers["Access-Control-Allow-Origin"] == pages
+        r.close()
+        # the administrator's code travels in a header: the browser asks first (preflight)
+        pre = urllib.request.Request(base + "/api/settings", method="OPTIONS", headers={
+            "Origin": pages, "Access-Control-Request-Method": "POST",
+            "Access-Control-Request-Headers": "content-type,x-admin-token"})
+        r = urllib.request.urlopen(pre)
+        assert r.status == 204 and r.headers["Access-Control-Allow-Origin"] == pages
+        assert "POST" in r.headers["Access-Control-Allow-Methods"]
+        assert "X-Admin-Token" in r.headers["Access-Control-Allow-Headers"]
+        req = urllib.request.Request(base + "/api/settings", data=b'{"speed": 3}', method="POST", headers={
+            "Origin": pages, "Content-Type": "application/json", "X-Admin-Token": "codice-di-prova-123456"})
+        r = urllib.request.urlopen(req)
+        assert r.status == 204 and r.headers["Access-Control-Allow-Origin"] == pages and runner.speed == 3
+        # other sites get no permission
+        r = urllib.request.urlopen(urllib.request.Request(base + "/api/admin", headers={"Origin": "https://evil.example"}))
+        assert r.headers["Access-Control-Allow-Origin"] is None
+        pre.headers["Origin"] = "https://evil.example"
+        pre = urllib.request.Request(base + "/api/settings", method="OPTIONS", headers={
+            "Origin": "https://evil.example", "Access-Control-Request-Method": "POST"})
+        r = urllib.request.urlopen(pre)
+        assert r.headers["Access-Control-Allow-Origin"] is None
+    finally:
+        runner._stop = True
+        srv.shutdown()
+
+
+def test_main_reads_the_allowed_origins(monkeypatch):
+    import drivenow.server as server_mod
+    seen = {}
+
+    class FakeServer:
+        def __init__(self, addr, handler):
+            seen["handler"] = handler
+
+        def serve_forever(self):
+            pass
+
+    monkeypatch.setattr(server_mod, "ThreadingHTTPServer", FakeServer)
+    monkeypatch.setattr(server_mod.Runner, "start", lambda self: None)
+    monkeypatch.setenv("DRIVENOW_ALLOWED_ORIGINS", "https://lorenzomp7.github.io/, http://localhost:8080")
+    server_mod.main([])
+    assert seen["handler"].allowed_origins == ("https://lorenzomp7.github.io", "http://localhost:8080")
+    monkeypatch.delenv("DRIVENOW_ALLOWED_ORIGINS")
+    server_mod.main([])
+    assert seen["handler"].allowed_origins == ()

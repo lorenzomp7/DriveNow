@@ -12,6 +12,9 @@ services:
     restart: unless-stopped
     # DRIVENOW_ADMIN_TOKEN: solo chi lo ha cambia velocità, auto e traffico; lo scrive il workflow «Deploy backend»
     env_file: .env
+    environment:
+      # la pagina su GitHub Pages (workflow pages.yml) legge l'API e la diretta da qui
+      DRIVENOW_ALLOWED_ORIGINS: https://lorenzomp7.github.io
     # PID 1 è Python, che non gestisce SIGTERM: con init il container si ferma subito
     init: true
     # Python e SUMO: circa 160 MB nell'ora più piena (misurato)
