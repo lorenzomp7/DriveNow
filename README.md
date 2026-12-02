@@ -1,5 +1,7 @@
 # DriveNow
 
+**Prova la demo dal vivo: <https://lorenzomp7.github.io/DriveNow/>** (Amburgo, Willy-Brandt-Straße).
+
 **La velocità giusta per non frenare.** DriveNow calcola, in tempo reale, per
 ogni tratto di strada e per ogni auto, la fascia di velocità (minima e
 massima) con cui si arriva al prossimo semaforo **quando è verde**, senza
