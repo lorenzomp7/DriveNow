@@ -1,4 +1,4 @@
-# Demo di DriveNow sulla VM Oracle, separata da ogni altro progetto: container e indirizzo propri
+# Demo di DriveNow sulla VM Oracle (Amburgo dal vivo con SUMO), separata da ogni altro progetto: container e indirizzo propri
 # (drivenow.<IP con i trattini>.sslip.io). Il Caddy della VM la raggiunge per nome sulla rete Docker
 # "web" (bootstrap.sh di GateVM; deploy con il cancello di GateVM, progetto «drivenow»).
 # Lo stato (simulazione, flotta) resta in memoria: niente volumi.
@@ -14,8 +14,9 @@ services:
     env_file: .env
     # PID 1 è Python, che non gestisce SIGTERM: con init il container si ferma subito
     init: true
-    mem_limit: 256m
-    # la simulazione gira di continuo: al più una CPU della VM, il resto agli altri progetti
+    # Python e SUMO: circa 160 MB nell'ora più piena (misurato)
+    mem_limit: 512m
+    # la simulazione gira di continuo (circa un terzo di CPU nell'ora più piena): al più una CPU della VM, il resto agli altri progetti
     cpus: 1
     networks: [web]
 networks:

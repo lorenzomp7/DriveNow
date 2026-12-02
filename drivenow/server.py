@@ -29,6 +29,7 @@ import hmac
 import json
 import math
 import os
+import shutil
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -44,9 +45,15 @@ WEB_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__)
 class Runner:
     """Advances a world in (scaled) real time on a background thread."""
 
-    def __init__(self, world, speed: float = 1.0) -> None:
+    def __init__(self, world, speed: float = 1.0, restart_every: float = 0.0, factory=None) -> None:
+        """``restart_every`` > 0 with ``factory(penetration)``: when the world's clock reaches it, the
+        world is closed and a new one starts from the beginning with the same settings (a recorded
+        scenario such as Hamburg covers one hour only)."""
         self.world = world
         self.speed = speed
+        self.restart_every = restart_every
+        self.factory = factory
+        self.restarts = 0
         self.lock = threading.Lock()
         self.frame: Optional[str] = None
         self.field: Optional[str] = None
@@ -89,7 +96,27 @@ class Runner:
                     self.version += 1
             if budget > dt * 400:  # fell far behind: do not try to catch up
                 budget = 0.0
+            if self.factory is not None and self.restart_every > 0 and self.world.t >= self.restart_every:
+                self._restart()
+                last = time.monotonic()
+                budget = 0.0
+                dt = getattr(self.world, "dt", None) or self.world.cfg.dt
             time.sleep(0.01)
+
+    def _restart(self) -> None:
+        # The old world is closed first: a SUMO world keeps its TraCI label, the new one reuses it.
+        with self.lock:
+            old, penetration = self.world, self._penetration()
+        close = getattr(old, "close", None)
+        if close is not None:
+            close()
+        tmp = getattr(old, "_tmp", None)
+        if tmp:
+            shutil.rmtree(tmp, ignore_errors=True)
+        new = self.factory(penetration)
+        with self.lock:
+            self.world = new
+            self.restarts += 1
 
     def _penetration(self) -> float:
         w = self.world
@@ -239,6 +266,9 @@ def main(argv=None) -> None:
     ap.add_argument("--forecast", choices=["predict", "oracle"], default="predict",
                     help="with --hamburg: forecast the lights from the past, or use the recorded future")
     ap.add_argument("--gui", action="store_true", help="with --sumo, open sumo-gui as well")
+    ap.add_argument("--restart-every", type=float, default=0.0, metavar="SECONDS",
+                    help="start the scenario again from the beginning when its clock reaches SECONDS "
+                         "(--hamburg covers one recorded hour: 3600), keeping speed and share of DriveNow cars")
     ap.add_argument("--port", type=int, default=8000)
     ap.add_argument("--host", default="127.0.0.1")
     ap.add_argument("--speed", type=float, default=1.0, help="simulation speed, 1 = real time")
@@ -260,7 +290,13 @@ def main(argv=None) -> None:
                     help="built-in simulation: N people an hour at each zebra crossing (one mid-street)")
     args = ap.parse_args(argv)
 
-    runner = Runner(build_world(args), speed=args.speed)
+    def factory(penetration: float):
+        again = argparse.Namespace(**vars(args))
+        again.penetration = penetration
+        return build_world(again)
+
+    runner = Runner(build_world(args), speed=args.speed, restart_every=args.restart_every,
+                    factory=factory if args.restart_every > 0 else None)
     runner.start()
     admin_token = os.environ.get("DRIVENOW_ADMIN_TOKEN", "").strip() or None
     server = ThreadingHTTPServer((args.host, args.port), make_handler(runner, admin_token=admin_token))

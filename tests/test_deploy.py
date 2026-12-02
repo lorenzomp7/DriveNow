@@ -1,8 +1,11 @@
 """Deploy della demo sulla VM (deploy/, workflow «Deploy backend», cancello di GateVM).
 
-Il comando del container gira davvero, solo con i file che il Dockerfile copia, e risponde sugli
-indirizzi che controllano il deploy e il controllo di salute dell'immagine.
+Il comando del container gira davvero, solo con i file che il Dockerfile copia in /app, e risponde
+sugli indirizzi che controllano il deploy e il controllo di salute dell'immagine. Serve SUMO
+(deploy/requirements.txt, installato anche dal workflow prima dei test): senza, la parte dal vivo
+si salta.
 """
+import importlib.util
 import json
 import os
 import re
@@ -11,6 +14,8 @@ import socket
 import subprocess
 import sys
 import time
+
+import pytest
 import urllib.error
 import urllib.request
 from pathlib import Path
@@ -22,7 +27,8 @@ WORKFLOW = (ROOT / ".github" / "workflows" / "deploy-backend.yml").read_text(enc
 
 
 def _copied():
-    return [m.group(1) for m in re.finditer(r"^COPY\s+(\S+)\s+\S+$", DOCKERFILE, re.M)]
+    """What the Dockerfile copies into the app folder (not the requirements, read only to install)."""
+    return [m.group(1) for m in re.finditer(r"^COPY\s+(\S+)\s+\./\S*$", DOCKERFILE, re.M)]
 
 
 def _cmd():
@@ -35,12 +41,26 @@ def _free_port():
         return s.getsockname()[1]
 
 
+def test_comando_del_container():
+    cmd = _cmd()
+    assert cmd[:3] == ["python", "-m", "drivenow.server"]
+    assert cmd[cmd.index("--host") + 1] == "0.0.0.0" and cmd[cmd.index("--port") + 1] == "8000"
+    # Amburgo: un'ora registrata, poi si riparte da capo; i dati dello scenario sono fra quelli copiati
+    scenario = cmd[cmd.index("--hamburg") + 1]
+    assert cmd[cmd.index("--restart-every") + 1] == "3600"
+    assert f"data/hamburg/{scenario}" in _copied()
+    assert (ROOT / "data" / "hamburg" / scenario / "scenario.json").is_file()
+    pins = (ROOT / "deploy" / "requirements.txt").read_text(encoding="utf-8")
+    for pkg in ("eclipse-sumo", "traci", "sumolib"):
+        assert re.search(rf"^{pkg}==\d", pins, re.M), pkg
+
+
+@pytest.mark.skipif(importlib.util.find_spec("sumo") is None or importlib.util.find_spec("traci") is None,
+                    reason="SUMO non installato (pip install -r deploy/requirements.txt)")
 def test_comando_del_container_con_i_soli_file_copiati(tmp_path):
     for src in _copied():
         shutil.copytree(ROOT / src, tmp_path / src, ignore=shutil.ignore_patterns("__pycache__"))
     cmd = _cmd()
-    assert cmd[:3] == ["python", "-m", "drivenow.server"]
-    assert cmd[cmd.index("--host") + 1] == "0.0.0.0" and cmd[cmd.index("--port") + 1] == "8000"
     port = _free_port()
     cmd[cmd.index("--port") + 1] = str(port)
     env = {**os.environ, "DRIVENOW_ADMIN_TOKEN": "codice-di-prova-123456"}
@@ -48,7 +68,7 @@ def test_comando_del_container_con_i_soli_file_copiati(tmp_path):
                             stderr=subprocess.PIPE, env=env)
     base = f"http://127.0.0.1:{port}"
     try:
-        deadline = time.time() + 20
+        deadline = time.time() + 60
         while True:
             try:
                 fleet = json.load(urllib.request.urlopen(base + "/api/fleet", timeout=2))
@@ -58,6 +78,7 @@ def test_comando_del_container_con_i_soli_file_copiati(tmp_path):
                 assert time.time() < deadline, "il server non risponde"
                 time.sleep(0.2)
         assert set(fleet) == {"cars", "edges"}
+        assert "Willy-Brandt" in json.load(urllib.request.urlopen(base + "/api/network", timeout=10))["name"]
         assert "DriveNow" in urllib.request.urlopen(base + "/", timeout=5).read().decode()
         # il controllo del workflow si aspetta esattamente questa risposta
         assert urllib.request.urlopen(base + "/api/admin", timeout=5).read() == b'{"locked": true}'
@@ -70,7 +91,7 @@ def test_comando_del_container_con_i_soli_file_copiati(tmp_path):
         assert "/api/fleet" in DOCKERFILE.split("HEALTHCHECK", 1)[1]
     finally:
         proc.terminate()
-        proc.wait(timeout=10)
+        proc.wait(timeout=20)
 
 
 def test_compose_e_workflow_per_il_cancello():
@@ -82,6 +103,7 @@ def test_compose_e_workflow_per_il_cancello():
     assert "EXPOSE 8000" in DOCKERFILE
     # il pacchetto per la VM contiene tutto quello che il Dockerfile copia, e il deploy parte quando cambia
     tar = re.search(r"tar -czf \S+ (?:--exclude=\S+ )*(.+)$", WORKFLOW, re.M).group(1).split()
+    assert "deploy" in tar and "-r deploy/requirements.txt" in WORKFLOW
     for src in [*_copied(), "deploy"]:
         assert src in tar
         assert f"{src}/**" in WORKFLOW

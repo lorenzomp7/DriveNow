@@ -137,10 +137,59 @@ def test_main_reads_the_token_from_the_environment(monkeypatch):
             pass
 
     monkeypatch.setattr(server_mod, "ThreadingHTTPServer", FakeServer)
-    monkeypatch.setattr(server_mod.Runner, "start", lambda self: None)
+    runners = []
+    monkeypatch.setattr(server_mod.Runner, "start", lambda self: runners.append(self))
     monkeypatch.setenv("DRIVENOW_ADMIN_TOKEN", "  dal-ambiente-123456  ")
     server_mod.main([])
     assert seen["handler"].admin_token == "dal-ambiente-123456"
     monkeypatch.setenv("DRIVENOW_ADMIN_TOKEN", "")
     server_mod.main([])
     assert seen["handler"].admin_token is None
+
+
+def test_runner_restarts_a_scenario_that_ends():
+    # a recorded scenario (Hamburg: one hour) starts again from the beginning, keeping the settings
+    made, closed = [], []
+
+    def factory(penetration):
+        sim = Simulation(demo_city(), SimConfig(seed=2, penetration=penetration))
+        sim.close = lambda: closed.append(sim)
+        made.append(sim)
+        return sim
+
+    runner = Runner(factory(0.5), speed=50, restart_every=3.0, factory=factory)
+    runner.apply({"penetration": 0.8})
+    first = runner.world
+    runner.start()
+    try:
+        deadline = time.time() + 10
+        while len(made) < 2 and time.time() < deadline:
+            time.sleep(0.05)
+    finally:
+        runner._stop = True
+    time.sleep(0.1)
+    assert len(made) >= 2 and closed[0] is first
+    assert made[1].cfg.penetration == 0.8 and runner.speed == 50
+    assert runner.world is not first and runner.restarts >= 1
+
+
+def test_main_restart_every_builds_the_same_world_again(monkeypatch):
+    import drivenow.server as server_mod
+    runners = []
+
+    class FakeServer:
+        def __init__(self, addr, handler):
+            pass
+
+        def serve_forever(self):
+            pass
+
+    monkeypatch.setattr(server_mod, "ThreadingHTTPServer", FakeServer)
+    monkeypatch.setattr(server_mod.Runner, "start", lambda self: runners.append(self))
+    server_mod.main(["--restart-every", "3600", "--penetration", "0.3"])
+    r = runners[-1]
+    assert r.restart_every == 3600 and r.factory is not None
+    again = r.factory(0.7)
+    assert again.cfg.penetration == 0.7 and again is not r.world
+    server_mod.main([])
+    assert runners[-1].factory is None

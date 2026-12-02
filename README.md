@@ -47,8 +47,11 @@ Clic su un'auto per seguirla, rotella per lo zoom, trascina per spostarti.
 
 ### Online sulla VM
 
-La stessa demo (pagina e API insieme, città demo) gira sulla VM Oracle Cloud in comune con gli altri progetti,
-all'indirizzo `https://drivenow.<IP della VM con i trattini>.sslip.io`. L'IP non è scritto nella repo, che è
+La demo (pagina e API insieme) gira sulla VM Oracle Cloud in comune con gli altri progetti con Amburgo,
+Willy-Brandt-Straße dal vivo: mappa e semafori veri dell'ora registrata del 14/09/2023 (vedi «Dati reali:
+Amburgo»), simulata con SUMO (`--hamburg willy-brandt`) e ripartita da capo ogni ora (`--restart-every 3600`),
+con la stessa velocità e quota di auto DriveNow. Ogni ora riparte con le strade vuote e il traffico si riempie
+nei primi minuti. Indirizzo: `https://drivenow.<IP della VM con i trattini>.sslip.io`. L'IP non è scritto nella repo, che è
 pubblica: sta solo nel secret `VM_HOST` (lo controlla `tests/test_vm_host.py`).
 
 | Dove | Nome | Contenuto |
@@ -57,8 +60,9 @@ pubblica: sta solo nel secret `VM_HOST` (lo controlla `tests/test_vm_host.py`).
 | Secret | `VM_SSH_KEY` | chiave privata di deploy di DriveNow (`drivenow_deploy`) |
 | Secret | `DRIVENOW_ADMIN_TOKEN` | codice dell'amministratore (almeno 16 caratteri: lettere, cifre, `-`, `_`) |
 
-- `deploy/Dockerfile` e `deploy/compose.yml`: container `drivenow` (porta 8000) sulla rete `web` della VM, al più
-  256 MB e una CPU; nessun volume, lo stato resta in memoria.
+- `deploy/Dockerfile` e `deploy/compose.yml`: container `drivenow` (porta 8000) con SUMO (`deploy/requirements.txt`)
+  sulla rete `web` della VM, al più 512 MB e una CPU (misurati: circa 160 MB e un terzo di CPU nell'ora più piena);
+  nessun volume, lo stato resta in memoria.
 - `.github/workflows/deploy-backend.yml`: a ogni push su `main` che tocca `drivenow/`, `web/` o `deploy/` (o a mano
   da Actions) esegue i test, manda il pacchetto al cancello della VM ([GateVM](https://github.com/lorenzomp7/GateVM),
   progetto `drivenow`) e controlla `/api/fleet` e la pagina.

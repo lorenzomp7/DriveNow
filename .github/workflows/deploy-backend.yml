@@ -1,4 +1,5 @@
-# Pubblica la demo di DriveNow (python -m drivenow.server: pagina e API insieme) sulla VM Oracle,
+# Pubblica la demo di DriveNow (python -m drivenow.server --hamburg willy-brandt: pagina e API insieme,
+# Amburgo dal vivo con SUMO) sulla VM Oracle,
 # separata dagli altri progetti della stessa VM: container «drivenow», cartella /opt/apps/drivenow e
 # indirizzo proprio drivenow.<IP con i trattini>.sslip.io. Parte a ogni push su main che tocca il
 # server, la pagina o deploy/, oppure a mano da Actions (anche da main_claude).
@@ -14,7 +15,7 @@ name: Deploy backend
 on:
   push:
     branches: [main]
-    paths: [drivenow/**, web/**, deploy/**, .github/workflows/deploy-backend.yml]
+    paths: [drivenow/**, web/**, deploy/**, data/hamburg/willy-brandt/**, .github/workflows/deploy-backend.yml]
   workflow_dispatch:
 
 permissions:
@@ -39,7 +40,8 @@ jobs:
           python-version: '3.12'
       - name: Test
         run: |
-          python -m pip install --quiet pytest
+          # SUMO come nel container: il test del deploy avvia Amburgo dal vivo
+          python -m pip install --quiet pytest -r deploy/requirements.txt
           python -m pytest -q
       - name: Codice amministratore
         env:
@@ -75,7 +77,7 @@ jobs:
           echo "::add-mask::${VM_HOST//./-}"
           echo "API_HOST=$APP.${VM_HOST//./-}.sslip.io" >> "$GITHUB_ENV"
           # pacchetto su stdin al cancello della VM: estrae, controlla deploy/compose.yml, avvia, aggiorna Caddy
-          tar -czf "$RUNNER_TEMP/pacchetto.tgz" --exclude=__pycache__ drivenow web deploy
+          tar -czf "$RUNNER_TEMP/pacchetto.tgz" --exclude=__pycache__ drivenow web data/hamburg/willy-brandt deploy
           ssh -i "$HOME/.ssh/id_vm" -o BatchMode=yes -o ServerAliveInterval=30 "$VM_USER@$VM_HOST" deploy < "$RUNNER_TEMP/pacchetto.tgz"
       - name: Controllo
         run: |

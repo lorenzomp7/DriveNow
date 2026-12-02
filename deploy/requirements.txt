@@ -1,0 +1,4 @@
+# Simulatore SUMO per la demo di Amburgo sulla VM (stesse versioni di requirements-ppo.txt e requirements-libsignal.txt)
+eclipse-sumo==1.28.0
+traci==1.28.0
+sumolib==1.28.0
