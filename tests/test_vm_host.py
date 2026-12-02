@@ -1,9 +1,9 @@
 """La repo è pubblica: l'IP della VM sta solo nel secret VM_HOST (come in BoatRadar).
 
 Nessun file tracciato da git lo scrive, né come IP (al posto del secret o della variabile) né dentro
-un nome sslip.io; l'unico IP ammesso negli esempi è 130.61.10.20. Vale già adesso, prima del deploy
-sulla VM (Piano DriveNow 66): ogni workflow che userà VM_HOST lo prenderà dal secret e nasconderà nei
-log anche la forma con i trattini.
+un nome sslip.io; l'unico IP ammesso negli esempi è 130.61.10.20. Vale anche per il deploy sulla VM
+(workflow «Deploy backend»): ogni workflow che usa VM_HOST lo prende dal secret e nasconde nei log
+anche la forma con i trattini.
 """
 import re
 import subprocess

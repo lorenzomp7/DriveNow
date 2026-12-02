@@ -158,8 +158,8 @@ tabella.
 ## Chiavi su Render
 
 Il workflow **Chiavi su Render** (`.github/workflows/chiavi-render.yml`) copia i secret elencati in `CHIAVI` nel
-servizio Render di riserva (Piano DriveNow 66) e, solo se qualcosa è cambiato, avvia un deploy. La VM le riceverà dal
-deploy che ancora non c'è (stesso Piano 66); Render no, perché prende il codice da GitHub senza passare dalle Actions. Serve il secret
+servizio Render di riserva (Piano DriveNow 66) e, solo se qualcosa è cambiato, avvia un deploy. La VM le riceve già dal
+workflow «Deploy backend»; Render no, perché prende il codice da GitHub senza passare dalle Actions. Serve il secret
 `RENDER_API_KEY`. Per ora l'elenco è vuoto e il servizio non c'è: il server pubblico non usa HERE finché DriveNow non
 ha un accesso con account, e `HERE_API_KEY` resta solo per il workflow «HERE Traffic live check».
 

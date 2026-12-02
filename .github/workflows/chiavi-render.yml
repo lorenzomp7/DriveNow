@@ -1,5 +1,5 @@
 # Chiavi su Render: copia i secret di GitHub elencati in CHIAVI nelle variabili d'ambiente del servizio Render di
-# riserva di questo progetto e, se qualcosa è cambiato, avvia un nuovo deploy. La VM Oracle le riceverà dal deploy che ancora non c'è (Piano DriveNow 66); Render prende il codice da
+# riserva di questo progetto e, se qualcosa è cambiato, avvia un nuovo deploy. La VM Oracle le riceve già da «Deploy backend»; Render prende il codice da
 # GitHub senza passare dalle Actions e i secret non li vede: così una chiave si scrive una volta sola, su GitHub.
 #
 # Quando parte: a mano (Actions → «Chiavi su Render» → Run workflow), dopo aver cambiato una chiave su GitHub, e da solo
