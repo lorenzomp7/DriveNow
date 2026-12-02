@@ -64,6 +64,9 @@ class Runner:
         self.static = json.dumps(static_network(world.net))
         # What phones on the road report (the demo's own cars are simulated, not in here).
         self.fleet = FleetDB({e.id: e.length for e in world.net.edges.values()}, ttl=10.0)
+        # The fleet has its own lock: /api/fleet (the health check on Render) and /api/report must not wait
+        # while the simulation holds ``lock`` for up to 200 steps, which on a tenth of a CPU takes seconds.
+        self.fleet_lock = threading.Lock()
 
     def start(self) -> None:
         threading.Thread(target=self._loop, daemon=True).start()
@@ -152,6 +155,14 @@ def make_handler(runner: Runner, admin_token: Optional[str] = None, allowed_orig
         def log_message(self, fmt, *args):  # quiet
             pass
 
+        def handle(self) -> None:
+            # A client that leaves before the answer (a page closed, a health check that gave up) is not
+            # a server error: without this the server printed a «Broken pipe» traceback for each one.
+            try:
+                super().handle()
+            except (BrokenPipeError, ConnectionResetError):
+                self.close_connection = True
+
         def _cors(self) -> None:
             self.send_header("Vary", "Origin")
             origin = self.headers.get("Origin")
@@ -188,9 +199,9 @@ def make_handler(runner: Runner, admin_token: Optional[str] = None, allowed_orig
                 return self._send(200, json.dumps({"locked": admin_token is not None}).encode(),
                                   "application/json")
             if path == "/api/fleet":
-                with runner.lock:
+                with runner.fleet_lock:
                     occ = runner.fleet.occupancy(time.time())
-                body = {"cars": len(runner.fleet.cars), "edges": len(occ)}
+                    body = {"cars": len(runner.fleet.cars), "edges": len(occ)}
                 return self._send(200, json.dumps(body).encode(), "application/json")
             if path == "/":
                 path = "/index.html"
@@ -230,7 +241,7 @@ def make_handler(runner: Runner, admin_token: Optional[str] = None, allowed_orig
             length = runner.fleet.lengths.get(edge)
             if length is None or not (math.isfinite(pos) and math.isfinite(v)) or not 0 <= v < 70:
                 return self._send(400, b"bad report", "text/plain")
-            with runner.lock:
+            with runner.fleet_lock:
                 runner.fleet.report(car, time.time(), edge, min(max(pos, 0.0), length), v)
             self._send(204, b"", "text/plain")
 

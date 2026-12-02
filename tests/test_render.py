@@ -65,3 +65,11 @@ def test_cors_solo_github_pages():
 
 def test_nessun_ip_nel_blueprint():
     assert not re.search(r"\b\d{1,3}(?:[.-]\d{1,3}){3}\b", RENDER)
+
+
+def test_chiavi_vanno_al_servizio_del_blueprint():
+    # id e nome del servizio Render di DriveNow: il workflow controlla che l'id risponda con questo nome
+    sid = re.search(r'RENDER_SERVICE_ID:\s*"([^"]*)"', CHIAVI_WF).group(1)
+    name = re.search(r'RENDER_SERVICE_NAME:\s*"([^"]*)"', CHIAVI_WF).group(1)
+    assert re.fullmatch(r"srv-[a-z0-9]+", sid)
+    assert name == _field("name")

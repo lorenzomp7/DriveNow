@@ -37,9 +37,9 @@ jobs:
     timeout-minutes: 5
     env:
       RENDER_API: https://api.render.com/v1
-      # nessun servizio ancora: id e nome si scrivono qui quando il Blueprint (render.yaml) lo crea
-      RENDER_SERVICE_ID: ""
-      RENDER_SERVICE_NAME: ""
+      # il servizio creato dal Blueprint (render.yaml) il 02/12/2026: il nome deve restare quello di render.yaml
+      RENDER_SERVICE_ID: "srv-dc87ghijnfac73e2e9gg"
+      RENDER_SERVICE_NAME: "DriveNow"
       CHIAVI: "DRIVENOW_ADMIN_TOKEN"
       OBBLIGATORIE: "DRIVENOW_ADMIN_TOKEN"
       EVENTO: ${{ github.event_name }}

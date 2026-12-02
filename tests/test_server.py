@@ -261,3 +261,44 @@ def test_main_reads_the_allowed_origins(monkeypatch):
     monkeypatch.delenv("DRIVENOW_ALLOWED_ORIGINS")
     server_mod.main([])
     assert seen["handler"].allowed_origins == ()
+
+
+def test_fleet_and_reports_do_not_wait_for_the_simulation():
+    # Render's health check calls /api/fleet: with a tenth of a CPU the simulation can hold its lock for
+    # seconds, the check gave up and the server then wrote into a closed connection («Broken pipe»).
+    sim = Simulation(demo_city(), SimConfig(seed=2))
+    runner = Runner(sim, speed=1)
+    srv = ThreadingHTTPServer(("127.0.0.1", 0), make_handler(runner))
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    base = f"http://127.0.0.1:{srv.server_address[1]}"
+    edge = next(iter(sim.net.edges))
+    report = urllib.request.Request(base + "/api/report", method="POST",
+                                    data=json.dumps({"car": "b1", "edge": edge, "pos": 5.0, "v": 6.0}).encode(),
+                                    headers={"Content-Type": "application/json"})
+    try:
+        with runner.lock:  # the simulation is busy stepping
+            assert urllib.request.urlopen(report, timeout=2).status == 204
+            assert json.load(urllib.request.urlopen(base + "/api/fleet", timeout=2)) == {"cars": 1, "edges": 1}
+    finally:
+        srv.shutdown()
+
+
+def test_a_client_that_leaves_is_not_logged_as_an_error():
+    import pytest
+
+    handler = make_handler(Runner(Simulation(demo_city(), SimConfig(seed=2)), speed=1))
+    h = object.__new__(handler)
+    h.close_connection = True
+
+    def leaves(self):
+        raise BrokenPipeError(32, "Broken pipe")
+
+    handler.handle_one_request = leaves
+    h.handle()  # no traceback: the client is simply gone
+
+    def bug(self):
+        raise ValueError("a real bug")
+
+    handler.handle_one_request = bug
+    with pytest.raises(ValueError):
+        h.handle()  # real errors still reach the server's error report
