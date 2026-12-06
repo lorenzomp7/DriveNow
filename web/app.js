@@ -8,9 +8,59 @@ const C = {
 };
 const KIND = ["free", "go", "slow", "stop", "cap"];
 const $ = (id) => document.getElementById(id);
-// Where the server is: empty when the server serves this page, the VM's address on GitHub Pages
-// (config.js, written by the Pages workflow from the secret VM_HOST).
-const API = String(window.DRIVENOW_API || "").replace(/\/+$/, "");
+// Where the server is (config.js):
+// - window.DRIVENOW_APIS on GitHub Pages (tools/config_pages.py, from the secret VM_HOST): the servers in order,
+//   first the demo on the Oracle VM (always on), then the backup on Render (falls asleep after 15 min). When the one
+//   in use stops answering the page moves to the next; from a backup it tries the VM again every PRIMARY_RECHECK_MS
+//   and when the tab comes back into view, and goes back as soon as it answers (as BoatRadar and QuantTradingSystem);
+// - window.DRIVENOW_API: one address; empty = the server that serves this page (python -m drivenow.server).
+const cleanUrl = (u) => String(u || "").replace(/\/+$/, "");
+const SERVERS = Array.isArray(window.DRIVENOW_APIS) && window.DRIVENOW_APIS.length
+  ? window.DRIVENOW_APIS.map((b) => ({ url: cleanUrl(b.url), name: b.name || b.url, sleeps: !!b.sleeps }))
+  : [{ url: cleanUrl(window.DRIVENOW_API), name: "", sleeps: false }];
+const FAILOVER = SERVERS.length > 1;
+const PRIMARY_RECHECK_MS = Number(window.DRIVENOW_RECHECK_MS) || 5 * 60 * 1000;   // the test shortens it
+const STALL_MS = Number(window.DRIVENOW_STALL_MS) || 20000;   // live stream silent this long: is the server there?
+let srv = 0, lastPrimaryCheck = 0, waking = 0;
+let es = null;   // the live stream in use (EventSource), null while connecting
+const api = () => SERVERS[srv].url;
+
+// Render Free answers a sleeping service only once it is awake (about a minute): longer wait there.
+async function fetchT(url, opts, ms) {
+  if (!ms) return fetch(url, opts);   // one server: as before, no time limit
+  const ctl = new AbortController(), t = setTimeout(() => ctl.abort(), ms);
+  try { return await fetch(url, { ...opts, signal: ctl.signal }); } finally { clearTimeout(t); }
+}
+const waitMs = (i) => (!FAILOVER ? 0 : SERVERS[i].sleeps ? 150000 : 12000);
+// A request to a server that may be asleep: the badge says Render is waking up while it lasts.
+async function toServer(i, path, opts) {
+  const b = SERVERS[i];
+  if (b.sleeps) { waking++; showServer(); }
+  try { return await fetchT(b.url + path, { cache: "no-store", ...opts }, waitMs(i)); }
+  finally { if (b.sleeps) { waking--; showServer(); } }
+}
+// /api/fleet is cheap and has its own lock (it is also Render's health check).
+async function alive(i) {
+  try { return (await toServer(i, "/api/fleet")).ok; } catch (e) { return false; }
+}
+function showServer() {
+  const el = $("server");
+  if (!FAILOVER || !el) return;
+  const b = SERVERS[srv], backup = srv > 0;
+  el.hidden = false;
+  el.className = "srv" + (backup || waking || !es ? " backup" : "");
+  // the long text on wide screens, the short one on a phone (style.css)
+  const [long, short] = waking ? ["Sveglio Render (fino a un minuto)…", "Sveglio Render…"]
+    : !es ? ["Connessione al server…", "Connessione…"]
+    : backup ? [`Server di riserva (${b.name}): la VM non risponde`, `Riserva: ${b.name}`]
+    : [`Server: ${b.name}`, b.name === "VM Oracle" ? "VM" : b.name];
+  $("server-long").textContent = long;
+  $("server-short").textContent = short;
+  el.title = waking ? "Il server di riserva dormiva: si sveglia in circa un minuto"
+    : !es ? "La pagina cerca un server che risponda"
+    : backup ? "La VM non risponde: la simulazione arriva dal server di riserva, che riparte da capo e va più lenta. "
+    + "La pagina torna alla VM da sola appena risponde." : "La simulazione arriva dalla VM";
+}
 
 let NET = null;
 const edges = new Map();
@@ -149,7 +199,7 @@ const canEdit = () => !admin.locked || admin.token !== null;
 function settingsRequest(body, token) {
   const headers = { "Content-Type": "application/json" };
   if (token) headers["X-Admin-Token"] = token;
-  return fetch(API + "/api/settings", { method: "POST", headers, body });
+  return fetch(api() + "/api/settings", { method: "POST", headers, body });
 }
 function syncAdmin() {
   const edit = canEdit();
@@ -170,11 +220,14 @@ async function tokenWorks(token) {
   try { return (await settingsRequest("{}", token)).status === 204; } catch (e) { return false; }
 }
 async function initAdmin() {
-  try { admin.locked = (await (await fetch(API + "/api/admin")).json()).locked === true; } catch (e) { admin.locked = false; }
+  // with VM and Render the public demo is always locked: a failed answer does not unlock the controls
+  try { admin.locked = (await (await toServer(srv, "/api/admin")).json()).locked === true; } catch (e) { admin.locked = FAILOVER; }
   let saved = null;
   try { saved = localStorage.getItem(ADMIN_KEY); } catch (e) { /* storage off */ }
+  admin.token = null;   // checked again on every server: after a switch the old server's answer does not count
   if (admin.locked && saved && await tokenWorks(saved)) admin.token = saved;
-  else if (saved) setAdmin(null);
+  // with VM and Render a code refused by one server stays saved: the other may still take it
+  else if (saved && !FAILOVER) setAdmin(null);
   syncAdmin();
 }
 $("admin-form").onsubmit = async (e) => {
@@ -196,7 +249,8 @@ async function post(settings) {
   try { r = await settingsRequest(JSON.stringify(settings), admin.token); } catch (e) { return; }
   if (r.status === 401) {
     admin.locked = true;
-    setAdmin(null);
+    // with VM and Render the code stays saved: the other server may still take it (initAdmin checks it there)
+    if (FAILOVER) { admin.token = null; syncAdmin(); } else setAdmin(null);
     settingsSynced = false;
     $("admin-error").textContent = "Il codice non vale più: accedi di nuovo.";
   }
@@ -590,13 +644,17 @@ function updateMeta() {
 }
 
 // ---------------------------------------------------------------- data
+let drawing = false;
 function loadNetwork(net) {
+  const first = NET === null;
   NET = net;
+  // after a switch between VM and Render the map is loaded again: start clean, keep the view
+  nodes.clear(); edges.clear();
   for (const n of NET.nodes) nodes.set(n.id, n);
   for (const e of NET.edges) { prepEdge(e); edges.set(e.id, e); }
   $("net-name").textContent = NET.name;
-  fit();
-  requestAnimationFrame(draw);
+  if (first) fit();
+  if (!drawing) { drawing = true; requestAnimationFrame(draw); }
 }
 
 function showFrame(f) {
@@ -611,15 +669,99 @@ function showFrame(f) {
   $("legend-peds").hidden = !f.crossings;
 }
 
-// Live: frames from the Python server.
-async function startLive() {
+// Live: frames from the Python server. With VM and Render (FAILOVER) a watchdog moves the page to the next
+// server only when the one in use is really down: its stream is silent for STALL_MS and /api/fleet does not
+// answer twice in a row (an isolated network error does not wake Render); with the device offline it never moves.
+let lastFrameAt = 0, busy = false;
+function openStream() {
+  if (es) es.close();
+  const s = new EventSource(api() + "/api/stream");
+  es = s;
+  lastFrameAt = performance.now();
+  s.onopen = () => { if (es === s) $("live").classList.add("on"); };
+  s.onerror = () => { if (es === s) $("live").classList.remove("on"); };
+  s.addEventListener("frame", (ev) => {
+    if (es !== s) return;
+    lastFrameAt = performance.now();
+    showFrame(JSON.parse(ev.data));
+  });
+  s.addEventListener("field", (ev) => { if (es === s) field = JSON.parse(ev.data).field; });
+  showServer();
+}
+// Map, administrator and stream from SERVERS[i]; throws if the server does not give the map.
+async function connect(i) {
+  const r = await toServer(i, "/api/network");
+  if (!r.ok) throw new Error(`${SERVERS[i].name || "server"}: HTTP ${r.status}`);
+  const net = await r.json();
+  if (es) { es.close(); es = null; }
+  $("live").classList.remove("on");
+  if (i !== srv) {
+    srv = i;
+    // until initAdmin has checked the code on this server, the old server's answer does not count
+    admin.token = null; syncAdmin();
+  }
+  // a new connection, maybe another simulation (Render restarts from scratch): vehicles start again
+  frame = prevFrame = null; field = {}; selected = null; settingsSynced = false;
+  showServer();
+  loadNetwork(net);
   await initAdmin();
-  loadNetwork(await (await fetch(API + "/api/network")).json());
-  const es = new EventSource(API + "/api/stream");
-  es.onopen = () => $("live").classList.add("on");
-  es.onerror = () => $("live").classList.remove("on");
-  es.addEventListener("frame", (ev) => showFrame(JSON.parse(ev.data)));
-  es.addEventListener("field", (ev) => { field = JSON.parse(ev.data).field; });
+  openStream();
+}
+async function down(i) {
+  if (await alive(i)) return false;
+  await new Promise((res) => setTimeout(res, 5000));
+  return !(await alive(i));
+}
+// The first server that gives the map, starting from `from`; null if none does.
+async function connectFirst(from) {
+  for (let n = 0; n < SERVERS.length; n++) {
+    const i = (from + n) % SERVERS.length;
+    try { await connect(i); return i; } catch (e) { /* next server */ }
+    if (navigator.onLine === false) return null;
+  }
+  return null;
+}
+const SOON_MS = Math.min(30000, PRIMARY_RECHECK_MS);
+const recheckSoon = () => { lastPrimaryCheck = Date.now() - PRIMARY_RECHECK_MS + SOON_MS; };
+async function backToPrimary(force) {
+  if (srv === 0 || (!force && Date.now() - lastPrimaryCheck < PRIMARY_RECHECK_MS)) return;
+  lastPrimaryCheck = Date.now();
+  if (await alive(0)) {
+    try { await connect(0); } catch (e) { lastPrimaryCheck = Date.now(); }
+  }
+}
+async function watchdog(forcePrimary) {
+  if (busy || document.hidden && !forcePrimary) return;
+  busy = true;
+  try {
+    await backToPrimary(forcePrimary);
+    if (performance.now() - lastFrameAt < STALL_MS || navigator.onLine === false) return;
+    if (!(await down(srv))) {
+      // the server answers but the stream stopped (e.g. a restart): open it again on the same server
+      if (performance.now() - lastFrameAt >= STALL_MS) openStream();
+      return;
+    }
+    const got = await connectFirst((srv + 1) % SERVERS.length);
+    if (got !== null && got > 0) recheckSoon();
+    if (got === null) {
+      // nobody answers: the badge says so, and the watchdog tries again after STALL_MS
+      if (es) { es.close(); es = null; }
+      $("live").classList.remove("on");
+      showServer();
+      lastFrameAt = performance.now();
+    }
+  } finally { busy = false; }
+}
+async function startLive() {
+  if (!FAILOVER) {
+    await connect(0);
+    return;
+  }
+  showServer();
+  if (await connectFirst(0) === null) lastFrameAt = 0;   // the watchdog tries again in a few seconds
+  if (srv > 0) recheckSoon();
+  setInterval(() => watchdog(false), 5000);
+  document.addEventListener("visibilitychange", () => { if (!document.hidden) watchdog(true); });
 }
 
 // Replay: a recording made by tools/record_replay.py, played back in a loop.

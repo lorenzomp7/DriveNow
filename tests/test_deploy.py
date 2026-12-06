@@ -117,10 +117,10 @@ def test_compose_e_workflow_per_il_cancello():
 
 def test_pagina_su_github_pages():
     pages = (ROOT / ".github" / "workflows" / "pages.yml").read_text(encoding="utf-8")
-    # ogni file della pagina va sul sito; config.js lo scrive il workflow con l'indirizzo della VM
+    # ogni file della pagina va sul sito; config.js lo scrive tools/config_pages.py: prima la VM, poi Render
     for f in sorted(p.name for p in (ROOT / "web").iterdir() if p.is_file() and p.name != "config.js"):
         assert f"web/{f}" in pages, f
-    assert "window.DRIVENOW_API" in pages and "drivenow.%s.sslip.io" in pages
+    assert "python3 tools/config_pages.py > _site/config.js" in pages
     assert "VM_HOST: ${{ secrets.VM_HOST }}" in pages
     index = (ROOT / "web" / "index.html").read_text(encoding="utf-8")
     assert index.index('src="config.js"') < index.index('src="app.js"')
