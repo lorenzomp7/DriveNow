@@ -88,7 +88,7 @@ def test_sentinella_controlla_la_demo_sulla_vm_e_sveglia_render():
     assert f'/api/fleet"' in SENTINELLA and health == "/api/fleet"
     assert "VM_HOST: ${{ secrets.VM_HOST }}" in SENTINELLA
     # l'IP non finisce nei log
-    assert 'echo "::add-mask::$ip"' in SENTINELLA
+    assert 'echo "::add-mask::${VM_HOST//./-}"' in SENTINELLA
 
 
 def test_sentinella_e_guardia_sono_una_catena():

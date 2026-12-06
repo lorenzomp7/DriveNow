@@ -100,7 +100,7 @@ jobs:
         run: |
           eval "$ACCODA"
           ip="${VM_HOST//./-}"
-          [ -z "$ip" ] || echo "::add-mask::$ip"
+          [ -z "$VM_HOST" ] || echo "::add-mask::${VM_HOST//./-}"
           # /api/fleet: il controllo di salute di Render (render.yaml), leggero e con un lucchetto suo
           RENDER_URLS="https://$(sed -E 's#^https?://##I; s#/+$##' <<< "$RENDER_HOST")/api/fleet"
           url_vm() { echo "https://${1%%/*}.$ip.sslip.io/${1#*/}"; }
