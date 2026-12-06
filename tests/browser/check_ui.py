@@ -229,8 +229,126 @@ def check_github_pages():
         shutil.rmtree(site, ignore_errors=True)
 
 
+def check_failover():
+    """GitHub Pages with VM and Render (config.js of tools/config_pages.py): the VM stops → the page moves to Render
+    with the administrator's code still working; the VM comes back → the page goes back to the VM. Real servers in
+    their own processes, so that stopping the «VM» closes its live streams as a real outage would."""
+    import functools
+    import json
+    import shutil
+    import socket
+    import subprocess
+    import tempfile
+    import time
+    from http.server import SimpleHTTPRequestHandler
+
+    root = Path(__file__).resolve().parents[2]
+    token = 'codice-di-prova-123456'
+    site = tempfile.mkdtemp(prefix='drivenow-failover-')
+    for f in ('index.html', 'app.js', 'style.css'):
+        shutil.copy(root / 'web' / f, site)
+    pages = ThreadingHTTPServer(('127.0.0.1', 0), functools.partial(SimpleHTTPRequestHandler, directory=site))
+    pages.daemon_threads = True
+    threading.Thread(target=pages.serve_forever, daemon=True).start()
+    origin = f'http://127.0.0.1:{pages.server_port}'
+
+    def free_port():
+        with socket.socket() as s:
+            s.bind(('127.0.0.1', 0))
+            return s.getsockname()[1]
+
+    def serve(port):
+        env = dict(os.environ, DRIVENOW_ADMIN_TOKEN=token, DRIVENOW_ALLOWED_ORIGINS=origin, PYTHONUNBUFFERED='1')
+        proc = subprocess.Popen([sys.executable, '-m', 'drivenow.server', '--host', '127.0.0.1', '--port', str(port),
+                                 '--speed', '5'], cwd=root, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        for _ in range(100):
+            try:
+                with socket.create_connection(('127.0.0.1', port), timeout=0.2):
+                    return proc
+            except OSError:
+                time.sleep(0.1)
+        proc.kill()
+        raise RuntimeError(f'server on {port} did not start')
+
+    vm_port, render_port = free_port(), free_port()
+    servers = [{'url': f'http://127.0.0.1:{vm_port}', 'name': 'VM Oracle', 'sleeps': False},
+               {'url': f'http://127.0.0.1:{render_port}', 'name': 'Render', 'sleeps': True}]
+    # recheck of the VM and silence of the stream shortened from 5 min and 20 s, so the check lasts seconds
+    Path(site, 'config.js').write_text(f'window.DRIVENOW_APIS = {json.dumps(servers)};\n'
+                                       'window.DRIVENOW_API = window.DRIVENOW_APIS[0].url;\n'
+                                       'window.DRIVENOW_RECHECK_MS = 3000; window.DRIVENOW_STALL_MS = 4000;\n')
+    procs = {'vm': serve(vm_port), 'render': serve(render_port)}
+    errors = []
+    try:
+        with sync_playwright() as p:
+            browser = p.chromium.launch(executable_path=os.environ.get("DRIVENOW_CHROMIUM"))
+            try:
+                page = browser.new_page(viewport={'width': 1440, 'height': 900})
+                page.on('pageerror', lambda error: errors.append(str(error)))
+                page.goto(origin + '/index.html', wait_until='domcontentloaded')
+                expect(page.locator('#server-long')).to_have_text('Server: VM Oracle', timeout=15000)
+                expect(page.locator('#live')).to_have_class(re.compile(r'\bon\b'))
+                page.locator('#admin-token').fill(token)
+                page.locator('#admin-form button').click()
+                expect(page.locator('[data-speed="2"]')).to_be_enabled()
+                # the VM stops: the page moves to Render, live again, and the administrator still changes it
+                procs['vm'].kill()
+                procs['vm'].wait()
+                expect(page.locator('#server-long')).to_have_text('Server di riserva (Render): la VM non risponde',
+                                                             timeout=40000)
+                expect(page.locator('#server')).to_have_class(re.compile(r'\bbackup\b'))
+                expect(page.locator('#server-short')).to_have_text('Riserva: Render')
+                expect(page.locator('#live')).to_have_class(re.compile(r'\bon\b'), timeout=15000)
+                clock = page.locator('#clock').text_content()
+                expect(page.locator('#clock')).not_to_have_text(clock, timeout=15000)
+                expect(page.locator('[data-speed="2"]')).to_be_enabled()
+                with page.expect_response(lambda r: r.url.startswith(servers[1]['url'] + '/api/settings')
+                                          and r.request.post_data_json == {'speed': 2}) as response:
+                    page.locator('[data-speed="2"]').click()
+                assert response.value.status == 204
+                # the VM comes back: the page goes back to it by itself
+                procs['vm'] = serve(vm_port)
+                expect(page.locator('#server-long')).to_have_text('Server: VM Oracle', timeout=30000)
+                expect(page.locator('#live')).to_have_class(re.compile(r'\bon\b'), timeout=15000)
+                assert page.evaluate('localStorage.getItem("drivenow:admin")') == token
+                page.close()
+                # a page opened while the VM is down goes straight to Render
+                procs['vm'].kill()
+                procs['vm'].wait()
+                page = browser.new_page(viewport={'width': 390, 'height': 844})
+                page.on('pageerror', lambda error: errors.append(str(error)))
+                page.goto(origin + '/index.html', wait_until='domcontentloaded')
+                expect(page.locator('#server-long')).to_have_text('Server di riserva (Render): la VM non risponde',
+                                                             timeout=40000)
+                expect(page.locator('#live')).to_have_class(re.compile(r'\bon\b'), timeout=15000)
+                expect(page.locator('#net-name')).not_to_have_text('…')
+                # on a phone only the short text shows
+                expect(page.locator('#server-short')).to_be_visible()
+                expect(page.locator('#server-long')).to_be_hidden()
+                # both down: the badge does not claim a server; the VM comes back: the page finds it
+                procs['render'].kill()
+                procs['render'].wait()
+                expect(page.locator('#server-short')).to_have_text('Connessione…', timeout=40000)
+                expect(page.locator('#live')).not_to_have_class(re.compile(r'\bon\b'))
+                procs['vm'] = serve(vm_port)
+                expect(page.locator('#server-short')).to_have_text('VM', timeout=40000)
+                expect(page.locator('#live')).to_have_class(re.compile(r'\bon\b'), timeout=15000)
+                assert not errors, errors
+                page.close()
+                print('PASS: VM down → Render, VM back → VM, page opened with the VM down → Render, both down → VM back')
+            finally:
+                browser.close()
+    finally:
+        for proc in procs.values():
+            proc.kill()
+        pages.shutdown()
+        pages.server_close()
+        shutil.rmtree(site, ignore_errors=True)
+
+
 if __name__ == '__main__':
     main()
     check_autopilot()
     check_admin_lock()
     check_github_pages()
+    check_failover()

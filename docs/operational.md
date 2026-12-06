@@ -170,6 +170,28 @@ creazione Render genera un `DRIVENOW_ADMIN_TOKEN` a caso, così la demo è blocc
 sostituisce con quello di GitHub. Sul piano Free (0,1 CPU, 512 MB) il servizio si addormenta dopo 15 minuti senza
 richieste e al risveglio la simulazione riparte da capo.
 
+## Render di riserva quando la VM non risponde
+
+Come BoatRadar e QuantTradingSystem, con pezzi propri di DriveNow (nessuno in comune con gli altri progetti):
+
+- **La pagina su Pages** (`web/app.js`) riceve da `config.js` (`tools/config_pages.py`, scritto da `pages.yml`)
+  l'elenco dei server: prima la VM (`drivenow.<IP con i trattini>.sslip.io`, dal secret `VM_HOST`), poi Render
+  (variabile `RENDER_HOST`, predefinito `drivenow-lx2v.onrender.com`). Se la diretta resta muta per 20 s e
+  `/api/fleet` non risponde due volte di fila, passa al server successivo; mentre Render si sveglia (fino a un minuto)
+  lo dice in alto. Da Render riprova la VM dopo 30 s, poi ogni 5 minuti e quando la scheda torna visibile, e ci torna
+  appena risponde.
+  Con il dispositivo senza rete non cambia server. Il codice dell'amministratore è lo stesso sui due server
+  («Chiavi su Render»); se uno lo rifiuta, la pagina lo tiene salvato per l'altro.
+- **Sentinella VM** (`sentinella.yml`) controlla la demo sulla VM ogni 3 minuti (`/api/fleet`, come «Deploy backend»).
+  Con la VM giù sveglia Render e lo tiene sveglio, apre la issue «Sentinella: VM Oracle non raggiungibile» e la chiude
+  quando la VM torna. È una catena di esecuzioni da 5 h 40 min; la **Guardia sentinella** (`guardia-sentinella.yml`) la
+  riavvia se si ferma. Per spegnerla: «Disable workflow» su tutti e due. Costo: 0 € (repo pubblica, Render Free).
+- Su Render la simulazione riparte da capo ed è più lenta (0,1 CPU). Prova con un tetto di 512 MB e 0,1 CPU come
+  Render: avvio in 13 s, picco di 142 MB (173 MB con il riavvio orario), cache compresa.
+
+Prova nel browser: `python tests/browser/check_ui.py` (`check_failover`: VM spenta → Render, VM riaccesa → VM, pagina
+aperta con la VM giù → Render), anche nel workflow «Browser checks».
+
 ## Verifiche automatiche
 
 Il workflow **Operational toolchain** installa ed esegue ogni profilo con gli

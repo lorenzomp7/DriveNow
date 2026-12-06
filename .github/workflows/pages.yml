@@ -1,15 +1,18 @@
 # Pubblica la pagina di DriveNow (web/) su GitHub Pages: https://lorenzomp7.github.io/DriveNow/.
-# La pagina prende mappa, simulazione dal vivo e codice dell'amministratore dalla demo sulla VM
-# (workflow «Deploy backend»): config.js punta a drivenow.<IP della VM con i trattini>.sslip.io, costruito
-# dal secret VM_HOST (secret e non variabile: GitHub lo nasconde nei log; mai scritto nella repo).
-# Il server sulla VM accetta le richieste di https://lorenzomp7.github.io (DRIVENOW_ALLOWED_ORIGINS in
-# deploy/compose.yml).
+# La pagina prende mappa, simulazione dal vivo e codice dell'amministratore dalla demo sulla VM (workflow «Deploy backend»)
+# e, se la VM non risponde, da quella di riserva su Render (render.yaml), come BoatRadar e QuantTradingSystem: config.js
+# (tools/config_pages.py) elenca prima drivenow.<IP della VM con i trattini>.sslip.io, costruito dal secret VM_HOST
+# (secret e non variabile: GitHub lo nasconde nei log; mai scritto nella repo), poi Render (variabile RENDER_HOST,
+# predefinito drivenow-lx2v.onrender.com). La pagina passa da sola a Render e torna alla VM appena risponde; la
+# «Sentinella VM» (sentinella.yml) tiene sveglio Render finché la VM è giù.
+# I due server accettano le richieste di https://lorenzomp7.github.io (DRIVENOW_ALLOWED_ORIGINS in deploy/compose.yml e
+# in render.yaml).
 name: GitHub Pages
 
 on:
   push:
     branches: [main]
-    paths: [web/**, .github/workflows/pages.yml]
+    paths: [web/**, tools/config_pages.py, .github/workflows/pages.yml]
   workflow_dispatch:
 
 permissions:
@@ -24,15 +27,19 @@ jobs:
     runs-on: ubuntu-latest
     env:
       VM_HOST: ${{ secrets.VM_HOST }}
+      RENDER_HOST: ${{ vars.RENDER_HOST || 'drivenow-lx2v.onrender.com' }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - name: Sito
         run: |
           [ -n "$VM_HOST" ] || { echo "::error::Manca il secret VM_HOST (IP della VM): senza, la pagina non trova la simulazione"; exit 1; }
           echo "::add-mask::${VM_HOST//./-}"
           mkdir _site
           cp web/index.html web/app.js web/style.css _site/
-          printf '// Scritto dal workflow pages.yml: indirizzo della demo sulla VM.\nwindow.DRIVENOW_API = "https://drivenow.%s.sslip.io";\n' "${VM_HOST//./-}" > _site/config.js
+          # elenco dei server: prima la VM, poi Render di riserva
+          python3 tools/config_pages.py > _site/config.js
           # niente cache vecchie dopo un aggiornamento della pagina
           v="${GITHUB_SHA::12}"
           sed -i "s#src=\"config.js\"#src=\"config.js?v=$v\"#; s#src=\"app.js\"#src=\"app.js?v=$v\"#; s#href=\"style.css\"#href=\"style.css?v=$v\"#" _site/index.html
