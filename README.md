@@ -390,11 +390,14 @@ auto (`--learner check`), domanda `assumed`, scala 1,0 e 100% di auto
 DriveNow. Due semi per riga (1 e 2): due semi non sono una prova, ma dicono
 quanto balla il risultato.
 
-**Tutte le corse con `block` di questa sezione precedono due correzioni di
-`block`, non ancora rimisurate:** una coda ferma subito oltre il semaforo senza
-dati ora fa scorrere l'auto fino alla coda, come con `ignore` (prima era
-ignorata); con `turns="common"` (non usato qui) un'uscita senza dati rende senza
-dati il semaforo. La prima può cambiare un po' i numeri di `block`.
+**Codice delle corse.** La riga `block` della tabella sul semaforo senza dati
+e la base rifatta della griglia ridotta sono misurate con la correzione
+`5cfc072` di `block`: una coda ferma subito oltre il semaforo senza dati fa
+scorrere l'auto fino alla coda, come con `ignore` (prima era ignorata); con
+`turns="common"` (non usato qui) un'uscita senza dati rende senza dati il
+semaforo. **Le righe `activation` e `forecast_margin` della griglia ridotta
+precedono questa correzione** e vanno confrontate solo con la base vecchia,
+misurata con lo stesso codice.
 
 **Semaforo senza dati (`unknown_lights`).** Un'ora, nessun warm-up, misura
 su tutti i viaggi finiti:
@@ -402,18 +405,37 @@ su tutti i viaggi finiti:
 | Willy-Brandt-Straße, 60 min, semi 1–2 | Fermate | Frenate | Energia nei freni | Tempo | Viaggi finiti |
 |---|---|---|---|---|---|
 | `ignore`: semaforo senza dati saltato (comportamento precedente) | 3,03 | 9,52 | 222 kJ | 334 s | 2.856 |
-| `block`: nessun consiglio oltre quel semaforo (default) | 2,93 | 9,48 | 228 kJ | 339 s | 2.797 |
+| `block`: nessun consiglio oltre quel semaforo (default) | 2,96 | 9,51 | 228 kJ | 346 s | 2.737 |
 
-Queste due corse sono state fatte con il codice del solo N°1 (commit `ca01435`),
-equivalente a quello delle corse successive per i default (nessuna soglia di
-attivazione, margine di 1 s). La riga
-`ignore` rifà esattamente i numeri delle tabelle precedenti
-(3,03 fermate, 222 kJ, 334 s, 2.856 viaggi). Con `block` le fermate calano del
-3%, l'energia nei freni sale del 3%, il tempo dell'1,6% (tra i due semi di
-`ignore` ballano 10 s) e i viaggi finiti sono il 2% in meno: non si consiglia
-più di rallentare per un verde oltre un semaforo che può essere rosso. In
-circa un aggiornamento del consiglio su dieci c'è davanti un semaforo senza
-dati. `block` resta il default perché il consiglio non deve mai contare su un
+Per seme (1 / 2):
+
+| Willy-Brandt-Straße, 60 min | Fermate | Frenate | Energia nei freni | Tempo | Viaggi finiti |
+|---|---|---|---|---|---|
+| `ignore` | 3,05 / 3,01 | 9,61 / 9,43 | 222,6 / 220,9 kJ | 339 / 329 s | 2.850 / 2.863 |
+| `block` | 2,93 / 2,99 | 9,44 / 9,58 | 227,3 / 229,1 kJ | 337 / 354 s | 2.771 / 2.702 |
+
+La riga `ignore` è fatta con il codice del solo N°1 (commit `ca01435`): con
+`ignore` la correzione `5cfc072` non cambia nulla, e i default sono gli stessi
+(nessuna soglia di attivazione, margine di 1 s). Rifà esattamente i numeri
+delle tabelle precedenti (3,03 fermate, 222 kJ, 334 s, 2.856 viaggi). La riga
+`block` è rifatta con `5cfc072`. Con `block`, rispetto a `ignore`:
+
+- energia nei freni +2,9% (+6,5 kJ; seme 1 +2,1%, seme 2 +3,7%), più dello
+  scarto tra i semi (1,7 e 1,8 kJ);
+- viaggi finiti −4,2% (−120; seme 1 −2,8%, seme 2 −5,6%), più dello scarto tra
+  i semi (13 e 69): il tempo è quindi misurato su viaggi in parte diversi;
+- fermate −2,3% (seme 1 −4%, seme 2 −1%), appena sopra lo scarto tra i semi
+  (0,04 e 0,06): un segnale debole;
+- tempo +3,5% (+12 s), **nel rumore**: tra i due semi di `block` ballano 18 s
+  (seme 1 −2 s, seme 2 +25 s rispetto a `ignore`);
+- frenate **nel rumore** (−0,01 contro uno scarto tra i semi di 0,14–0,18).
+
+Non si consiglia più di rallentare per un verde oltre un semaforo che può
+essere rosso. Rispetto alla vecchia corsa `block` (prima di `5cfc072`: 2,93
+fermate, 228 kJ, 339 s, 2.797 viaggi) le differenze sono nel rumore (tempo
++6 s e viaggi −60, contro scarti tra i semi di 18 s e 69 viaggi). In circa un
+aggiornamento del consiglio su dieci c'è davanti un semaforo senza dati.
+`block` resta il default perché il consiglio non deve mai contare su un
 semaforo di cui non si sa nulla. Nessun tetto di velocità davanti a quel
 semaforo (`unknown_entry=None`, `--unknown-kmh` negli strumenti): il tetto non è
 stato misurato, e che farebbe rallentare a ogni semaforo non coperto è
@@ -430,17 +452,30 @@ calcolo queste corse durano **30 minuti in tutto, di cui i primi 5 di warm-up**
 (i viaggi partiti nel warm-up non sono misurati), quindi i numeri **non sono
 confrontabili con le tabelle da un'ora**: la base è rifatta agli stessi
 parametri, con il default `block`. Provati solo 250 e 400 m per
-l'attivazione e 3 e 7 s per il margine delle previsioni.
+l'attivazione e 3 e 7 s per il margine delle previsioni. Le righe
+`activation` e `forecast_margin` sono misurate con il codice precedente alla
+correzione `5cfc072` e confrontate con la base vecchia (stesso codice); la base
+è stata poi rifatta con `5cfc072` (ultima riga), ma le varianti no.
 
 | Willy-Brandt-Straße, 30 min (5 di warm-up), semi 1–2 | Fermate | Frenate | Energia nei freni | Tempo | Viaggi finiti | Scarto tra i semi (energia / tempo) |
 |---|---|---|---|---|---|---|
-| Base: nessuna soglia, margine 1 s (default) | 2,69 | 8,94 | 216,9 kJ | 254 s | 1.068 | 4,6 kJ / 1,1 s |
+| Base vecchia (prima di `5cfc072`): nessuna soglia, margine 1 s (default) | 2,69 | 8,94 | 216,9 kJ | 254 s | 1.068 | 4,6 kJ / 1,1 s |
 | `activation` 250 m | 2,68 | 8,91 | 219,8 kJ | 246 s | 1.033 | 2,4 kJ / 2,3 s |
 | `activation` 400 m | 2,84 | 9,38 | 224,2 kJ | 268 s | 1.101 | 17,8 kJ / 18,9 s |
 | `forecast_margin` 3 s | 2,66 | 8,89 | 214,6 kJ | 252 s | 1.048 | 0,1 kJ / 9,0 s |
 | `forecast_margin` 7 s | 2,69 | 8,81 | 210,9 kJ | 255 s | 1.055 | 1,0 kJ / 2,5 s |
+| Base rifatta con `5cfc072` (stessi parametri della base vecchia) | 2,68 | 8,87 | 212,7 kJ | 254 s | 1.057 | 1,9 kJ / 3,0 s |
 
 Nessuna collisione e nessun passaggio col rosso in tutte le corse.
+
+La base rifatta (semi 1 / 2: 211,7 / 213,6 kJ, 255 / 252 s, 1.073 / 1.040
+viaggi) differisce da quella vecchia **nel rumore**: −4,3 kJ (−2%) di energia
+nei freni contro uno scarto tra i semi della base vecchia di 4,6 kJ, −1 s di
+tempo, −12 viaggi finiti (scarto tra i semi 12 e 33), fermate e frenate quasi
+uguali. Le righe `activation` e `forecast_margin` **non vanno confrontate con
+la base rifatta** (codice diverso); le conclusioni qui sotto su N°4 e N°37
+restano quelle ottenute con la base vecchia, da confermare con il codice
+attuale.
 
 - **Attivazione.** Con 250 m il tempo medio cala del 3%, ma finiscono il 3% di
   viaggi in meno, quindi il tempo è misurato su viaggi in parte diversi;
@@ -450,7 +485,7 @@ Nessuna collisione e nessun passaggio col rosso in tutte le corse.
   700 m di `lookahead`).
 - **Margine delle previsioni.** Con 7 s l'energia nei freni cala del 2–4% in
   ciascun seme (seme 1 −3,6%, seme 2 −2,0%), a parità di tempo, con l'1% di viaggi finiti in meno; con
-  3 s dell'1%. È poco più dello scarto tra i semi della base (4,6 kJ) e
+  3 s dell'1%. È poco più dello scarto tra i semi della base vecchia (4,6 kJ) e
   misurato su corse brevi: un candidato da confermare con corse da un'ora,
   non ancora un guadagno chiaro. `forecast_margin` e `likely_margin` restano
   quindi `None` (margine di 1 s come per i piani fissi).
