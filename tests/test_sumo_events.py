@@ -117,6 +117,7 @@ def _stub_world(t, generate_until, departs, waiting):
     w._closed, w.baseline, w.penetration, w.seed = False, None, 0.0, 1
     w.stats = {True: GroupStats(), False: GroupStats()}
     w.no_way_round = w.rerouted = 0
+    w.old_count = False
     return w
 
 
@@ -149,3 +150,10 @@ def test_closure_counts_a_car_loaded_before_its_departure_with_no_negative_time(
     w._reroute(["a"], waiting=True)
     g = w.stats[False]
     assert g.unfinished == 1 and g.unfinished_time == 0.0
+
+
+def test_closure_with_the_old_count_counts_nobody_taken_out():
+    w = _stub_world(t=100.0, generate_until=None, departs={"a": 60.0}, waiting=["a"])
+    w.old_count = True
+    w._reroute(["a"], waiting=True)
+    assert w.conn.vehicle.removed == ["a"] and w.stats[False].unfinished == 0

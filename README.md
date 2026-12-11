@@ -233,7 +233,12 @@ conta (Piano N°6):
   a 50 auto per ingresso (oltre si scartano e si contano in `rejected`).
 
 `SimConfig(entry_queue=False)` e `tools/sim_profile.py sim --old-count` rifanno il
-conteggio precedente (stessa impronta dei risultati di prima). **Le tabelle delle
+conteggio precedente (stessa impronta dei risultati di prima); nei mondi SUMO lo
+fa `SumoWorld(old_count=True)`. Hanno `--old-count` anche `demo_experiment.py`,
+`perception_experiment.py`, `wzdx_experiment.py` e `record_replay.py` (città
+demo); senza, gli strumenti chiudono il conteggio con `finish()` o, con
+`--drain MIN`, svuotano prima la rete. `probe_accuracy.py` non conta viaggi e
+non cambia. **Le tabelle delle
 altre sezioni (Amburgo, WZDx, auto che guidano da sole, `docs/ppo-semafori.md`)
 sono misurate con il conteggio precedente** (solo viaggi finiti, tempo
 dall'ingresso in rete) e non sono state rifatte, salvo dove indicato.
@@ -1484,9 +1489,15 @@ vicini. In `data/wzdx/<nome>/` salva:
 
 ```bash
 python tools/wzdx_build.py --pick 2 --cache /tmp/wzdx
-python tools/wzdx_experiment.py predict --scenario modot-44-66-7th-st-lp-44-mo-66 --lights learned --events aware --seed 1
+python tools/wzdx_experiment.py predict --scenario modot-44-66-7th-st-lp-44-mo-66 --lights learned --events aware --seed 1 \
+    --old-count     # le tabelle qui sotto (conteggio precedente); senza: ogni auto contata, con --drain MIN
 python tools/wzdx_summary.py CARTELLA_RISULTATI
 ```
+
+Le tabelle di questa sezione sono misurate con il conteggio precedente (solo viaggi finiti, tempo
+dall'ingresso in rete, riscaldamento per ingresso; vedi [Come si conta](#come-si-conta-ogni-auto-conta)):
+si rifanno con `--old-count`. Senza, lo strumento conta ogni auto (tempo dalla partenza
+programmata, auto non finite contate a parte; con `--drain MIN` svuota la rete).
 
 | Scenario | Cantiere (dal feed) | Semafori nella rete (vicino al cantiere) |
 |---|---|---|
@@ -1746,7 +1757,9 @@ il confronto con loro è a loro favore.
 
 > Le tabelle di questa sezione sono misurate con il conteggio precedente (solo viaggi finiti, tempo dall'ingresso in rete; vedi [Come si conta](#come-si-conta-ogni-auto-conta)), salvo dove è indicato «ogni auto contata».
 
-`tools/perception_experiment.py`: semi 1, 2 e 3, 30 minuti ciascuno, nessun
+`tools/perception_experiment.py --old-count` (il conteggio precedente; senza
+`--old-count` lo strumento conta ogni auto e aggiunge la colonna `unfinished`,
+con `--drain MIN` svuota la rete): semi 1, 2 e 3, 30 minuti ciascuno, nessun
 riscaldamento (contano i viaggi finiti dall'inizio), 220 auto all'ora per
 ingresso, tutte DriveNow a guida autonoma (tranne le prime due righe),
 30 auto all'ora in doppia fila, 60 pedoni all'ora per strisce. Città demo:

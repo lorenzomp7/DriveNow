@@ -88,6 +88,18 @@ def test_sumo_travel_time_includes_depart_delay():
         w.close()
 
 
+def test_sumo_old_count_times_from_entering():
+    # The count used before Piano N°6: travel time from entering the network, no entry wait.
+    w = _sumo("n6_old", demand=1500, penetration=0.0, seed=2, duration=400, old_count=True)
+    try:
+        _run(w, 300)
+        g = w.stats[False]
+        assert g.trips > 20 and g.insertion_delay == 0
+        assert g.travel_time == g.travel_time_on_road
+    finally:
+        w.close()
+
+
 def test_sumo_finish_counts_pending_and_in_network():
     w = _sumo("n6_finish", demand=1500, penetration=1.0, seed=2, duration=400)
     try:

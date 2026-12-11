@@ -43,14 +43,15 @@ def scenarios():
 class WzdxWorld(ProbeReports, SumoWorld):
     def __init__(self, scenario: str, penetration: float = 0.5, lights: str = "known", events: str = "aware",
                  seed: int = 1, dt: float = 0.2, gui: bool = False, label: str = "wzdx", scale: float = 1.0,
-                 warmup: float = 0.0) -> None:
+                 warmup: float = 0.0, old_count: bool = False) -> None:
         if lights not in ("known", "learned") or events not in ("aware", "unaware", "none"):
             raise ValueError("lights: known|learned, events: aware|unaware|none")
         d = os.path.join(DATA, scenario)
         self.scenario = scenario
         self.info = json.load(open(os.path.join(d, "scenario.json")))
         super().__init__(os.path.join(d, "corridor.net.xml"), penetration=penetration, seed=seed, dt=dt, gui=gui,
-                         label=label, route_file=os.path.join(d, "routes.rou.xml"), teleport=300, scale=scale)
+                         label=label, route_file=os.path.join(d, "routes.rou.xml"), teleport=300, scale=scale,
+                         old_count=old_count)
         self.net.name = self.info.get("title", scenario)
         self.lights, self.events_mode, self.warmup = lights, events, warmup
         # Trips that started after the warm-up, and those of them that drove through a work zone.

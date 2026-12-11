@@ -126,6 +126,7 @@ class SumoWorld:
         baseline: Optional[str] = None,
         glosa: Optional[Dict[str, float]] = None,
         extra_args: Optional[List[str]] = None,
+        old_count: bool = False,
     ) -> None:
         import traci
 
@@ -142,6 +143,9 @@ class SumoWorld:
         # before they enter; ``finish`` counts the cars not done as unfinished.
         self.generate_until: Optional[float] = None
         self._closed = False
+        # The count used before Piano N°6 (to redo older tables): travel time from entering the
+        # network, warm-up by entry, cars taken out by a closure not counted. Call ``finish`` or not.
+        self.old_count = old_count
         self.seed = seed
         self.net_path = os.path.abspath(net_path)
         self.net = load_sumo_net(self.net_path, fallback_cycle=cycle_length)
@@ -371,7 +375,7 @@ class SumoWorld:
             # entry was full has that wait in its travel time (GreenWave's departDelay).
             veh = Vehicle(vid, self.routes.get(vid, []), equipped, self.t,
                           display=AdviceDisplay(**self.display_options),
-                          t_request=self.t - c.vehicle.getDepartDelay(vid))
+                          t_request=None if self.old_count else self.t - c.vehicle.getDepartDelay(vid))
             self.vehicles[vid] = veh
             if veh.equipped and self.vehicle_mix:
                 r = self._mix_rng.random()
@@ -630,7 +634,7 @@ class SumoWorld:
                     except Exception:
                         new = None
             if new is None:
-                if not self._closed:   # Piano N°6: a car taken out is not lost from the counts
+                if not self._closed and not self.old_count:   # Piano N°6: a car taken out still counts
                     if veh is not None:
                         self._count_unfinished(veh, True)
                     else:
