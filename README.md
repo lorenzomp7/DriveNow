@@ -400,11 +400,24 @@ svuotamento (nessuna è rimasta in attesa d'ingresso). Valori per seme
 
 - **Previsione e oracolo** tolgono il 36–37% dell'energia nei freni e
   l'11–12% delle frenate; le fermate non cambiano (differenze nel rumore). Il tempo
-  di viaggio invece sale del 19% (previsione) e del 23% (oracolo), molto più
-  del +2% della tabella da un'ora con il conteggio precedente: le due misure non
-  sono confrontabili (durata e conteggio diversi) e la causa di questo aumento
-  non è ancora analizzata. Tra previsione e oracolo le differenze sono nel
-  rumore.
+  dalla richiesta invece sale del 19% (previsione) e del 23% (oracolo). Non è un
+  errore di conteggio: in ogni corsa partono tutte le 1.999 auto e nessuna resta
+  in attesa d'ingresso. Il rallentamento è sulla strada (intervalli tra i semi,
+  percentuali sulle medie, dai JSON delle corse):
+  - tempo dall'ingresso in rete: 373–381 s senza consiglio, 434–448 s con la
+    previsione (+17%), 439–470 s con l'oracolo (+21%);
+  - ritardo d'ingresso: 13–15 s, 24–26 s con la previsione, 21–24 s con
+    l'oracolo: spiega solo 8–11 s dei 76–88 s in più;
+  - auto in rete al minuto 30: 432–442, 524–538 con la previsione (+22%),
+    513–561 con l'oracolo (+25%);
+  - viaggi lungo tutto il corridoio (59 per corsa): 299–313 s, 428–451 s con la
+    previsione (+43%), 420–510 s con l'oracolo (+56%).
+
+  Il +2% di tempo della tabella da un'ora con il conteggio precedente era
+  probabilmente favorito da un bias dei sopravvissuti: contava solo i viaggi
+  finiti entro l'ora, e con DriveNow restavano in rete più auto, le più lente.
+  **Perché il consiglio rallenti il corridoio è ancora da analizzare.** Tra
+  previsione e oracolo le differenze sono nel rumore.
 - **GLOSA di SUMO (range 100 m, velocità minima 5 m/s, `max-speedfactor` 1,0):**
   fermate −1,5%, energia e frenate nel rumore. Il tempo medio più alto viene
   da un solo seme (il seme 1, con più teletrasporti e più attesa d'ingresso);
@@ -554,11 +567,16 @@ Il modello non conosce le corsie: un'auto ferma nella corsia di svolta può
 far rallentare chi va dritto. Nonostante questo il bilancio resta positivo.
 
 Riassunto, Willy-Brandt-Straße all'ora di punta, 0% contro 100% di auto
-DriveNow, conteggio precedente (un'ora): fermate 3,44 → 3,04 (−12%), energia
-nei freni 387 → 221 kJ (−43%), tempo di viaggio 329 → 337 s (+2%). Con ogni
-auto contata, nella versione ridotta da 30 minuti (tabella in [Effetto in
-simulazione](#effetto-in-simulazione)): fermate invariate, energia nei freni
-409 → 259 kJ (−37%), tempo dalla richiesta 392 → 468 s (+19%).
+DriveNow, con ogni auto contata (versione ridotta: 30 minuti di traffico e poi
+lo svuotamento; tabella in [Effetto in simulazione](#effetto-in-simulazione)):
+fermate invariate, energia nei freni 409 → 259 kJ (−37%), tempo dalla richiesta
+392 → 468 s (+19%; dall'ingresso in rete +17%, lungo tutto il corridoio +43%).
+**Questo risultato smentisce le vecchie conclusioni «fermate −12%» e «tempo
++2%»** del conteggio precedente (un'ora, solo viaggi finiti): le fermate non
+calano e il tempo sale molto. Le due misure hanno durata e conteggio diversi,
+quindi i numeri non si confrontano uno a uno; resta in entrambe il calo
+dell'energia nei freni. Perché il corridoio rallenti è un'analisi ancora
+aperta.
 
 ### Quando un semaforo cambia orario
 
