@@ -84,3 +84,68 @@ def test_which_sumo_lanes_an_event_closes():
     # "linker Fahrstreifen": the leftmost lane, whatever the number of lanes
     assert idx(None, RoadEvent("e", "restriction", "t", [], closed_lanes=[1], lanes_closed=1), 3) == [2]
     assert idx(None, RoadEvent("d", "closure", "t", [], blocked=True), 2) == [0, 1]
+
+
+class _FakeVehicleApi:
+    def __init__(self):
+        self.removed = []
+
+    def remove(self, vid):
+        self.removed.append(vid)
+
+    def unsubscribe(self, vid):
+        pass
+
+
+class _FakeConn:
+    def __init__(self):
+        self.vehicle = _FakeVehicleApi()
+
+
+def _stub_world(t, generate_until, departs, waiting):
+    """A SumoWorld without SUMO, enough for ``_reroute`` of cars waiting to enter."""
+    from drivenow.simulation import GroupStats
+    from drivenow.sumo_world import SumoWorld
+
+    w = SumoWorld.__new__(SumoWorld)
+    w.conn = _FakeConn()
+    w.t, w.generate_until, w.departs = t, generate_until, dict(departs)
+    w._waiting = set(waiting)
+    w.vehicles, w._xy, w._internal, w.fleet = {}, {}, set(), None
+    w.routes = {vid: ["closed", "b"] for vid in departs}
+    w._closed_edges, w._lanes_shut = {"closed"}, set()
+    w._closed, w.baseline, w.penetration, w.seed = False, None, 0.0, 1
+    w.stats = {True: GroupStats(), False: GroupStats()}
+    w.no_way_round = w.rerouted = 0
+    return w
+
+
+def test_closure_counts_a_waiting_car_taken_out_from_its_scheduled_departure():
+    w = _stub_world(t=100.0, generate_until=None, departs={"a": 60.0}, waiting=["a"])
+    w._reroute(["a"], waiting=True)
+    g = w.stats[False]
+    assert w.conn.vehicle.removed == ["a"] and g.unfinished == 1 and g.unfinished_waiting == 1
+    assert g.unfinished_time == 40.0   # from the scheduled departure, not from now
+
+
+def test_closure_skips_cars_no_longer_waiting():
+    # Cut by _cut_generation (or already on the road) in the same step: not counted twice.
+    w = _stub_world(t=100.0, generate_until=50.0, departs={"a": 60.0}, waiting=[])
+    w._reroute(["a"], waiting=True)
+    assert w.conn.vehicle.removed == [] and w.stats[False].unfinished == 0 and w.no_way_round == 0
+
+
+def test_closure_does_not_count_cars_scheduled_after_the_cut():
+    w = _stub_world(t=100.0, generate_until=50.0, departs={"a": 40.0, "b": 70.0}, waiting=["a", "b"])
+    w._reroute(["a", "b"], waiting=True)
+    g = w.stats[False]
+    assert sorted(w.conn.vehicle.removed) == ["a", "b"]
+    assert g.unfinished == 1 and g.unfinished_time == 60.0
+
+
+def test_closure_counts_a_car_loaded_before_its_departure_with_no_negative_time():
+    # SUMO loads cars ahead of their departure: taken out before it, the car still counts, with 0 s.
+    w = _stub_world(t=100.0, generate_until=None, departs={"a": 130.0}, waiting=["a"])
+    w._reroute(["a"], waiting=True)
+    g = w.stats[False]
+    assert g.unfinished == 1 and g.unfinished_time == 0.0

@@ -228,7 +228,7 @@ class GroupStats:
         Only counted and timed; its stops and energy so far are not in the per-trip figures."""
         self.unfinished += 1
         self.unfinished_waiting += 0 if entered else 1
-        self.unfinished_time += t - v.requested
+        self.unfinished_time += max(0.0, t - v.requested)   # 0 for a car taken out before its departure
 
     def summary(self) -> Dict[str, float]:
         n = max(self.trips, 1)

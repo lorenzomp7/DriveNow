@@ -605,6 +605,8 @@ class SumoWorld:
             veh = None if waiting else self.vehicles.get(vid)
             if not waiting and (veh is None or not veh.route):
                 continue
+            if waiting and vid not in self._waiting:
+                continue   # already on the road, or cut by _cut_generation in this step
             route = veh.route if veh is not None else list(self.routes.get(vid) or c.vehicle.getRoute(vid))
             first = veh.idx + 1 if veh is not None else 0       # a car on the road may finish its edge
             if not self._closed_edges.intersection(route[first:]) and not (self._lanes_shut and not self._valid(vid)):
@@ -632,8 +634,11 @@ class SumoWorld:
                     if veh is not None:
                         self._count_unfinished(veh, True)
                     else:
-                        t_req = min(self.departs.get(vid, self.t), self.t)
-                        self._count_unfinished(self._unborn(vid, t_req), False)
+                        # From its scheduled departure; a car due after the end of generation would
+                        # have been cut anyway, so it is not counted.
+                        depart = self.departs.get(vid, self.t)
+                        if self.generate_until is None or depart <= self.generate_until + 1e-9:
+                            self._count_unfinished(self._unborn(vid, depart), False)
                 try:
                     if veh is not None:
                         c.vehicle.unsubscribe(vid)   # or SUMO keeps asking for a car it no longer has
