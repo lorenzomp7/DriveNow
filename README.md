@@ -388,8 +388,14 @@ di traffico): **i numeri non si confrontano con la tabella da un'ora più sotto*
 
 Media ± deviazione standard tra i 3 semi; auto finite e teletrasporti sono
 medie arrotondate. Le auto non finite sono quelle ancora in rete al tetto di
-svuotamento (nessuna è rimasta in attesa d'ingresso). Valori per seme
-(seme 1 / 2 / 3):
+svuotamento (nessuna è rimasta in attesa d'ingresso): in 11 corse su 12 lo
+svuotamento arriva al tetto dei 30 minuti con 2–18 auto in rete. Sono auto
+vere, non un errore di conteggio: in una corsa di controllo («nessuno», seme 1)
+alla fine la lista di DriveNow e SUMO (`vehicle.getIDCount`) hanno entrambe 10
+auto, nessuna in attesa d'ingresso, e `getMinExpectedNumber` vale 10. Sono in
+coda su poche strade laterali (per esempio gli archi `-1055775015` e
+`164239555#1`) e ogni tanto avanzano di pochi metri, quindi il teletrasporto di
+SUMO (dopo 300 s da ferme) non scatta. Valori per seme (seme 1 / 2 / 3):
 
 | Consiglio | Fermate | Energia nei freni (kJ) | Tempo (s) | Auto finite | Teletrasporti |
 |---|---|---|---|---|---|
