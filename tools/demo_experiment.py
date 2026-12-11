@@ -74,10 +74,11 @@ def markdown(summary, meta) -> str:
              "| DriveNow | Auto (finite / totali) | Tempo (s) | Di cui attesa all'ingresso (s) | Fermate | Frenate | Energia freni (kJ) |",
              "|---|---|---|---|---|---|---|"]
     for r in summary:
-        lines.append(f"| {round(100 * r['penetration'])} % | {r['trips']:g} / {r['vehicles_total']:g} | "
+        lines.append(f"| {round(100 * r['penetration'])} % | {round(r['trips'])} / {round(r['vehicles_total'])} | "
                      f"{pm(r, 'travel_time')} | {pm(r, 'insertion_delay')} | {pm(r, 'stops')} | "
                      f"{pm(r, 'brake_events')} | {pm(r, 'brake_energy_kj')} |")
-    lines += ["", "Media ± deviazione standard tra i semi, per auto finita; le auto non finite sono contate a parte."]
+    lines += ["", "Media ± deviazione standard tra i semi, per auto finita (auto finite e totali: medie arrotondate); "
+                  "le auto non finite sono contate a parte."]
     return "\n".join(lines) + "\n"
 
 

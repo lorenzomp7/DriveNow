@@ -110,3 +110,14 @@ def test_agent_state_has_the_repository_layout():
         assert all(s[4] in (0.0, 1.0, 2.0, 3.0) for s in state.values())
     finally:
         w.close()
+
+
+def test_markdown_rounds_the_mean_car_counts():
+    meta = {"net": "n.net.xml", "demand": 300, "duration": 1800, "until": 3600, "warmup": 0, "dt": 0.2,
+            "seeds": [1, 2, 3], "agent": "nessuno"}
+    row = {"controller": "fixed", "timing": "", "advice": "none", "trips": 1177.33, "vehicles_total": 1177.67,
+           "false_green_s": 0.0}
+    for k in ("travel_time_s", "insertion_delay_s", "stops", "brake_energy_kj"):
+        row[k], row[k + "_sd"] = 1.0, 0.1
+    text = ppo_bench.markdown([row], meta)
+    assert "| 1177 / 1178 |" in text and "1177.33" not in text   # means over the seeds, rounded

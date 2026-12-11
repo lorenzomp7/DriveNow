@@ -2,6 +2,6 @@ Rete `2_2_intersections.net.xml`, domanda 300.0 veicoli/h per ingresso per 1800.
 
 | Semafori | Regole | Consiglio | Auto finite / totali | Tempo (s) | Attesa all'ingresso (s) | Fermate | Energia freni (kJ) | Δ tempo | Δ fermate | Δ energia | Verde promesso falso (s) |
 |---|---|---|---|---|---|---|---|---|---|---|---|
-| ciclo fisso | – | GLOSA di SUMO | 1177.33 / 1177.33 | 93.67 ± 0.95 | 0.03 ± 0.06 | 0.17 ± 0.02 | 120.37 ± 2.56 |  |  |  | 0 |
+| ciclo fisso | – | GLOSA di SUMO | 1177 / 1177 | 93.67 ± 0.95 | 0.03 ± 0.06 | 0.17 ± 0.02 | 120.37 ± 2.56 |  |  |  | 0 |
 
-Media ± deviazione standard tra i semi; Δ rispetto agli stessi semafori senza consiglio.
+Media ± deviazione standard tra i semi (auto finite e totali: medie arrotondate); Δ rispetto agli stessi semafori senza consiglio.

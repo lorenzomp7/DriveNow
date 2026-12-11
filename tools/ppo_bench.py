@@ -338,12 +338,12 @@ def markdown(summary: Sequence[Dict], meta: Dict) -> str:
 
     for r in summary:
         lines.append(f"| {names[r['controller']]} | {rules[r['timing']]} | {adv[r['advice']]} | "
-                     f"{r['trips']:g} / {r['vehicles_total']:g} | "
+                     f"{round(r['trips'])} / {round(r['vehicles_total'])} | "
                      f"{pm(r, 'travel_time_s')} | {pm(r, 'insertion_delay_s')} | {pm(r, 'stops')} | {pm(r, 'brake_energy_kj')} | "
                      f"{pct(r, 'travel_time_s')} | {pct(r, 'stops')} | {pct(r, 'brake_energy_kj')} | "
                      f"{r['false_green_s']:g} |")
     lines.append("")
-    lines.append("Media ± deviazione standard tra i semi; Δ rispetto agli stessi semafori senza consiglio.")
+    lines.append("Media ± deviazione standard tra i semi (auto finite e totali: medie arrotondate); Δ rispetto agli stessi semafori senza consiglio.")
     return "\n".join(lines) + "\n"
 
 

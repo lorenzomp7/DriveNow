@@ -85,3 +85,13 @@ def test_wzdx_experiment_old_count(tmp_path):
     o = r["others"]
     assert r["count"].startswith("previous") and o["unfinished"] == 0 and o["insertion_delay"] == 0
     assert r["still_in_network"] > 0   # the cars on the road at the end are simply not counted
+
+
+def test_demo_experiment_rounds_the_mean_car_counts():
+    de = _tool("demo_experiment")
+    row = {"penetration": 0.0, "seeds": 3, "trips": 1178.33, "vehicles_total": 1257.67}
+    for k in ("travel_time", "insertion_delay", "stops", "brake_events", "brake_energy_kj"):
+        row[k], row[k + "_sd"] = 1.0, 0.1
+    meta = {"demand": 220, "minutes": 30, "drain": 0, "seeds": [1, 2, 3], "old_count": True}
+    text = de.markdown([row], meta)
+    assert "| 1178 / 1258 |" in text and "1178.33" not in text
