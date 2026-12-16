@@ -57,7 +57,13 @@ Il callback `finestre_impegnate(edge_id, next_edge_id, t)` restituisce
 `([(inizio, fine), ...], nome_gruppo)` oppure `None` se non conosce quel movimento.
 Gli intervalli sono in secondi **relativi a `t`**, solo per verdi garantiti,
 escludendo il giallo. Una lista vuota indica nessun verde noto nell'orizzonte;
-`None` indica assenza di previsione. I margini del motore DriveNow restano attivi.
+`None` indica assenza di previsione: il semaforo diventa «senza dati» e, con
+l'impostazione predefinita `Advisor.unknown_lights = "block"`, nessun semaforo oltre
+quello viene usato per il consiglio. I margini del motore DriveNow restano attivi.
+La tupla può continuare con altri elementi, nell'ordine comune a tutte le sorgenti
+(commento di `WindowsFn` in `drivenow/advisor.py`): `certo`, qualità, finestre sicure e
+`previsione`. Le finestre imparate da `learn_signals=True` sono segnate come previsione
+(sesto elemento vero) e ricevono `Advisor.forecast_margin` quando è impostato.
 Il chiamante deve mantenere la previsione coerente con le successive azioni
 semaforiche: il solo colore attuale o l'XML non bastano per un agente adattivo.
 Questa integrazione non aggiunge un previsore di azioni RL.

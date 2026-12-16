@@ -88,7 +88,12 @@ finestre certe, certe + probabili.
 
 Rete 2×2, 216 veicoli/h per ingresso (la probabilità 0,06 al secondo del repository) per
 1000 s, simulazione fino a 1250 s, riscaldamento 200 s (contano i viaggi conclusi dopo),
-passo 0,2 s, semi 1, 2, 3, pesi sha256 `6a234a23e975…`:
+passo 0,2 s, semi 1, 2, 3, pesi sha256 `6a234a23e975…`. Queste misure sono precedenti alla
+regola sul semaforo senza dati (`Advisor.unknown_lights = "block"`, README, punto 8 di «Come
+funziona il calcolo»): allora un semaforo senza finestre veniva saltato e si usava quello dopo,
+oggi blocca il consiglio per i semafori oltre. La regola cambia soprattutto i casi «solo
+certe», dove un semaforo senza finestre certe è senza dati; per rifare queste tabelle uguali
+`--unknown-lights ignore`, altrimenti vanno rimisurate tutte con il default:
 
 | Semafori | Regole | Consiglio | Viaggi | Tempo (s) | Fermate | Energia freni (kJ) | Δ tempo | Δ fermate | Δ energia | Verde promesso falso (s) |
 |---|---|---|---|---|---|---|---|---|---|---|

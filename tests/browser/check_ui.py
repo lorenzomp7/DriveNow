@@ -58,6 +58,28 @@ def main():
                     with runner.lock:
                         assert runner.world.cfg.penetration == .75
                         assert runner.world.cfg.demand == 400
+                    # Panel texts for a light without data and for one beyond the activation distance
+                    # (the selected car's row is patched and the panel redrawn in the same task).
+                    panel = page.evaluate("""() => {
+                        const out = {};
+                        for (const [nk, kc] of [["unknown", 0], ["unknown", 4], ["far", 0]]) {
+                            const v = frame.vehicles.find((r) => r[0] === selected);
+                            v[7] = kc; v[9] = 30; v[11] = nk; v[12] = null; v[13] = 120;
+                            updateHud();
+                            out[nk + kc] = [document.querySelector('#kind').textContent,
+                                            document.querySelector('#advice').textContent,
+                                            document.querySelector('#next').textContent];
+                        }
+                        return out;
+                    }""")
+                    assert panel['unknown0'] == ['Semaforo senza dati',
+                                                 'Semaforo senza dati tra 120 m: guida secondo il semaforo.',
+                                                 'Semaforo senza dati · 120 m'], panel
+                    assert panel['unknown4'][0] == 'Semaforo senza dati', panel
+                    assert panel['unknown4'][1] == ('Semaforo senza dati tra 120 m: guida secondo il semaforo; '
+                                                    'non superare 30 km/h.'), panel
+                    assert panel['far0'][1] == 'Semaforo tra 120 m: guida normalmente, il consiglio parte più vicino.', panel
+                    assert panel['far0'][2] == 'Semaforo · 120 m', panel
                     page.locator('#map').hover()
                     zoom = page.evaluate('view.s')
                     page.mouse.wheel(0, -200)

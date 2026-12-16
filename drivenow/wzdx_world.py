@@ -77,7 +77,8 @@ class WzdxWorld(ProbeReports, SumoWorld):
         w = self.probe.green_windows(edge, t, 120)
         if w is None:
             return None   # not learned yet: no advice for this light, never a guessed green
-        return w, "probe:" + edge, self.probe.timing(edge, t).level == "confirmed"
+        # Learned from the cars: a forecast ([5] of the windows_fn contract, see advisor.py).
+        return w, "probe:" + edge, self.probe.timing(edge, t).level == "confirmed", None, None, True
 
     def step(self) -> None:
         super().step()

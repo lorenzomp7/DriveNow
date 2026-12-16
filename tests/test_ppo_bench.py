@@ -82,6 +82,14 @@ def test_every_case_gets_the_same_cars(tmp_path):
             for c, t, adv in (("fixed", "", "none"), ("ppo", "rules", "committed"))]
     assert all(r["false_green_s"] == 0 for r in rows)
     assert all(r["trips"] > 20 for r in rows)
+    assert all(r["unknown_lights"] == "block" for r in rows)   # the default, recorded with the run
+
+
+def test_the_rule_for_lights_without_data_can_be_the_old_one(tmp_path):
+    a = ppo_bench.write_routes(NET, 216, 300, 7, str(tmp_path / "a"))
+    row = ppo_bench.run_case(NET, "ppo", "rules", "certain", 7, a, until=60, warmup=10,
+                             policy_factory=ppo_bench.random_policy, unknown_lights="ignore")
+    assert row["unknown_lights"] == "ignore" and row["false_green_s"] == 0
 
 
 def test_agent_state_has_the_repository_layout():

@@ -220,7 +220,7 @@ def sha256(path: str) -> str:
 
 def run_case(net_path: str, controller: str, timing: str, advice: str, seed: int, route_file: str,
              until: float, warmup: float, policy_factory: Optional[Callable[[int], Policy]] = None,
-             dt: float = 0.2) -> Dict:
+             dt: float = 0.2, unknown_lights: str = "block") -> Dict:
     penetration = 0.0 if advice == "none" else 1.0
     label = f"bench_{controller}_{timing}_{advice}_{seed}_{os.getpid()}"
     t0 = time.time()
@@ -229,6 +229,7 @@ def run_case(net_path: str, controller: str, timing: str, advice: str, seed: int
     else:
         w = AgentWorld(net_path, policy_factory(seed), TIMINGS[timing], advice=advice,
                        penetration=penetration, seed=seed, dt=dt, route_file=route_file, label=label)
+    w.advisor.unknown_lights = unknown_lights   # 'ignore': the rule before N°1, for old tables
     reset = False
     try:
         while w.t < until - 1e-9:
@@ -243,7 +244,7 @@ def run_case(net_path: str, controller: str, timing: str, advice: str, seed: int
         s = both.summary()
         row = {
             "controller": controller, "timing": timing if controller != "fixed" else "",
-            "advice": advice, "seed": seed, "penetration": penetration,
+            "advice": advice, "seed": seed, "penetration": penetration, "unknown_lights": unknown_lights,
             "trips": s["trips"], "travel_time_s": s["travel_time"], "stops": s["stops"],
             "brake_energy_kj": s["brake_energy_kj"], "red_runs": s["red_runs"],
             "false_green_s": round(getattr(w, "false_green", 0.0), 1),
@@ -291,7 +292,7 @@ def markdown(summary: Sequence[Dict], meta: Dict) -> str:
         f"Rete `{meta['net']}`, domanda {meta['demand']} veicoli/h per ingresso per {meta['duration']} s, "
         f"simulazione fino a {meta['until']} s, riscaldamento {meta['warmup']} s (contano i viaggi conclusi dopo), "
         f"passo {meta['dt']} s, semi {', '.join(map(str, meta['seeds']))}, quota DriveNow 0 % (nessun consiglio) "
-        f"o 100 %. Agente: {meta['agent']}.",
+        f"o 100 %. Agente: {meta['agent']}. Semaforo senza dati: `{meta.get('unknown_lights', 'block')}`.",
         "",
         "| Semafori | Regole | Consiglio | Viaggi | Tempo (s) | Fermate | Energia freni (kJ) | Δ tempo | Δ fermate | Δ energia | Verde promesso falso (s) |",
         "|---|---|---|---|---|---|---|---|---|---|---|",
@@ -335,6 +336,9 @@ def main(argv=None) -> int:
     ap.add_argument("--dt", type=float, default=0.2)
     ap.add_argument("--cases", nargs="+", help="controller:timing:advice, e.g. ppo:rules:committed")
     ap.add_argument("--out", help="write OUT.csv, OUT.json and OUT.md")
+    ap.add_argument("--unknown-lights", choices=["block", "ignore"], default="block",
+                    help="a light without data: block the advice for the lights beyond it (default) "
+                         "or skip it (the rule before, as in the older tables)")
     args = ap.parse_args(argv)
 
     if args.agent == "ppo":
@@ -363,7 +367,7 @@ def main(argv=None) -> int:
             routes[seed] = sha256(kept)
             for controller, timing, advice in cases:
                 row = run_case(args.net, controller, timing, advice, seed, kept, args.until, args.warmup,
-                               factory, args.dt)
+                               factory, args.dt, args.unknown_lights)
                 rows.append(row)
                 print(json.dumps(row), flush=True)
     finally:
@@ -371,6 +375,7 @@ def main(argv=None) -> int:
     summary = summarise(rows)
     meta = {"net": os.path.basename(args.net), "demand": args.demand, "duration": args.duration,
             "until": args.until, "warmup": args.warmup, "dt": args.dt, "seeds": args.seeds,
+            "unknown_lights": args.unknown_lights,
             "routes_sha256": routes, "agent": agent_text, "agent_detail": agent,
             "timings": {k: vars(v) for k, v in TIMINGS.items()}}
     text = markdown(summary, meta)

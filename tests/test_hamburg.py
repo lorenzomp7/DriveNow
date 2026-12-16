@@ -170,3 +170,50 @@ def test_open_street_data_in_the_hamburg_simulation():
         assert plain._route_file.endswith("routes.rou.xml")
     finally:
         plain.close()
+
+
+def test_willy_brandt_advice_never_looks_past_a_light_without_data():
+    # N°1: a light without data (no forecast, not learned yet) may be red: no advice may be
+    # given for a light beyond it.
+    pytest.importorskip("traci")
+    from drivenow.hamburg.world import HamburgWorld
+
+    try:
+        w = HamburgWorld(scenario="willy-brandt", penetration=1.0, label="hh_unknown")
+    except RuntimeError as exc:
+        pytest.skip(str(exc))
+    try:
+        for _ in range(int(90 / w.dt)):
+            w.step()
+        occ = w.occupancy()
+        seen_unknown = 0
+        for veh in w.vehicles.values():
+            if not veh.route:
+                continue
+            controls, _ = w.advisor.controls_ahead(veh.route, veh.idx, veh.pos, w.t, occ, veh.v)
+            kinds = [c.kind for c in controls]
+            if "unknown" in kinds:
+                seen_unknown += 1
+                assert "signal" not in kinds[kinds.index("unknown"):], kinds
+            adv, nc = veh.advice, veh.next_control
+            if adv is not None and nc is not None and nc.kind == "unknown":
+                # The nearest light has no data: no green advice at all.
+                assert adv.kind not in ("go", "slow", "stop"), adv
+                assert any(n.startswith("unknown:") for n in adv.notes)
+        assert seen_unknown > 0
+        # N°37: Hamburg's statistical forecast is flagged as a forecast ([5]); the oracle is not.
+        sig = next(s for e in w.edge_ds if (s := w._windows(e, None, w.t)) is not None)
+        assert len(sig) == 6 and sig[5] is True and sig[2] is True
+        w.forecast = "oracle"
+        w._wcache.clear()
+        sig = next(s for e in w.edge_ds if (s := w._windows(e, None, w.t)) is not None)
+        assert len(sig) == 2
+        w.forecast = "predict"
+        w._wcache.clear()
+        w.advisor.unknown_lights = "ignore"
+        for veh in w.vehicles.values():
+            if veh.route:
+                controls, _ = w.advisor.controls_ahead(veh.route, veh.idx, veh.pos, w.t, occ, veh.v)
+                assert all(c.kind != "unknown" for c in controls)
+    finally:
+        w.close()

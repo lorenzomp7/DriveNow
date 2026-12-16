@@ -35,11 +35,15 @@ ap.add_argument("--warmup", type=float, default=10, help="minutes not counted at
 ap.add_argument("--seed", type=int, default=1)
 ap.add_argument("--scale", type=float, default=1.0)
 ap.add_argument("--out", default=None)
+ap.add_argument("--unknown-lights", choices=["block", "ignore"], default="block",
+                help="a light without data: block the advice for the lights beyond it (default) "
+                     "or skip it (the rule before, as in the older tables)")
 a = ap.parse_args()
 
 w = WzdxWorld(a.scenario, penetration=0.0 if a.mode == "none" else a.penetration, lights=a.lights,
               events=a.events, seed=a.seed, scale=a.scale, warmup=a.warmup * 60,
-              label=f"wzdx_{a.scenario}_{a.mode}_{a.lights}_{a.events}_{a.seed}_{a.penetration}")
+              label=f"wzdx_{a.scenario}_{a.mode}_{a.lights}_{a.events}_{a.seed}_{a.penetration}_{a.unknown_lights}")
+w.advisor.unknown_lights = a.unknown_lights
 t0 = time.time()
 for i in range(int(a.minutes * 60 / w.dt)):
     w.step()
@@ -47,6 +51,7 @@ for i in range(int(a.minutes * 60 / w.dt)):
         print(a.mode, round(w.t), "s, vehicles", len(w.vehicles), "wall", round(time.time() - t0), flush=True)
 eq = a.mode != "none"
 res = {"scenario": a.scenario, "mode": a.mode, "lights": a.lights, "events": a.events, "seed": a.seed,
+       "unknown_lights": a.unknown_lights,
        "penetration": a.penetration if eq else 0.0, "minutes": a.minutes, "warmup_min": a.warmup, "scale": a.scale,
        "veh_per_hour_assumed": w.info.get("veh_per_hour"), "work_zone": w.info.get("event"),
        "events_on_network": len(w.road_events), "events_in_force_at_start": sum(w._applied.values()),
