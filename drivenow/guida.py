@@ -78,9 +78,11 @@ class Guida:
         # speed. Never more than ``guida_max`` entries; the expired ones (older than TTL) are dropped at every
         # access (request, status) and no cleaning thread exists. Not the fleet's database.
         # Towards the archive of the lights (voce 77): only counts per light and minute, {"semaforo",
-        # "intervallo", "conteggio"}; no pseudonym, position or edge. Born empty, never above ``guida_max``.
+        # "intervallo", "conteggio"}; no pseudonym, position or edge. Born empty, never above ``guida_max``: beyond
+        # that the oldest aggregates are lost (deque ``maxlen``).
         self.coda: deque = deque(maxlen=guida_max)
-        self.durate: deque = deque(maxlen=guida_max)   # s taken by the last answers (for /api/status)
+        # s of the advice computation only (not body reading, not the lock wait): for /api/status
+        self.durate: deque = deque(maxlen=guida_max)
         self.attivi: Dict[str, float] = {}
 
     def _scadenze(self, t: float) -> None:

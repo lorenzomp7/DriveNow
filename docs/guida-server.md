@@ -19,11 +19,19 @@ Memoria: la posizione (strada, punto, velocità) serve solo a rispondere e non v
 resta soltanto l'istante dell'ultima richiesta, al massimo `GUIDA_MAX` pseudonimi, dimenticati dopo 10 s (la pulizia
 avviene a ogni richiesta e a ogni `/api/status`; non c'è un thread di pulizia). La posizione non entra nella flotta.
 La coda verso l'archivio dei semafori tiene solo aggregati `{semaforo, intervallo (60 s), conteggio}` (al massimo
-`GUIDA_MAX`), senza pseudonimo, posizione o strada; i nodi che non sono semafori sono scartati. L'archivio vero
+`GUIDA_MAX`), senza pseudonimo, posizione o strada; i nodi che non sono semafori sono scartati. Oltre `GUIDA_MAX` aggregati la coda perde i più vecchi (`deque` con `maxlen`). L'archivio vero
 non esiste ancora (voce 77): la coda si svuota solo con il riavvio.
 
 `GET /api/status`: `{"guidatori", "celle" (0: le celle non ci sono ancora), "risposta_ms": {"p50", "p95", "n"}}`;
-i tempi sono quelli degli ultimi `GUIDA_MAX` consigli.
+i tempi sono quelli degli ultimi `GUIDA_MAX` consigli. `risposta_ms` misura solo il calcolo del consiglio: esclude
+la lettura del corpo e l'attesa del lock.
+
+## Rischi rimasti (non corretti)
+
+- Pseudonimi scelti dal client: chi ne inventa 50 nuovi ogni 10 s può saturare il tetto `GUIDA_MAX` e far dare 429
+  a tutti gli altri guidatori.
+- Chiunque può gonfiare i conteggi della coda con fino a 10 passaggi uguali per richiesta. Da considerare prima
+  della voce 77 (archivio): oggi i conteggi non sono verificabili.
 
 La demo (`python -m drivenow.server`) ferma la simulazione quando nessuna diretta (`/api/stream`) è aperta e la
 riprende alla prima connessione.
