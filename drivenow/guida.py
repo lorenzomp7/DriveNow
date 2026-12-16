@@ -18,6 +18,7 @@ import math
 import os
 import threading
 import time
+from collections import deque
 from typing import Callable, Dict, Optional, Tuple
 
 from .advisor import Advisor
@@ -27,6 +28,9 @@ KMH = 3.6
 GUIDA_MAX_DEFAULT = 50
 TTL = 10.0         # s: a driver is active, and its position is kept, for this long after its last request
 INTERVALLO = 1.0   # s: one request per pseudonym
+PASSAGGI_MAX = 10  # passages a request may carry
+BUCKET = 60        # s: aggregation interval of the passages sent towards the archive
+PASSAGGIO_ETA = 600.0  # s: older passages (or in the future) are not counted
 
 
 def guida_max_da_env(environ=None) -> int:
@@ -71,6 +75,9 @@ class Guida:
         self.lock = threading.Lock()
         # pseudonym -> (time, edge, pos, v) of its last accepted request: the active drivers. Never more
         # than ``guida_max`` entries, none older than TTL. Not the fleet's database: it never feeds the advice.
+        # Towards the archive of the lights (voce 77): only counts per light and minute, {"semaforo",
+        # "intervallo", "conteggio"}; no pseudonym, position or edge. Born empty, never above ``guida_max``.
+        self.coda: deque = deque(maxlen=guida_max)
         self.attivi: Dict[str, Tuple[float, str, float, float]] = {}
 
     def _scadenze(self, t: float) -> None:
@@ -94,6 +101,9 @@ class Guida:
         if e is None or pos is None or v is None or not 0 <= v < 70:
             return 400, None
         pos = min(max(pos, 0.0), e.length)
+        passaggi = body.get("passaggi", [])
+        if not isinstance(passaggi, list) or len(passaggi) > PASSAGGI_MAX:
+            return 400, None
         with self.lock:
             t = self.now()
             self._scadenze(t)
@@ -103,7 +113,25 @@ class Guida:
             if last is None and len(self.attivi) >= self.guida_max:
                 return 429, None
             self.attivi[p] = (t, edge, pos, v)
+            self._in_coda(passaggi, t)
             return 200, self._consiglio(edge, pos, v, t)
+
+    def _in_coda(self, passaggi, t: float) -> None:
+        """Count the passages at lights (``{"nodo", "t"}``); anything else is dropped."""
+        for x in passaggi:
+            if not isinstance(x, dict):
+                continue
+            nodo, ts = x.get("nodo"), _numero(x.get("t"))
+            node = self.net.nodes.get(nodo) if isinstance(nodo, str) else None
+            if node is None or node.kind != "signal" or ts is None or not t - PASSAGGIO_ETA <= ts <= t + 1.0:
+                continue
+            intervallo = int(ts // BUCKET) * BUCKET
+            for a in self.coda:
+                if a["semaforo"] == nodo and a["intervallo"] == intervallo:
+                    a["conteggio"] += 1
+                    break
+            else:
+                self.coda.append({"semaforo": nodo, "intervallo": intervallo, "conteggio": 1})
 
     def _consiglio(self, edge: str, pos: float, v: float, t: float) -> Dict:
         adv, first = self.advisor.advise([edge], 0, pos, v, t, {})

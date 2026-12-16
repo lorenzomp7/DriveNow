@@ -218,3 +218,65 @@ def test_http_corpo_troppo_grande_413_senza_leggerlo_e_lunghezza_falsa_400(monke
         assert _raw(base, head % 1024, b" " * 1024) == 400
     finally:
         srv.shutdown()
+
+
+def _nodi(net):
+    sig = [n.id for n in net.nodes.values() if n.kind == "signal"]
+    other = next(n.id for n in net.nodes.values() if n.kind != "signal")
+    return sig, other
+
+
+def test_la_coda_nasce_vuota_e_tiene_solo_aggregati_per_semaforo():
+    net = demo_city()
+    sig, other = _nodi(net)
+    t = [1000.0]
+    g = Guida(net, None, 50, now=lambda: t[0])
+    assert len(g.coda) == 0
+    passaggi = [{"nodo": sig[0], "t": 950.0}, {"nodo": sig[0], "t": 959.9}, {"nodo": sig[1], "t": 955.0},
+                {"nodo": sig[0], "t": 899.0}]      # un altro intervallo di 60 s
+    assert g.rispondi(_body(net, passaggi=passaggi))[0] == 200
+    assert sorted((a["semaforo"], a["intervallo"], a["conteggio"]) for a in g.coda) == sorted([
+        (sig[0], 900, 2), (sig[1], 900, 1), (sig[0], 840, 1)])
+    for a in g.coda:
+        assert set(a) == {"semaforo", "intervallo", "conteggio"}
+    # niente pseudonimo, posizione o strada nella coda
+    assert "a1" not in repr(list(g.coda)) and _edge(net).id not in repr(list(g.coda))
+
+
+def test_la_coda_scarta_nodi_non_semaforo_tempi_assurdi_e_voci_malformate():
+    net = demo_city()
+    sig, other = _nodi(net)
+    g = Guida(net, None, 50, now=lambda: 1000.0)
+    brutti = [{"nodo": other, "t": 990.0}, {"nodo": "nessuno", "t": 990.0}, {"nodo": sig[0], "t": 5000.0},
+              {"nodo": sig[0], "t": 1.0}, {"nodo": sig[0], "t": float("nan")}, {"nodo": sig[0]}, "x", 7,
+              {"nodo": 3, "t": 990.0}, {"nodo": sig[0], "t": "990"}]
+    assert g.rispondi(_body(net, passaggi=brutti))[0] == 200
+    assert len(g.coda) == 0
+    # passaggi che non e' una lista, o troppi: richiesta sbagliata
+    assert g.rispondi(_body(net, p="b", passaggi="x"))[0] == 400
+    assert g.rispondi(_body(net, p="c", passaggi=[{"nodo": sig[0], "t": 990.0}] * 11))[0] == 400
+    assert len(g.coda) == 0
+
+
+def test_una_richiesta_rifiutata_non_mette_nulla_in_coda():
+    net = demo_city()
+    sig, _ = _nodi(net)
+    g = Guida(net, None, 50, now=lambda: 1000.0)
+    p = [{"nodo": sig[0], "t": 990.0}]
+    assert g.rispondi(_body(net, passaggi=p))[0] == 200
+    assert g.rispondi(_body(net, passaggi=p))[0] == 429       # stesso pseudonimo, troppo presto
+    assert g.rispondi(_body(net, edge="no-such-edge", p="b", passaggi=p))[0] == 400
+    assert [a["conteggio"] for a in g.coda] == [1]
+
+
+def test_la_coda_ha_un_tetto():
+    net = demo_city()
+    sig, _ = _nodi(net)
+    t = [1000.0]
+    g = Guida(net, None, 4, now=lambda: t[0])
+    for i in range(30):
+        t[0] += 61.0
+        g.rispondi(_body(net, p="a", passaggi=[{"nodo": sig[0], "t": t[0] - 1}]))
+    assert len(g.coda) == 4
+    assert g.coda.maxlen == 4
+    assert [a["intervallo"] for a in g.coda] == sorted(a["intervallo"] for a in g.coda)
