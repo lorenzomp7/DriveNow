@@ -184,3 +184,47 @@ def test_guida_non_prende_runner_lock_nemmeno_per_status():
             assert done == [200], "/api/guida o /api/status aspettano i lock della demo"
     finally:
         srv.shutdown()
+
+
+def test_secondo_giro_attivi_contiene_solo_l_istante_anche_via_http():
+    from drivenow.guida import Guida
+    from drivenow.network import demo_city
+    net = demo_city()
+    g = Guida(net, None, 5)
+    e = next(e for e in net.edges.values() if net.nodes[e.to_node].kind == "signal")
+    assert g.rispondi({"p": "zz", "edge": e.id, "pos": 123.456, "v": 7.891})[0] == 200
+    assert all(isinstance(v, float) for v in g.attivi.values())
+    r = repr(g.__dict__)
+    for s in (e.id, "123.456", "7.891"):
+        assert s not in r
+
+
+def test_secondo_giro_intervallo_minimo_ai_bordi():
+    from drivenow.guida import Guida, INTERVALLO_MIN
+    from drivenow.network import demo_city
+    net = demo_city()
+    t = [100.0]
+    g = Guida(net, None, 5)
+    g.now = lambda: t[0]
+    e = next(e for e in net.edges.values() if net.nodes[e.to_node].kind == "signal")
+    b = {"p": "bb", "edge": e.id, "pos": 50.0, "v": 8.0}
+    assert g.rispondi(dict(b))[0] == 200
+    t[0] += INTERVALLO_MIN - 0.01
+    assert g.rispondi(dict(b))[0] == 429
+    t[0] += 0.01                       # il rifiuto non sposta l'istante: ora sono passati 0,8 s dall'ultimo accettato
+    assert g.rispondi(dict(b))[0] == 200
+
+
+def test_secondo_giro_i_campioni_di_risposta_arrivano_a_campioni_max_oltre_guida_max():
+    from drivenow.guida import CAMPIONI_MAX, Guida
+    from drivenow.network import demo_city
+    net = demo_city()
+    g = Guida(net, None, 3)
+    e = next(e for e in net.edges.values() if net.nodes[e.to_node].kind == "signal")
+    n = CAMPIONI_MAX + 20
+    t = [0.0]
+    g.now = lambda: t[0]
+    for i in range(n):
+        t[0] += 11.0                   # ogni volta il guidatore precedente e' scaduto
+        assert g.rispondi({"p": "c%d" % i, "edge": e.id, "pos": 50.0, "v": 8.0})[0] == 200
+    assert len(g.durate) == CAMPIONI_MAX and CAMPIONI_MAX > 3

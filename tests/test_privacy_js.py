@@ -81,3 +81,23 @@ def test_se_la_risposta_non_e_ok_i_passaggi_tornano_in_attesa():
       })();""")
     A = [{"nodo": "A", "t": 1}]
     assert r == [None, A, A, None]
+
+
+def test_se_la_richiesta_fallisce_i_passaggi_tornano_in_attesa():
+    r = _node("""
+      const inviati = [];
+      let rifiuta = true;
+      const v = P.nuovoViaggio((b) => { inviati.push(b); return rifiuta ? Promise.reject(new Error("rete")) : Promise.resolve({ok: true}); });
+      process.on("unhandledRejection", () => {});               // il chiamante vero gestisce l'errore di rete
+      (async () => {
+        v.campione({edge: "e", pos: 400, v: 5, metri: 400, passaggio: "A", t: 1});
+        v.campione({edge: "e", pos: 700, v: 5, metri: 700});    // parte, la rete cade
+        await new Promise((r) => setTimeout(r, 10));
+        rifiuta = false;
+        v.campione({edge: "e", pos: 710, v: 5, metri: 710});    // riparte
+        await new Promise((r) => setTimeout(r, 10));
+        v.campione({edge: "e", pos: 720, v: 5, metri: 720});    // consegnato: non ripete
+        console.log(JSON.stringify(inviati.map((b) => b.passaggi || null)));
+      })();""")
+    A = [{"nodo": "A", "t": 1}]
+    assert r == [None, A, A, None]
