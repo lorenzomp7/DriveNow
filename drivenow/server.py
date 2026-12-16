@@ -277,7 +277,7 @@ def build_world(args):
         from .hamburg.world import HamburgWorld
 
         return HamburgWorld(scenario=args.hamburg, penetration=args.penetration, forecast=args.forecast,
-                            seed=args.seed, gui=args.gui)
+                            seed=args.seed, gui=args.gui, predictor=args.predictor)
     if args.sumo:
         from .sumo_world import SumoWorld
 
@@ -300,6 +300,8 @@ def main(argv=None) -> None:
                     help="real Hamburg corridor: gaertnerstrasse (default) or willy-brandt (needs SUMO)")
     ap.add_argument("--forecast", choices=["predict", "oracle"], default="predict",
                     help="with --hamburg: forecast the lights from the past, or use the recorded future")
+    ap.add_argument("--predictor", choices=["profile", "cluster"], default="profile",
+                    help="with --hamburg: forecast from all recent cycles, or from the group of similar cycles")
     ap.add_argument("--gui", action="store_true", help="with --sumo, open sumo-gui as well")
     ap.add_argument("--restart-every", type=float, default=0.0, metavar="SECONDS",
                     help="start the scenario again from the beginning when its clock reaches SECONDS "

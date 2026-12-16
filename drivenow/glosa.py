@@ -18,7 +18,7 @@ All quantities are SI: metres, seconds, m/s. Times are relative to "now".
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Callable, Iterable, List, Optional, Sequence, Tuple
 
 Window = Tuple[float, float]  # (start, end) seconds from now
@@ -289,6 +289,9 @@ class Control:
     certain: bool = True   # a signal whose timing is only suspected: see ``advise``
     shown_distance: Optional[float] = None  # where it really is, when ``distance`` is an equivalent
     margin: Optional[float] = None  # s from both edges of each green (None: ``Margins``); see effective_windows
+    # When ``windows`` also include probable stretches of a forecast: the certain part
+    # alone (see ``advise``). None: every window is as sure as ``certain`` says.
+    sure_windows: Optional[Sequence[Window]] = None
 
 
 def recommend(
@@ -334,6 +337,13 @@ def advise(
     ``uncertain_drop`` below the advice without it, or coasting to its line,
     the light is left out. A wrong forecast then costs little time, and a right
     one still spares some braking.
+
+    Windows with probable stretches (``sure_windows`` set) are limited both
+    ways and for every kind of advice: the alternative keeps the light with its
+    certain windows only, and if the two advices differ by more than
+    ``uncertain_drop``, or only one of them is a stop, the certain one is used
+    (note ``probable-dropped:<node>``; ``probable:<node>`` when kept). A
+    probable green can thus neither slow the car much nor speed it up much.
     """
     res = _advise(controls, v0, speed_limit, profile, margins, max_signals)
     first = None
@@ -343,7 +353,24 @@ def advise(
         if c.kind == "signal":
             first = c
             break
-    if first is None or first.certain or res.kind not in ("slow", "stop"):
+    if first is None:
+        return res
+    if first.sure_windows is not None:
+        sure_only = replace(first, windows=list(first.sure_windows), sure_windows=None)
+        alt = advise([sure_only if c is first else c for c in controls], v0, speed_limit, profile, margins,
+                     max_signals, uncertain_drop)
+        if (res.kind == "stop") != (alt.kind == "stop"):
+            differs = True
+        elif res.target is None or alt.target is None:
+            differs = res.target is not alt.target
+        else:
+            differs = abs(res.target - alt.target) > uncertain_drop
+        if differs:
+            alt.notes.append(f"probable-dropped:{first.node}")
+            return alt
+        res.notes.append(f"probable:{first.node}")
+        return res
+    if first.certain or res.kind not in ("slow", "stop"):
         return res
     alt = advise([c for c in controls if c is not first], v0, speed_limit, profile, margins, max_signals,
                  uncertain_drop)
