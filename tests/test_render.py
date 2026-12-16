@@ -53,9 +53,10 @@ def test_amministratore_bloccato_fin_dal_primo_avvio():
     # il codice non è mai scritto nella repo: Render ne genera uno, il workflow mette quello di GitHub
     block = re.search(r"- key: DRIVENOW_ADMIN_TOKEN\s*\n(\s+\S.*\n?)", RENDER)
     assert block and "generateValue: true" in block.group(1)
-    assert "DRIVENOW_ADMIN_TOKEN" in re.search(r'CHIAVI:\s*"([^"]*)"', CHIAVI_WF).group(1).split()
-    assert "DRIVENOW_ADMIN_TOKEN" in re.search(r'OBBLIGATORIE:\s*"([^"]*)"', CHIAVI_WF).group(1).split()
-    assert "DRIVENOW_ADMIN_TOKEN: ${{ secrets.DRIVENOW_ADMIN_TOKEN }}" in CHIAVI_WF
+    # il workflow comune di GateVM mette i nomi di «chiavi» nei posti VALORE_1..4, in ordine
+    assert "DRIVENOW_ADMIN_TOKEN" in re.search(r'^\s+chiavi:\s*(.+)$', CHIAVI_WF, re.M).group(1).split()
+    assert "DRIVENOW_ADMIN_TOKEN" in re.search(r'^\s+obbligatorie:\s*(.+)$', CHIAVI_WF, re.M).group(1).split()
+    assert "VALORE_1: ${{ secrets.DRIVENOW_ADMIN_TOKEN }}" in CHIAVI_WF
 
 
 def test_cors_solo_github_pages():
@@ -69,7 +70,7 @@ def test_nessun_ip_nel_blueprint():
 
 def test_chiavi_vanno_al_servizio_del_blueprint():
     # id e nome del servizio Render di DriveNow: il workflow controlla che l'id risponda con questo nome
-    sid = re.search(r'RENDER_SERVICE_ID:\s*"([^"]*)"', CHIAVI_WF).group(1)
-    name = re.search(r'RENDER_SERVICE_NAME:\s*"([^"]*)"', CHIAVI_WF).group(1)
+    sid = re.search(r'servizio_render_id:\s*"([^"]*)"', CHIAVI_WF).group(1)
+    name = re.search(r'servizio_render_nome:\s*"([^"]*)"', CHIAVI_WF).group(1)
     assert re.fullmatch(r"srv-[a-z0-9]+", sid)
     assert name == _field("name")

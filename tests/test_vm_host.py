@@ -3,7 +3,7 @@
 Nessun file tracciato da git lo scrive, né come IP (al posto del secret o della variabile) né dentro
 un nome sslip.io; l'unico IP ammesso negli esempi è 130.61.10.20. Vale anche per il deploy sulla VM
 (workflow «Deploy backend»): ogni workflow che usa VM_HOST lo prende dal secret e nasconde nei log
-anche la forma con i trattini.
+anche la forma con i trattini (se chiama un workflow comune di GateVM, lo passa solo sotto «secrets:»).
 """
 import re
 import subprocess
@@ -24,6 +24,25 @@ def _tracked():
     ]
 
 
+def _vm_host_solo_sotto_secrets(text):
+    """True se ogni riga (non commento) con VM_HOST è «VM_HOST: ${{ secrets.VM_HOST }}» dentro un blocco «secrets:»."""
+    lines = text.split("\n")
+    for i, line in enumerate(lines):
+        if "VM_HOST" not in line or line.lstrip().startswith("#"):
+            continue
+        if not re.fullmatch(r"\s+VM_HOST: \$\{\{ secrets\.VM_HOST \}\}", line):
+            return False
+        indent = len(line) - len(line.lstrip())
+        for prev in reversed(lines[:i]):
+            if prev.strip() and not prev.lstrip().startswith("#") and len(prev) - len(prev.lstrip()) < indent:
+                if prev.strip() != "secrets:":
+                    return False
+                break
+        else:
+            return False
+    return True
+
+
 def test_ip_della_vm_solo_nel_secret():
     files = _tracked()
     assert ".github/workflows/chiavi-render.yml" in files
@@ -36,5 +55,8 @@ def test_ip_della_vm_solo_nel_secret():
         if f.startswith(".github/workflows/"):
             for m in re.finditer(r"\b\d{1,3}(?:\.\d{1,3}){3}\b", text):
                 assert m.group(0) in EXAMPLES or LOCAL.match(m.group(0)), f"{f}: indirizzo IPv4 scritto nel file"
-            if "secrets.VM_HOST" in text:
+            # un workflow che chiama quelli comuni di GateVM passa solo il secret (VM_HOST sotto «secrets:»): la
+            # maschera con i trattini la mette il workflow comune, e la controlla il test di GateVM
+            chiama_gatevm = "lorenzomp7/GateVM/" in text and _vm_host_solo_sotto_secrets(text)
+            if "secrets.VM_HOST" in text and not chiama_gatevm:
                 assert re.search(r"::add-mask::\$\{VM_HOST//\./-\}", text), f"{f}: ::add-mask:: della forma con i trattini"

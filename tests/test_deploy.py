@@ -102,16 +102,19 @@ def test_compose_e_workflow_per_il_cancello():
     assert re.search(r"^\s+external: true$", COMPOSE, re.M)
     assert "EXPOSE 8000" in DOCKERFILE
     # il pacchetto per la VM contiene tutto quello che il Dockerfile copia, e il deploy parte quando cambia
-    tar = re.search(r"tar -czf \S+ (?:--exclude=\S+ )*(.+)$", WORKFLOW, re.M).group(1).split()
+    tar = re.search(r"^\s+pacchetto: (.+)$", WORKFLOW, re.M).group(1).split()
     assert "deploy" in tar and "-r deploy/requirements.txt" in WORKFLOW
     for src in [*_copied(), "deploy"]:
         assert src in tar
         assert f"{src}/**" in WORKFLOW
-    assert "APP: drivenow" in WORKFLOW
+    assert re.search(r"^\s+app: drivenow$", WORKFLOW, re.M)
     # il codice dell'amministratore arriva al container e il controllo verifica che i cursori siano bloccati
     assert re.search(r"^\s+env_file: \.env$", COMPOSE, re.M)
-    assert "DRIVENOW_ADMIN_TOKEN: ${{ secrets.DRIVENOW_ADMIN_TOKEN }}" in WORKFLOW
-    assert "> deploy/.env" in WORKFLOW and '/api/admin' in WORKFLOW
+    # il file deploy/.env lo scrive il workflow comune di GateVM (deploy-progetto.yml) dai nomi di «chiavi»
+    assert re.search(r"^\s+chiavi: DRIVENOW_ADMIN_TOKEN$", WORKFLOW, re.M)
+    assert re.search(r"^\s+obbligatorie: DRIVENOW_ADMIN_TOKEN$", WORKFLOW, re.M)
+    assert "VALORE_1: ${{ secrets.DRIVENOW_ADMIN_TOKEN }}" in WORKFLOW
+    assert "/api/admin" in WORKFLOW
     assert "VM_HOST: ${{ secrets.VM_HOST }}" in WORKFLOW
 
 

@@ -157,15 +157,16 @@ tabella.
 
 ## Chiavi su Render
 
-Il workflow **Chiavi su Render** (`.github/workflows/chiavi-render.yml`) copia i secret elencati in `CHIAVI` nel
-servizio Render di riserva e, solo se qualcosa è cambiato, avvia un deploy. La VM le riceve già dal workflow «Deploy
+Il workflow **Chiavi su Render** (`.github/workflows/chiavi-render.yml`, che chiama il workflow comune di GateVM) copia
+i secret elencati in `chiavi:` (nel posto `VALORE_1` il secret con lo stesso nome) nel servizio Render di riserva e, solo
+se qualcosa è cambiato, avvia un deploy. La VM le riceve già dal workflow «Deploy
 backend»; Render no, perché prende il codice da GitHub senza passare dalle Actions. Serve il secret `RENDER_API_KEY`.
 Chiave copiata: `DRIVENOW_ADMIN_TOKEN`, la stessa della VM (obbligatoria). `HERE_API_KEY` no: il server pubblico non usa
 HERE finché DriveNow non ha un accesso con account, e resta solo per il workflow «HERE Traffic live check».
 
 Il servizio di riserva è descritto in `render.yaml` (Blueprint, piano Free): stessa immagine della VM
 (`deploy/Dockerfile`), indirizzo proprio, nessuna risorsa in comune con gli altri progetti. Si crea una volta da Render
-→ New → Blueprint → `lorenzomp7/DriveNow`, branch `main`; poi id e nome del servizio vanno in `chiavi-render.yml`. Alla
+→ New → Blueprint → `lorenzomp7/DriveNow`, branch `main`; poi id e nome del servizio vanno in `chiavi-render.yml` (`servizio_render_id`, `servizio_render_nome`). Alla
 creazione Render genera un `DRIVENOW_ADMIN_TOKEN` a caso, così la demo è bloccata fin dal primo avvio; il workflow lo
 sostituisce con quello di GitHub. Sul piano Free (0,1 CPU, 512 MB) il servizio si addormenta dopo 15 minuti senza
 richieste e al risveglio la simulazione riparte da capo.
@@ -182,7 +183,7 @@ Come BoatRadar e QuantTradingSystem, con pezzi propri di DriveNow (nessuno in co
   appena risponde.
   Con il dispositivo senza rete non cambia server. Il codice dell'amministratore è lo stesso sui due server
   («Chiavi su Render»); se uno lo rifiuta, la pagina lo tiene salvato per l'altro.
-- **Sentinella VM** (`sentinella.yml`) controlla la demo sulla VM ogni 3 minuti (`/api/fleet`, come «Deploy backend»).
+- **Sentinella VM** (`sentinella.yml`, lavoro nel workflow comune di GateVM) controlla la demo sulla VM ogni 3 minuti (`/api/fleet`, come «Deploy backend»).
   Con la VM giù sveglia Render e lo tiene sveglio, apre la issue «Sentinella: VM Oracle non raggiungibile» e la chiude
   quando la VM torna. È una catena di esecuzioni da 5 h 40 min; la **Guardia sentinella** (`guardia-sentinella.yml`) la
   riavvia se si ferma. Per spegnerla: «Disable workflow» su tutti e due. Costo: 0 € (repo pubblica, Render Free).

@@ -85,7 +85,9 @@ pubblica: sta solo nel secret `VM_HOST` (lo controlla `tests/test_vm_host.py`).
   nessun volume, lo stato resta in memoria.
 - `.github/workflows/deploy-backend.yml`: a ogni push su `main` che tocca `drivenow/`, `web/` o `deploy/` (o a mano
   da Actions) esegue i test, manda il pacchetto al cancello della VM ([GateVM](https://github.com/lorenzomp7/GateVM),
-  progetto `drivenow`) e controlla `/api/fleet` e la pagina.
+  progetto `drivenow`) e controlla `/api/fleet` e la pagina. I passi sono nel workflow comune `deploy-progetto.yml` di
+  GateVM; qui restano i valori (`pacchetto`, `controlli`, `chiavi`). Anche sentinella, guardia e chiavi su Render
+  chiamano i workflow comuni di GateVM, fissati allo stesso commit.
 - La chiave pubblica di `drivenow_deploy` si lega alla VM solo per questo progetto con `sudo deploy-gate-add-key drivenow`.
 - Velocità, quota di auto DriveNow e traffico li cambia solo l'amministratore: nella pagina, sotto i cursori,
   «Codice amministratore» con il valore del secret `DRIVENOW_ADMIN_TOKEN` (il browser lo ricorda finché non premi

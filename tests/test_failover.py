@@ -64,7 +64,7 @@ def test_render_predefinito_e_il_servizio_di_render_yaml():
     assert RENDER_DEFAULT == "drivenow-lx2v.onrender.com"
     pages = (WF / "pages.yml").read_text(encoding="utf-8")
     assert f"RENDER_HOST: ${{{{ vars.RENDER_HOST || '{RENDER_DEFAULT}' }}}}" in pages
-    assert f"RENDER_HOST: ${{{{ vars.RENDER_HOST || '{RENDER_DEFAULT}' }}}}" in SENTINELLA
+    assert f"render_host: ${{{{ vars.RENDER_HOST || '{RENDER_DEFAULT}' }}}}" in SENTINELLA
     # Render accetta la pagina di GitHub Pages come la VM
     assert re.search(r"- key: DRIVENOW_ALLOWED_ORIGINS\s*\n\s+value: https://lorenzomp7\.github\.io\s*$", RENDER, re.M)
 
@@ -81,28 +81,29 @@ def test_la_pagina_conosce_l_elenco_dei_server():
 # ---------------------------------------------------------------- sentinella
 def test_sentinella_controlla_la_demo_sulla_vm_e_sveglia_render():
     # stesso nome sslip.io e stesso percorso del controllo di «Deploy backend»
-    assert "APP: drivenow" in DEPLOY and "/api/fleet" in DEPLOY
-    vm_apps = re.search(r"VM_APPS: \|\n((?:\s+\S+\n)+)", SENTINELLA).group(1).split()
-    assert vm_apps == ["drivenow/api/fleet"]
+    assert re.search(r"^\s+app: drivenow$", DEPLOY, re.M) and "/api/fleet" in DEPLOY
+    assert re.search(r"^\s+vm_apps: (\S+)$", SENTINELLA, re.M).group(1) == "drivenow/api/fleet"
     health = re.search(r"^\s+healthCheckPath:\s*(\S+)\s*$", RENDER, re.M).group(1)
-    assert f'/api/fleet"' in SENTINELLA and health == "/api/fleet"
+    assert re.search(r"^\s+render_percorso: /api/fleet$", SENTINELLA, re.M) and health == "/api/fleet"
     assert "VM_HOST: ${{ secrets.VM_HOST }}" in SENTINELLA
-    # l'IP non finisce nei log
-    assert 'echo "::add-mask::${VM_HOST//./-}"' in SENTINELLA
+    # l'IP non finisce nei log: la maschera con i trattini la mette il workflow comune di GateVM (lo controlla il suo test)
+    assert "GateVM/.github/workflows/sentinella.yml@" in SENTINELLA
 
 
 def test_sentinella_e_guardia_sono_una_catena():
+    # la catena (gh workflow run, add-mask, controllo del timeout) è nei workflow comuni di GateVM, che li prova nel suo
+    # test; qui restano i nomi, che i file comuni cercano per nome (sentinella.yml e guardia-sentinella.yml di questa repo)
     assert "name: Sentinella VM" in SENTINELLA
-    assert "gh workflow run sentinella.yml" in SENTINELLA
-    assert "gh workflow run guardia-sentinella.yml" in SENTINELLA
+    assert "name: Guardia sentinella" in GUARDIA
     assert "workflows: [Sentinella VM]" in GUARDIA
-    assert "gh workflow run sentinella.yml" in GUARDIA
+    assert "GateVM/.github/workflows/sentinella.yml@" in SENTINELLA
+    assert "GateVM/.github/workflows/guardia-sentinella.yml@" in GUARDIA
     for text in (SENTINELLA, GUARDIA):
         assert "actions: write" in text and "issues: write" in text
-    # massimo di GitHub 360 minuti; i controlli stanno sotto
-    timeout = int(re.search(r"timeout-minutes: (\d+)", SENTINELLA).group(1))
-    durata = int(re.search(r"DURATA: \$\{\{ inputs\.durata \|\| vars\.SENTINELLA_DURATA \|\| '(\d+)' \}\}", SENTINELLA).group(1))
-    assert durata / 60 + 10 < timeout <= 360
+    # la durata (vuota = quella di GateVM, che sta sotto i 360 minuti di GitHub) e l'intervallo passano a GateVM
+    assert "durata: ${{ inputs.durata || vars.SENTINELLA_DURATA || '' }}" in SENTINELLA
+    assert "intervallo: ${{ vars.SENTINELLA_INTERVALLO || '' }}" in SENTINELLA
+    assert "dopo: ${{ format('{0}', inputs.dopo || github.event.workflow_run.id || '') }}" in GUARDIA
 
 
 def test_niente_ip_nella_repo():
