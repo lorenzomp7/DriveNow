@@ -128,3 +128,20 @@ def test_pagina_su_github_pages():
     assert re.search(r"^\s+DRIVENOW_ALLOWED_ORIGINS: https://lorenzomp7\.github\.io$", COMPOSE, re.M)
     # in locale config.js è vuoto: la pagina usa il server che la serve
     assert 'window.DRIVENOW_API = "";' in (ROOT / "web" / "config.js").read_text(encoding="utf-8")
+
+
+def test_nota_privacy_e_script_dei_viaggi_sul_sito():
+    # voce 80: nota con il contatto, linkata dalla pagina, e i file nuovi di web/ sul sito di GitHub Pages
+    nota = (ROOT / "web" / "privacy.html").read_text(encoding="utf-8")
+    assert "lorenzomainettipm@gmail.com" in nota
+    for parola in ("pseudonimo", "300 m", "log", "aggregat"):
+        assert parola in nota, parola
+    index = (ROOT / "web" / "index.html").read_text(encoding="utf-8")
+    assert 'href="privacy.html"' in index
+    js = (ROOT / "web" / "privacy.js").read_text(encoding="utf-8")
+    assert "crypto.getRandomValues" in js and "300" in js
+    pages = (ROOT / ".github" / "workflows" / "pages.yml").read_text(encoding="utf-8")
+    cp = re.search(r"^\s+cp (.+) _site/$", pages, re.M).group(1).split()
+    assert {"web/privacy.html", "web/privacy.js"} <= set(cp)
+    # il server li serve anche dalla VM: web/ e' copiata per intero
+    assert "COPY web ./web" in DOCKERFILE

@@ -593,6 +593,62 @@ def check_stale():
         _stop(runner, server)
 
 
+def check_privacy():
+    """Voce 80: la nota privacy e' linkata dalla pagina; ogni viaggio ha un pseudonimo nuovo; un viaggio intero
+    inviato dalla pagina (web/privacy.js, passaggi con 300 m di ritardo) non lascia in coda passaggi entro 300 m
+    da partenza e arrivo. L'orologio del server e' finto: 6 s per richiesta (un campione ogni 10 m) e il tempo
+    del passaggio e' T0 + 0,6 s per metro, cosi' ogni intervallo di 60 s della coda corrisponde a 100 m."""
+    import itertools
+    from drivenow.guida import Guida
+
+    t0 = 1_200_000
+    net = demo_city()
+    edge = next(e for e in net.edges.values() if net.nodes[e.to_node].kind == 'signal')
+    clock = itertools.count(t0, 6)
+    guida = Guida(net, None, 50, now=lambda: float(next(clock)))
+    runner = Runner(Simulation(net, SimConfig(seed=1)), speed=1)
+    server = ThreadingHTTPServer(('127.0.0.1', 0), make_handler(runner, guida=guida))
+    server.daemon_threads = True
+    runner.start()
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    base = f'http://127.0.0.1:{server.server_port}'
+    errors = []
+    try:
+        with sync_playwright() as p:
+            browser = p.chromium.launch(executable_path=os.environ.get("DRIVENOW_CHROMIUM"))
+            try:
+                page = browser.new_page(viewport={'width': 1440, 'height': 900})
+                page.on('pageerror', lambda error: errors.append(str(error)))
+                page.goto(base, wait_until='domcontentloaded')
+                page.locator('a[href="privacy.html"]').click()
+                expect(page.locator('body')).to_contain_text('lorenzomainettipm@gmail.com')
+                page.add_script_tag(url=base + '/privacy.js')
+                trip = """async ([edge, node, t0]) => {
+                    const v = DriveNowPrivacy.nuovoViaggio(DriveNowPrivacy.inviaAlServer);
+                    for (let m = 0; m <= 2000; m += 10) {
+                        const r = await v.campione({edge, pos: 50, v: 10, metri: m,
+                            passaggio: (m > 0 && m % 100 === 0) ? node : null, t: t0 + (m * 6) / 10});
+                        if (!r.ok) return 'HTTP ' + r.status + ' a ' + m + ' m';
+                    }
+                    v.fine();
+                    return v.pseudonimo;
+                }"""
+                first = page.evaluate(trip, [edge.id, edge.to_node, t0])
+                assert re.fullmatch(r'[0-9a-f]{32}', first), first
+                second = page.evaluate('DriveNowPrivacy.nuovoViaggio(() => {}).pseudonimo')
+                assert second != first and re.fullmatch(r'[0-9a-f]{32}', second), (first, second)
+                metri = sorted((a['intervallo'] - t0) * 10 // 6 for a in guida.coda)
+                assert metri == list(range(300, 1701, 100)), metri   # niente entro 300 m da partenza e arrivo
+                assert all(a['conteggio'] == 1 for a in guida.coda)
+                assert first not in repr(list(guida.coda))
+                assert not errors, errors
+                print('PASS: privacy (nota linkata, pseudonimo nuovo a ogni viaggio, niente passaggi entro 300 m da partenza e arrivo)')
+            finally:
+                browser.close()
+    finally:
+        _stop(runner, server)
+
+
 if __name__ == '__main__':
     main()
     check_autopilot()
@@ -602,3 +658,4 @@ if __name__ == '__main__':
     check_forecast_quality()
     check_direction()
     check_stale()
+    check_privacy()

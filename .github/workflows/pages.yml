@@ -37,7 +37,7 @@ jobs:
           [ -n "$VM_HOST" ] || { echo "::error::Manca il secret VM_HOST (IP della VM): senza, la pagina non trova la simulazione"; exit 1; }
           echo "::add-mask::${VM_HOST//./-}"
           mkdir _site
-          cp web/index.html web/app.js web/style.css _site/
+          cp web/index.html web/app.js web/style.css web/privacy.html web/privacy.js _site/
           # elenco dei server: prima la VM, poi Render di riserva
           python3 tools/config_pages.py > _site/config.js
           # niente cache vecchie dopo un aggiornamento della pagina
