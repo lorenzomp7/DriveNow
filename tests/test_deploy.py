@@ -145,3 +145,13 @@ def test_nota_privacy_e_script_dei_viaggi_sul_sito():
     assert {"web/privacy.html", "web/privacy.js"} <= set(cp)
     # il server li serve anche dalla VM: web/ e' copiata per intero
     assert "COPY web ./web" in DOCKERFILE
+
+
+def test_compose_tetto_dei_guidatori_e_cpu():
+    # voce 78: il tetto dei guidatori contemporanei si regola dall'ambiente; la simulazione si ferma senza spettatori
+    assert re.search(r"^\s+DRIVENOW_GUIDA_MAX: \"?\d+\"?$", COMPOSE, re.M)
+    assert re.search(r"^\s+cpus: 1$", COMPOSE, re.M)
+    comment = COMPOSE.split("cpus: 1")[0].rstrip().splitlines()[-1]
+    assert comment.lstrip().startswith("#") and "spettator" in comment
+    # il Dockerfile non cambia: guida.py sta in drivenow/, gia' copiata per intero
+    assert "COPY drivenow ./drivenow" in DOCKERFILE

@@ -15,11 +15,13 @@ services:
     environment:
       # la pagina su GitHub Pages (workflow pages.yml) legge l'API e la diretta da qui
       DRIVENOW_ALLOWED_ORIGINS: https://lorenzomp7.github.io
+      # guidatori contemporanei su /api/guida (ultimi 10 s); oltre, 429. Prima scelta provvisoria, non misurata sulla VM
+      DRIVENOW_GUIDA_MAX: "50"
     # PID 1 è Python, che non gestisce SIGTERM: con init il container si ferma subito
     init: true
     # Python e SUMO: circa 160 MB nell'ora più piena (misurato)
     mem_limit: 512m
-    # la simulazione gira di continuo (circa un terzo di CPU nell'ora più piena): al più una CPU della VM, il resto agli altri progetti
+    # circa un terzo di CPU nell'ora più piena, solo con una diretta aperta: senza spettatori la simulazione è ferma. Al più una CPU della VM, il resto agli altri progetti
     cpus: 1
     networks: [web]
 networks:
