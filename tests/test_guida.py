@@ -312,3 +312,27 @@ def test_http_api_status():
         assert set(s) == {"guidatori", "celle", "risposta_ms"}
     finally:
         srv.shutdown()
+
+
+def misura_risposte(n=200):
+    """n richieste a /api/guida con pseudonimi diversi e tempi finti: (millisecondi ordinati, n, p50, p95)."""
+    import time
+    net = demo_city()
+    guida = Guida(net, lambda edge, nxt, t: ([(0.0, 30.0), (60.0, 90.0)], "g"), n)
+    sim, runner, srv, base = _server(guida)
+    ms = []
+    try:
+        for i in range(n):
+            t0 = time.perf_counter()
+            code, _ = _post(base, _body(sim.net, p=f"misura-{i}"))
+            ms.append((time.perf_counter() - t0) * 1000)
+            assert code == 200
+    finally:
+        srv.shutdown()
+    ms.sort()
+    return ms, n, ms[int(0.50 * n)], ms[int(0.95 * n)]
+
+
+def test_tempi_di_risposta_p95_sotto_100_ms():
+    ms, n, p50, p95 = misura_risposte(200)
+    assert n == 200 and p95 < 100, (p50, p95)

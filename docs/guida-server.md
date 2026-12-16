@@ -1,0 +1,38 @@
+# Server per i guidatori (`/api/guida`)
+
+`POST /api/guida` risponde a un guidatore con una richiesta e una risposta, senza connessione aperta e senza
+toccare la simulazione della demo (`drivenow/guida.py`, un Advisor e un lock propri). Corpo (massimo 1024 byte):
+`{"p": pseudonimo, "edge": "...", "pos": m, "v": m/s}` con strada e posizione già abbinate, più l'elenco
+facoltativo `passaggi` (massimo 10 voci `{"nodo", "t"}`, vedi sotto). `lat` e `lon` non vengono letti.
+
+Risposta: `consiglio` (`kind`, `target` in km/h), `fascia` (`low`, `high` in km/h), `semaforo` (`nodo`,
+`distanza` in m), `secondi` e `affidabilita`: `nessuna` (semaforo senza dati), `bassa` (tempi solo probabili),
+`certa`. Senza fonte dei tempi (oggi sempre) ogni semaforo è sconosciuto: `kind` è `unknown`, mai `go`.
+
+| Caso | Risposta |
+|---|---|
+| strada sconosciuta, numeri mancanti o non finiti, `Content-Length` assente o falso, JSON non valido | 400 |
+| corpo oltre 1024 byte (rifiutato senza leggerlo) | 413 |
+| più di una richiesta al secondo per pseudonimo; guidatori attivi (ultimi 10 s) già `DRIVENOW_GUIDA_MAX` (default 50) | 429 |
+
+Memoria: al massimo `GUIDA_MAX` guidatori, ciascuno dimenticato dopo 10 s; la posizione non entra nella flotta.
+La coda verso l'archivio dei semafori tiene solo aggregati `{semaforo, intervallo (60 s), conteggio}` (al massimo
+`GUIDA_MAX`), senza pseudonimo, posizione o strada; i nodi che non sono semafori sono scartati. L'archivio vero
+non esiste ancora (voce 77): la coda si svuota solo con il riavvio.
+
+`GET /api/status`: `{"guidatori", "celle" (0: le celle non ci sono ancora), "risposta_ms": {"p50", "p95", "n"}}`;
+i tempi sono quelli degli ultimi `GUIDA_MAX` consigli.
+
+La demo (`python -m drivenow.server`) ferma la simulazione quando nessuna diretta (`/api/stream`) è aperta e la
+riprende alla prima connessione.
+
+## Tempi di risposta misurati
+
+Misura locale (funzione `misura_risposte` in `tests/test_guida.py`), **non** eseguita su GitHub Actions né sulla
+VM Oracle; il test `test_tempi_di_risposta_p95_sotto_100_ms` ripete la misura e controlla solo p95 < 100 ms.
+
+- Data: 2026-12-16. Macchina: sandbox Linux 6.18 x86_64, Intel Xeon 2,3 GHz, 2 CPU, Python 3.13.18.
+- Server e client nello stesso processo, rete locale (127.0.0.1), città di prova `demo_city`, tempi dei semafori finti.
+- n = 200 richieste con 200 pseudonimi diversi, una dopo l'altra, `GUIDA_MAX` = 200: p50 = 0,96 ms, p95 = 1,46 ms,
+  massimo 8,62 ms (tempo visto dal client, connessione compresa). Una sola serie, su una sola macchina.
+- Non coprono le richieste contemporanee, la rete vera né una cella con dati veri.
