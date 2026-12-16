@@ -6,6 +6,7 @@ fingerprint of the results (trips, stops, brake energy, travel time of both grou
 a run before and after an optimisation, same seed, shows the same results.
 
     python tools/sim_profile.py sim --seconds 900            # built-in simulator, demo town
+    python tools/sim_profile.py sim --old-count ...          # cars at a blocked entry dropped (before N°6)
     python tools/sim_profile.py server --speed 10 --wall 30  # the server's loop at speed 10, no HTTP
     python tools/sim_profile.py sumo --seconds 900           # SUMO 2x2 grid (Python side)
 
@@ -44,7 +45,8 @@ def run_sim(args) -> dict:
     from drivenow.simulation import SimConfig, Simulation
 
     net = load_sumo_net(args.net) if args.net else demo_city()
-    sim = Simulation(net, SimConfig(demand=args.demand, penetration=args.penetration, seed=args.seed))
+    sim = Simulation(net, SimConfig(demand=args.demand, penetration=args.penetration, seed=args.seed,
+                                    entry_queue=not args.old_count))
     t0 = time.perf_counter()
     while sim.t < args.seconds - 1e-9:
         sim.step()
@@ -100,6 +102,8 @@ def main(argv=None) -> int:
     ap.add_argument("--demand", type=float, default=240.0)
     ap.add_argument("--penetration", type=float, default=0.5)
     ap.add_argument("--seed", type=int, default=1)
+    ap.add_argument("--old-count", action="store_true",
+                    help="sim: drop the cars whose entry is blocked, as before Piano N°6 (older fingerprints)")
     args = ap.parse_args(argv)
     out = {"sim": run_sim, "server": run_server, "sumo": run_sumo}[args.workload](args)
     out.update(seed=args.seed, demand=args.demand, penetration=args.penetration)

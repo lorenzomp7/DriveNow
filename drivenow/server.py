@@ -13,7 +13,9 @@ Then open http://localhost:8000. Only the Python standard library is needed
 Endpoints:
   GET  /api/network   network geometry, sent once
   GET  /api/stream    Server-Sent Events: vehicles and lights 5 times a
-                      second, the speed map once a second
+                      second, the speed map once a second; a frame at least
+                      once a second (``heartbeat``) even when the world is
+                      paused, so the page can tell a lost link from a pause
   GET  /api/admin     {"locked": true} when the settings need the administrator token
   POST /api/settings  {"speed": 2, "penetration": 0.5, "demand": 300}; with the environment variable
                       DRIVENOW_ADMIN_TOKEN set (the public demo on the VM) only requests with the
@@ -47,7 +49,8 @@ WEB_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__)
 class Runner:
     """Advances a world in (scaled) real time on a background thread."""
 
-    def __init__(self, world, speed: float = 1.0, restart_every: float = 0.0, factory=None) -> None:
+    def __init__(self, world, speed: float = 1.0, restart_every: float = 0.0, factory=None,
+                 heartbeat: float = 1.0) -> None:
         """``restart_every`` > 0 with ``factory(penetration)``: when the world's clock reaches it, the
         world is closed and a new one starts from the beginning with the same settings (a recorded
         scenario such as Hamburg covers one hour only)."""
@@ -56,6 +59,9 @@ class Runner:
         self.restart_every = restart_every
         self.factory = factory
         self.restarts = 0
+        # s: longest time without a frame, even when the world does not move (speed 0).
+        # The page greys the advice after 2 s without frames (punto 50).
+        self.heartbeat = heartbeat
         self.lock = threading.Lock()
         self.frame: Optional[str] = None
         self.field: Optional[str] = None
@@ -87,7 +93,7 @@ class Runner:
                     self.world.step()
                     budget -= dt
                     steps += 1
-                if steps and now - last_frame >= 0.2:
+                if (steps and now - last_frame >= 0.2) or now - last_frame >= self.heartbeat:
                     last_frame = now
                     snap = self.world.snapshot()
                     snap["speed"] = self.speed
@@ -272,12 +278,17 @@ def make_handler(runner: Runner, admin_token: Optional[str] = None, allowed_orig
     return Handler
 
 
+# Cars waiting at each entry of the built-in simulation (Piano N°6): the server runs without end,
+# so beyond this many a blocked entry drops new cars (counted in Simulation.rejected).
+ENTRY_QUEUE_MAX = 50
+
+
 def build_world(args):
     if args.hamburg:
         from .hamburg.world import HamburgWorld
 
         return HamburgWorld(scenario=args.hamburg, penetration=args.penetration, forecast=args.forecast,
-                            seed=args.seed, gui=args.gui)
+                            seed=args.seed, gui=args.gui, predictor=args.predictor)
     if args.sumo:
         from .sumo_world import SumoWorld
 
@@ -289,7 +300,7 @@ def build_world(args):
     return Simulation(net, SimConfig(demand=args.demand, penetration=args.penetration, seed=args.seed,
                                      autopilot=args.autopilot, sensors=args.sensors, weather=args.weather,
                                      light_timing=not args.no_light_timing, double_parking=args.double_parking,
-                                     pedestrians=args.pedestrians))
+                                     pedestrians=args.pedestrians, entry_queue_max=ENTRY_QUEUE_MAX))
 
 
 def main(argv=None) -> None:
@@ -300,6 +311,8 @@ def main(argv=None) -> None:
                     help="real Hamburg corridor: gaertnerstrasse (default) or willy-brandt (needs SUMO)")
     ap.add_argument("--forecast", choices=["predict", "oracle"], default="predict",
                     help="with --hamburg: forecast the lights from the past, or use the recorded future")
+    ap.add_argument("--predictor", choices=["profile", "cluster"], default="profile",
+                    help="with --hamburg: forecast from all recent cycles, or from the group of similar cycles")
     ap.add_argument("--gui", action="store_true", help="with --sumo, open sumo-gui as well")
     ap.add_argument("--restart-every", type=float, default=0.0, metavar="SECONDS",
                     help="start the scenario again from the beginning when its clock reaches SECONDS "

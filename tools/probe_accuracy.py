@@ -10,6 +10,9 @@ SUMO actually showed. Yellow counts as not green, as in the advice.
 With ``--replan M`` the lights without data switch to another plan after M
 minutes (see ``HamburgWorld.replan``), and the report also shows the first 15
 minutes after the switch on their own.
+
+It counts no trips, so how cars are counted (Piano N°6) does not change its numbers: no
+``--old-count`` and no ``finish`` needed.
 """
 import argparse, json, os, sys, time
 import xml.etree.ElementTree as ET

@@ -97,3 +97,44 @@ class AdviceDisplay:
 
 def _kmh(v: Optional[float]) -> Optional[int]:
     return None if v is None else round(v * 3.6)
+
+
+# What the driver should do with the pedal, compared with the advice (punto 5).
+# FLO in Utrecht shows four symbols (faster, slower, right speed, you will wait);
+# the label of the panel used to depend only on Advice.kind, so a car below the
+# band was told to «scendi» to a speed it had not reached yet.
+DIRECTIONS = ("accelera", "mantieni", "rallenta", "aspetta", "riparti", "incerto")
+STANDING = 1.0  # m/s: slower than this the car is standing (queue, start-up)
+_NEVER_FASTER = ("crossing", "closure")
+
+
+def advice_direction(v: Optional[float], adv: Optional[Advice], tolerance: float = 3 * KMH,
+                     tolerance_up: float = 1 * KMH, control: Optional[str] = None) -> Optional[str]:
+    """What to do with the pedal: one of ``DIRECTIONS``, or None when nothing can be said.
+
+    ``v`` and the band are in m/s. ``tolerance`` (tolleranza, default 3 km/h) is how far
+    below ``adv.low`` the car may be and still «keep its speed»; ``tolerance_up`` (1 km/h)
+    is the same above ``adv.high``, smaller on purpose: above the band the car reaches
+    the line before the green, and only the 1 s margin covers that.
+
+    - ``stop``: 'aspetta' (no speed takes the green), whatever the speed.
+    - 'rallenta' above the band.
+    - A standing car (v < 1 m/s) with ``go``/``slow``: 'riparti' (when the queue moves,
+      rise calmly to the target). Never 'accelera': the car ahead decides.
+    - Below the band, when the advice rests on windows that are only probable (note
+      ``uncertain:<node>``): 'incerto', never a promise of the green.
+    - No lower bound (free, cap), towards a zebra crossing or a closed road: never 'accelera'.
+    """
+    if adv is None or v is None:
+        return None
+    if adv.kind == "stop":
+        return "aspetta"
+    if adv.high is not None and v > adv.high + tolerance_up:
+        return "rallenta"
+    if v < STANDING and adv.kind in ("go", "slow"):
+        return "riparti"
+    if adv.low is not None and v < adv.low - tolerance:
+        if any(n.startswith("uncertain:") for n in adv.notes):
+            return "incerto"
+        return "mantieni" if control in _NEVER_FASTER else "accelera"
+    return "mantieni"

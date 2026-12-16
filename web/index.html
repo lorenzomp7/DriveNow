@@ -39,7 +39,8 @@
       <div><i class="sw slow"></i>Rallenta: arrivi col verde</div>
       <div><i class="sw stop"></i>Rosso inevitabile</div>
       <div><i class="sw cap"></i>Rotonda o precedenza: alza il piede</div>
-      <div><i class="ring"></i>Semaforo con orario ancora incerto</div>
+      <div><i class="ring"></i>Semaforo con orario o previsione incerti</div>
+      <div><i class="ring poor"></i>? Previsione troppo incerta: nessun consiglio</div>
       <div><i class="car dn"></i>Auto DriveNow <i class="car nn"></i>Auto normale</div>
       <div id="legend-peds" hidden><i class="ped"></i>Pedone che aspetta <i class="ped in"></i>sulle strisce</div>
       <div id="legend-seen" hidden><i class="seen"></i>Quello che vedono i sensori dell'auto scelta</div>
@@ -62,7 +63,7 @@
         </svg>
         <div class="readout">
           <div class="big"><span id="target">—</span><small>km/h</small></div>
-          <div id="kind" class="kind">Scegli un veicolo sulla mappa</div>
+          <div class="kind-row"><span id="dir-icon" class="dir" aria-hidden="true"></span><span id="kind" class="kind">Scegli un veicolo sulla mappa</span></div>
         </div>
       </div>
       <p id="advice" class="advice">&nbsp;</p>

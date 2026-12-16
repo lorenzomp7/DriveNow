@@ -7,6 +7,14 @@ DriveNow does not peek at that recording. Its advice uses the forecast in
 ``signals.CyclePredictor``, built only from what happened before the current
 second. With ``forecast="oracle"`` it uses the true future instead: an upper
 bound for what a perfect forecast would give.
+
+The forecast's quality is measured live (``signals.QualityMonitor``, N°2 of the plan):
+how often, in the last 120 s, it was right one second ahead. Below ``quality_min``
+the light gets no forecast at all (treated as a light without data); below
+``quality_certain`` its windows are marked uncertain, and the advice then uses them
+only for small changes (``glosa.advise``). If the whole recorded feed has reported
+nothing for more than 10 minutes (PrioBike: quality -1), every forecast is withdrawn
+the same way until it resumes.
 """
 
 from __future__ import annotations
@@ -15,7 +23,7 @@ import json
 import math
 import os
 import random
-from collections import defaultdict
+from collections import Counter, defaultdict
 from typing import Dict, List, Optional, Tuple
 
 from ..advisor import Advisor
@@ -26,7 +34,7 @@ from ..probe_reports import ProbeReports
 from ..simulation import GroupStats
 from ..sumo_world import SumoWorld
 from .detectors import LoopEmulator, place_loops, recorded_passages
-from .signals import GREEN, CyclePredictor, SignalHistory
+from .signals import GREEN, CyclePredictor, QualityMonitor, SignalHistory, merge_classes
 
 DATA = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), "data", "hamburg")
 SCENARIOS = ("gaertnerstrasse", "willy-brandt")
@@ -45,7 +53,12 @@ class HamburgWorld(ProbeReports, SumoWorld):
                  seed: int = 1, dt: float = 0.2, gui: bool = False, label: str = "hamburg",
                  threshold: float = 0.8, scale: float = 1.0, road_events: Optional[str] = None,
                  warmup: float = 0.0, demand: str = "assumed", official_limits: bool = False,
-                 crossings: bool = False) -> None:
+                 crossings: bool = False, quality: bool = True, quality_certain: float = 0.9,
+                 quality_min: float = 0.5, classes: bool = False, p_certain: float = 0.95,
+                 p_probable: float = 0.5, unsure: Tuple[float, float] = (0.3, 0.7),
+                 predictor: str = "profile", cluster_later: str = "profile",
+                 baseline: Optional[str] = None, glosa: Optional[Dict[str, float]] = None,
+                 extra_args: Optional[List[str]] = None) -> None:
         data_dir = scenario_dir(scenario)
         scen = json.load(open(os.path.join(data_dir, "scenario.json")))
         self.scenario = scenario
@@ -55,7 +68,17 @@ class HamburgWorld(ProbeReports, SumoWorld):
         lanes = json.load(open(os.path.join(data_dir, "lanes.json")))
         cycle_ds = {t["datastreams"]["primary_signal"]: t["datastreams"]["cycle_second"]
                     for t in lanes if "primary_signal" in t["datastreams"] and "cycle_second" in t["datastreams"]}
-        self.predictor = CyclePredictor(self.history, cycle_ds, threshold=threshold)
+        self.predictor = CyclePredictor(self.history, cycle_ds, threshold=threshold, p_certain=p_certain,
+                                        p_probable=p_probable, unsure=unsure, method=predictor,
+                                        cluster_later=cluster_later)
+        # N°36: certain and probable stretches instead of one threshold (off by default).
+        self.classes = classes
+        # Live quality of the forecast (not for the oracle, which is the truth).
+        self.quality_monitor: Optional[QualityMonitor] = None
+        if quality and forecast != "oracle":
+            self.quality_monitor = QualityMonitor(self.history, self._predict,
+                                                  certain_at=quality_certain, minimum=quality_min)
+        self.forecast_calls: Counter = Counter()   # what _windows answered: certain/uncertain/hidden/probable
         self.links: Dict[str, dict] = json.load(open(os.path.join(data_dir, "links.json")))
         self._tls_links: Dict[str, List[Tuple[int, dict]]] = defaultdict(list)
         for key, rec in self.links.items():
@@ -65,16 +88,17 @@ class HamburgWorld(ProbeReports, SumoWorld):
         super().__init__(os.path.join(data_dir, "corridor.net.xml"), penetration=penetration, seed=seed, dt=dt,
                          gui=gui, label=label, teleport=300,
                          route_file=os.path.join(data_dir, {"assumed": "routes.rou.xml", "dtv": "routes_dtv.rou.xml"}[demand]),
-                         scale=scale)
+                         scale=scale, baseline=baseline, glosa=glosa, extra_args=extra_args)
         self.net.name = scen.get("title", "Amburgo")
         self._index_movements()
         self.advisor = Advisor(self.net, windows_fn=self._windows)
         # Trips that mostly follow the corridor's main road (long approaches between lights).
         self.main_roads = set(scen.get("main_roads") or [])
         self.corridor_stats = {True: GroupStats(), False: GroupStats()}
-        self._wcache: Dict[Tuple[int, int], Optional[List[Tuple[float, float]]]] = {}
-        # Lights without Hamburg data: learn their timing from the DriveNow cars that pass them.
-        self.learn_lights = True
+        self._wcache: Dict[Tuple[int, int], Tuple[Optional[List[Tuple[float, float]]], Optional[list]]] = {}
+        # Lights without Hamburg data: learn their timing from the DriveNow cars that pass them
+        # (not with SUMO's GLOSA as the baseline: there are no DriveNow cars).
+        self.learn_lights = baseline is None
         self.probe = ProbeLearner()
         self._probe_edges = {e for n in self.net.nodes.values() if n.kind == SIGNAL
                              for e in self.net.in_edges[n.id] if e not in self.edge_ds}
@@ -88,7 +112,8 @@ class HamburgWorld(ProbeReports, SumoWorld):
         self._loop_em: Optional[LoopEmulator] = None
         self._queue_clock = 0.0
         self.queue_errors: Dict[str, Dict[str, List[Tuple[int, int]]]] = {}  # group -> source -> [(estimated, true)]
-        # Trips that started after the warm-up (s).
+        # Trips requested after the warm-up (s): from the scheduled departure, so a car that waited
+        # to enter is in or out by when it asked, not by when it got in (Piano N°6).
         self.warmup = warmup
         self.measured = {True: GroupStats(), False: GroupStats()}
         # Road events read for this scenario (data/hamburg/<scenario>/road_events.json, see
@@ -164,23 +189,55 @@ class HamburgWorld(ProbeReports, SumoWorld):
                 w = self.probe.green_windows(edge, t, 120)
                 if w is None:
                     return None
-                return w, "probe:" + edge, self.probe.timing(edge, t).level == "confirmed"
+                # Learned from the cars: a forecast ([5] of the windows_fn contract, see advisor.py).
+                return w, "probe:" + edge, self.probe.timing(edge, t).level == "confirmed", None, None, True
             return None
-        key = (ds, int(t * 2))
-        if key in self._wcache:
-            w = self._wcache[key]
-        else:
-            real = self.T0 + t
-            if self.forecast == "oracle":
-                w = self.history.green_windows(ds, real, 120) if ds in self.history else None
-            else:
-                w = self.predictor.green_windows(ds, real, 120)
-            if len(self._wcache) > 20000:
-                self._wcache.clear()
-            self._wcache[key] = w
+        w, q, status, sure = self._forecast(ds, t)
         if w is None:
             return None  # nothing known about this light: no advice for it, rather than "never green"
-        return w, str(ds)
+        if self.forecast == "oracle":
+            return w, str(ds)   # the recorded future: an upper bound, not a forecast
+        if status == "hidden":
+            self.forecast_calls["hidden"] += 1
+            return None  # the forecast is wrong too often right now: as if there were no data
+        self.forecast_calls[status] += 1
+        if sure is not None:
+            self.forecast_calls["probable"] += 1
+        return w, str(ds), status == "certain", q, sure, True   # a statistical forecast ([5], see advisor.py)
+
+    def _predict(self, ds: int, real: float, horizon: float) -> Optional[List[Tuple[float, float]]]:
+        """The forecast the advice uses, from the recording up to ``real`` only."""
+        return self._predict_full(ds, real, horizon)[0]
+
+    def _predict_full(self, ds: int, real: float, horizon: float):
+        """(windows, sure windows or None): the forecast and, when it has probable stretches, its certain part."""
+        if not self.classes:
+            return self.predictor.green_windows(ds, real, horizon), None
+        cls = self.predictor.classed_windows(ds, real, horizon)
+        if cls is None:
+            return None, None
+        return merge_classes(cls)
+
+    def _forecast(self, ds: int, t: float):
+        """(windows, quality, status, sure windows) for signal ``ds`` at simulation time ``t``."""
+        key = (ds, int(t * 2))
+        real = self.T0 + t
+        if key in self._wcache:
+            w, sure = self._wcache[key]
+        else:
+            if self.forecast == "oracle":
+                w, sure = (self.history.green_windows(ds, real, 120) if ds in self.history else None), None
+            else:
+                w, sure = self._predict_full(ds, real, 120)
+            if len(self._wcache) > 20000:
+                self._wcache.clear()
+            self._wcache[key] = (w, sure)
+        if self.quality_monitor is None or w is None:
+            return w, None, "certain", sure
+        if self.quality_monitor.stale(real):
+            return w, None, "hidden", sure   # the feed stopped more than 10 min ago: data too old
+        q = self.quality_monitor.quality(ds, real)
+        return w, q, self.quality_monitor.status(q), sure
 
     def along_corridor(self, route) -> bool:
         """At least 60% of the trip's length is on the main road."""
@@ -190,10 +247,16 @@ class HamburgWorld(ProbeReports, SumoWorld):
         return total > 0 and main / total >= 0.6
 
     def _on_arrival(self, veh) -> None:
-        if veh.t_start >= self.warmup:
+        if veh.requested >= self.warmup:
             self.measured[veh.equipped].add(veh, self.t)
         if self.along_corridor(veh.route):
             self.corridor_stats[veh.equipped].add(veh, self.t)
+
+    def _on_unfinished(self, veh, entered: bool) -> None:
+        if veh.requested >= self.warmup:
+            self.measured[veh.equipped].add_unfinished(veh, self.t, entered)
+        if veh.route and self.along_corridor(veh.route):
+            self.corridor_stats[veh.equipped].add_unfinished(veh, self.t, entered)
 
     # -- learning lights without data -------------------------------------------
 
@@ -358,7 +421,7 @@ class HamburgWorld(ProbeReports, SumoWorld):
                 continue
             groups = {}
             for ds_s in groups_wanted:
-                certain = True
+                certain, quality = True, None
                 if ds_s.startswith("probe:"):
                     # Learnt from the cars: show the forecast, the only thing DriveNow knows.
                     w = self.probe.green_windows(ds_s[6:], self.t, 120)
@@ -368,7 +431,12 @@ class HamburgWorld(ProbeReports, SumoWorld):
                 else:
                     ds = int(ds_s)
                     st = UI_CHAR.get(self.history.code_at(ds, real), "r")
-                    w = self._windows_for_ui(ds)
+                    w, quality, status, _ = self._forecast(ds, self.t)
+                    certain = status == "certain"
+                    if status == "hidden":
+                        w = None   # not used by the advice: no countdown either
+                    if quality is not None:
+                        quality = round(quality, 2)
                 change, nxt = None, None
                 if w:
                     if st == "G" and w[0][0] <= 0:
@@ -377,16 +445,8 @@ class HamburgWorld(ProbeReports, SumoWorld):
                         first = next((a for a, b in w if a > 0), None)
                         if first is not None:
                             change, nxt = first, "G"
-                groups[ds_s] = [st, None if change is None else round(change, 1), nxt, certain]
+                groups[ds_s] = [st, None if change is None else round(change, 1), nxt, certain, quality]
             signals[node_id] = groups
         snap["signals"] = signals
         snap["clock"] = real
         return snap
-
-    def _windows_for_ui(self, ds: int):
-        key = (ds, int(self.t * 2))
-        if key in self._wcache:
-            return self._wcache[key]
-        real = self.T0 + self.t
-        return (self.history.green_windows(ds, real, 120) if self.forecast == "oracle"
-                else self.predictor.green_windows(ds, real, 120))

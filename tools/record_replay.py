@@ -2,6 +2,9 @@
 
     python tools/record_replay.py OUT_DIR [--minutes 4] [--penetration 0.5]
 
+``--old-count`` records the demo town as before Piano N°6 (cars at a blocked entry dropped
+instead of waiting outside). A recording measures nothing, so nothing is counted at the end.
+
 OUT_DIR gets ``index.html`` (the map, with CSS and JS inlined) and
 ``replay.json`` (network, frames and speed map). Any static host can serve
 the two files: the page plays the recording in a loop, no Python needed.
@@ -31,7 +34,7 @@ PAGE_EXTRA_CSS = """
 
 
 def record(minutes: float, penetration: float, warmup: float, seed: int, every: int = 1,
-           hamburg: str = "") -> dict:
+           hamburg: str = "", old_count: bool = False) -> dict:
     if hamburg:
         from drivenow.hamburg.world import HamburgWorld
 
@@ -40,7 +43,7 @@ def record(minutes: float, penetration: float, warmup: float, seed: int, every: 
         place = (f"di {sim.net.name.split('·')[-1].strip()} ad Amburgo, con i semafori reali registrati il "
                  "14 settembre 2023 dalle 17:00, la mappa di OpenStreetMap e metà del traffico dell'ora di punta")
     else:
-        sim = Simulation(demo_city(), SimConfig(penetration=penetration, seed=seed))
+        sim = Simulation(demo_city(), SimConfig(penetration=penetration, seed=seed, entry_queue=not old_count))
         dt = sim.cfg.dt
         place = "della città demo"
     for _ in range(int(warmup / dt)):
@@ -91,9 +94,12 @@ def main() -> None:
     ap.add_argument("--hamburg", nargs="?", const="gaertnerstrasse", default="", metavar="SCENARIO",
                     help="record a real Hamburg corridor (needs SUMO)")
     ap.add_argument("--every", type=int, default=2, help="simulation steps (0.2 s) between saved frames")
+    ap.add_argument("--old-count", action="store_true",
+                    help="demo town: cars at a blocked entry dropped, as before Piano N°6")
     args = ap.parse_args()
     os.makedirs(args.out, exist_ok=True)
-    data = record(args.minutes, args.penetration, args.warmup, args.seed, every=args.every, hamburg=args.hamburg)
+    data = record(args.minutes, args.penetration, args.warmup, args.seed, every=args.every, hamburg=args.hamburg,
+                  old_count=args.old_count)
     with open(os.path.join(args.out, "replay.json"), "w") as f:
         json.dump(data, f, separators=(",", ":"))
     with open(os.path.join(args.out, "index.html"), "w", encoding="utf-8") as f:

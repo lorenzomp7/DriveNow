@@ -17,6 +17,29 @@ seconds; windows are relative to ``now``, like every ``windows_fn`` of the Advis
 ``committed_windows`` is the pure function. ``CommittedSignalSource`` applies it to a
 SUMO grid through a TraCI connection (two green phases, each followed by its yellow, as in
 the repository's grids) and is a ``windows_fn`` for the Advisor or LibSignalAdvisor.
+
+It reads the present state in one of two ways (``state_from``):
+
+* ``"program"``: phase index and elapsed time of the program in the network file. Right
+  when the agent drives that program with setPhase/setPhaseDuration (tools/ppo_bench.py).
+* ``"colors"``: only the colours shown (``getRedYellowGreenState``), observed with
+  ``observe(t)`` at every step. Needed with LibSignal, which installs its own program
+  (``<id>_rl``, greens first and yellows after) and calls setPhase at every step, so the
+  phase index and the elapsed time of the XML mean nothing. A change seen between two
+  observations happened somewhere in between: the certain windows are those that hold for
+  both ends of that interval. Until a change has been seen the source abstains (None).
+  The rules must be the true ones, the yellow included. Each change between the two greens
+  is checked against ``yellow + all_red``: from the observations around it the true length
+  lies strictly between ``d_min`` and ``d_max``; if the length of the rules does not (a
+  direct switch when the rules say there is a yellow, an intermediate phase when they say
+  there is none, or one of another length, even by one second), the light goes into
+  ``inconsistent`` and gets no window from then on. No certain window is given before the
+  light has shown one whole change green → (intermediate) → green that keeps the rules
+  (``verified``). To start again (new rules, a reset of the simulation) create a new
+  source; do not observe during LibSignal's start-up, whose program still has its own
+  yellows. LibSignal's «yellow» phases show 'r' on the links that lose their green: any
+  colours that are neither green of the program count as the intermediate phase. Colours
+  read more than ``max_age`` seconds before the call are too old: no window.
 """
 
 from __future__ import annotations
@@ -134,6 +157,17 @@ class _Movement:
     yellow: int      # its yellow, after that green
     other: int       # the conflicting green
     other_yellow: int
+    other_links: Tuple[int, ...] = ()   # links green in the conflicting green (state from the colours)
+
+
+def _intersect(a: Sequence[Window], b: Sequence[Window]) -> List[Window]:
+    out = []
+    for s1, e1 in a:
+        for s2, e2 in b:
+            s, e = max(s1, s2), min(e1, e2)
+            if e > s + EPS:
+                out.append((s, e))
+    return out
 
 
 class CommittedSignalSource:
@@ -149,10 +183,23 @@ class CommittedSignalSource:
     """
 
     def __init__(self, conn, net_path: str, timing: AgentTiming, mode: str = "committed",
-                 horizon: float = 180.0, record: bool = False) -> None:
+                 horizon: float = 180.0, record: bool = False, state_from: str = "program",
+                 max_age: float = 0.5) -> None:
         if mode not in ("certain", "committed"):
             raise ValueError("mode is 'certain' or 'committed'")
+        if state_from not in ("program", "colors"):
+            raise ValueError("state_from is 'program' or 'colors'")
         self.conn, self.timing, self.mode, self.horizon = conn, timing, mode, horizon
+        self.state_from = state_from
+        # colours: movement key -> (state or None, change seen after, change seen at or before)
+        self._seen: Dict[Tuple[str, Optional[str]], Tuple[Optional[str], Optional[float], Optional[float]]] = {}
+        self._observed_at: Optional[float] = None
+        self.max_age = max_age                          # s: older colours give no window
+        self.inconsistent: set = set()                  # lights whose changes break the rules
+        self.verified: set = set()                      # lights that showed a change keeping them
+        # light -> [class ('A', 'B' or 'mid'), entered the class after, at or before, last green]
+        self._tl: Dict[str, list] = {}
+        self._greens = _program_greens(net_path) if state_from == "colors" else {}
         self.movements: Dict[Tuple[str, Optional[str]], _Movement] = _movements(net_path)
         self.record = record
         self.promised: Dict[Tuple[str, Optional[str]], List[Window]] = {}
@@ -160,7 +207,76 @@ class CommittedSignalSource:
         self._cache_t: Optional[float] = None
         self.calls = self.certain_given = self.likely_given = 0
 
+    def observe(self, now: float) -> None:
+        """Read the colours shown now (``state_from="colors"``; a no-op otherwise).
+        Call once per simulation step, after the step."""
+        if self.state_from != "colors":
+            return
+        if self._observed_at is not None and now <= self._observed_at + EPS:
+            raise ValueError("observations must advance in time; recreate the source after a reset")
+        states: Dict[str, str] = {}
+        for key, m in self.movements.items():
+            if m.tl not in states:
+                states[m.tl] = self.conn.trafficlight.getRedYellowGreenState(m.tl)
+                self._follow_light(m.tl, states[m.tl], now)
+            st = _colour_state(states[m.tl], m)
+            old = self._seen.get(key)
+            if old is None:
+                self._seen[key] = (st, None, None)          # no change seen yet: since unknown
+            elif old[0] != st:
+                self._seen[key] = (st, self._observed_at, now)
+        self._observed_at = now
+
+    def _follow_light(self, tl: str, state: str, now: float) -> None:
+        """Check each change between the two greens against yellow + all_red.
+
+        A change seen between the observations at ``lo`` and ``hi`` happened in (lo, hi]; the
+        intermediate phase therefore lasted strictly between ``d_min`` (left after the last
+        observation that still showed it, entered at or before the first) and ``d_max``.
+        The length of the rules must lie in that open interval (EPS only for rounding).
+        A consistent change verifies the light only if it was measured finely enough to rule
+        out rules wrong by 1 s: ``change - 1 <= d_min`` and ``d_max <= change + 1`` (hence
+        ``d_max - d_min <= 2``), or ``hi - lo <= 1`` for a direct change; a coarser one
+        neither verifies nor accuses."""
+        greens = self._greens.get(tl)
+        if greens is None or tl in self.inconsistent:
+            return
+        cls = _green_class(state, *greens)
+        change = self.timing.yellow + self.timing.all_red
+        prev = self._tl.get(tl)
+        lo, hi = self._observed_at, now
+        if prev is None:
+            self._tl[tl] = [cls, None, None, cls if cls != "mid" else None]
+            return
+        bad = whole = False
+        if cls == prev[0]:
+            # still in the intermediate phase: it has lasted more than now - (entered at or before)
+            bad = cls == "mid" and prev[2] is not None and change <= now - prev[2] + EPS
+        elif cls == "mid":                              # a green ends
+            bad = change <= EPS                         # the rules say there is no intermediate phase
+            prev[:3] = [cls, lo, hi]
+        elif prev[0] == "mid":                          # the next green begins
+            if prev[1] is not None and prev[3] is not None:
+                d_min, d_max = lo - prev[2], hi - prev[1]
+                bad = change <= d_min + EPS or change >= d_max - EPS or prev[3] == cls
+                # a proof only if measured finely enough to rule out rules wrong by 1 s:
+                # (d_min, d_max) must leave out change - 1 and change + 1 (so it is at most
+                # 2 s wide, each edge within 1 s, and placed around the rules' length)
+                whole = d_min >= change - 1.0 - EPS and d_max <= change + 1.0 + EPS
+            self._tl[tl] = [cls, lo, hi, cls]
+        else:                                           # straight from one green to the other
+            bad = change >= (hi - lo) - EPS             # it lasted less than hi - lo
+            whole = hi - lo <= 1.0 + EPS                # a proof only if seen within 1 s
+            self._tl[tl] = [cls, lo, hi, cls]
+        if bad:
+            self.inconsistent.add(tl)
+            self.verified.discard(tl)
+        elif whole:
+            self.verified.add(tl)
+
     def state(self, m: _Movement, now: float) -> Tuple[str, float]:
+        if self.state_from == "colors":
+            raise ValueError("with state_from='colors' use windows(): the start is an interval")
         tl = self.conn.trafficlight
         phase = tl.getPhase(m.tl)
         elapsed = tl.getPhaseDuration(m.tl) - (tl.getNextSwitch(m.tl) - now)
@@ -174,6 +290,18 @@ class CommittedSignalSource:
         m = self.movements.get((edge, next_edge)) or self.movements.get((edge, None))
         if m is None:
             return None
+        if self.state_from == "colors":
+            key = (edge, next_edge) if (edge, next_edge) in self.movements else (edge, None)
+            st, lo, hi = self._seen.get(key, (None, None, None))
+            if st is None or lo is None or self._observed_at is None or now + EPS < self._observed_at:
+                return None      # unknown colours, or no change seen yet: abstain
+            if now - self._observed_at > self.max_age or m.tl in self.inconsistent:
+                return None      # colours too old, or the light does not keep the rules given
+            a = committed_windows(st, lo, now, self.timing, self.horizon)
+            if m.tl not in self.verified:   # the rules not yet seen at work: nothing is certain
+                return Committed([], a.likely)
+            b = committed_windows(st, hi, now, self.timing, self.horizon)
+            return Committed(_intersect(a.certain, b.certain), a.likely)
         state, since = self.state(m, now)
         return committed_windows(state, since, now, self.timing, self.horizon)
 
@@ -248,5 +376,42 @@ def _movements(net_path: str) -> Dict[Tuple[str, Optional[str]], _Movement]:
                 continue   # never green, or green in both: not a movement this source can tell
             g = greens[0]
             o = 2 - g
-            out[(frm, to)] = _Movement(tl, tuple(sorted(set(idx))), g, g + 1, o, o + 1)
+            other_links = tuple(i for i, c in enumerate(states[o]) if c in "Gg")
+            out[(frm, to)] = _Movement(tl, tuple(sorted(set(idx))), g, g + 1, o, o + 1, other_links)
     return out
+
+
+def _program_greens(net_path: str) -> Dict[str, Tuple[Tuple[int, ...], Tuple[int, ...]]]:
+    """light -> (links green in its first green, links green in its second), two-green programs."""
+    out = {}
+    for tl in ET.parse(net_path).getroot().iter("tlLogic"):
+        states = [p.attrib["state"] for p in tl.iter("phase")]
+        if len(states) == 4:
+            out[tl.attrib["id"]] = tuple(tuple(i for i, c in enumerate(states[p]) if c in "Gg") for p in (0, 2))
+    return out
+
+
+def _green_class(state: str, a: Tuple[int, ...], b: Tuple[int, ...]) -> str:
+    """'A' or 'B' when the colours are one of the two greens, 'mid' for anything else."""
+    def on(links):
+        return all(i < len(state) and state[i] in "Gg" for i in links)
+    only_a, only_b = set(a) - set(b), set(b) - set(a)
+    if on(a) and not any(state[i] in "Gg" for i in only_b if i < len(state)):
+        return "A"
+    if on(b) and not any(state[i] in "Gg" for i in only_a if i < len(state)):
+        return "B"
+    return "mid"
+
+
+def _colour_state(state: str, m: _Movement) -> Optional[str]:
+    """The movement's situation from the colours alone, or None when they do not tell."""
+    mine = [state[i] if i < len(state) else "?" for i in m.links]
+    if all(c in "Gg" for c in mine):
+        return GREEN
+    if any(c in "yY" for c in mine):
+        return YELLOW
+    if any(c in "yY" for c in state):
+        return CONFLICT_YELLOW
+    if any(state[i] in "Gg" for i in m.other_links if i < len(state)) and all(c in "rs" for c in mine):
+        return CONFLICT_GREEN
+    return None

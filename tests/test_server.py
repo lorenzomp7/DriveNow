@@ -302,3 +302,40 @@ def test_a_client_that_leaves_is_not_logged_as_an_error():
     handler.handle_one_request = bug
     with pytest.raises(ValueError):
         h.handle()  # real errors still reach the server's error report
+
+
+def test_paused_world_still_sends_a_heartbeat_frame():
+    """Punto 50: the panel greys out the advice when frames stop, so a paused world
+    (speed 0) must still send a frame about once a second."""
+    sim = Simulation(demo_city(), SimConfig(seed=2))
+    runner = Runner(sim, speed=0)
+    runner.start()
+    srv = ThreadingHTTPServer(("127.0.0.1", 0), make_handler(runner))
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    base = f"http://127.0.0.1:{srv.server_address[1]}"
+    try:
+        resp = urllib.request.urlopen(base + "/api/stream", timeout=5)
+        frames = 0
+        deadline = time.time() + 2.6
+        while time.time() < deadline and frames < 2:
+            line = resp.readline().decode().strip()
+            if line == "event: frame":
+                frames += 1
+        assert frames >= 2
+        assert sim.t == 0
+    finally:
+        runner._stop = True
+        srv.shutdown()
+
+
+def test_live_server_caps_the_entry_queues():
+    # The server runs without end: the cars waiting at a blocked entry must not grow without bound.
+    import argparse
+
+    from drivenow.server import ENTRY_QUEUE_MAX, build_world
+
+    args = argparse.Namespace(hamburg=None, sumo=False, net=None, demand=600.0, penetration=0.5, seed=1,
+                              autopilot=False, sensors="camera+radar", weather="clear", no_light_timing=False,
+                              double_parking=0.0, pedestrians=0.0)
+    sim = build_world(args)
+    assert sim.cfg.entry_queue and sim.cfg.entry_queue_max == ENTRY_QUEUE_MAX

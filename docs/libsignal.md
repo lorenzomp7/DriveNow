@@ -57,17 +57,93 @@ Il callback `finestre_impegnate(edge_id, next_edge_id, t)` restituisce
 `([(inizio, fine), ...], nome_gruppo)` oppure `None` se non conosce quel movimento.
 Gli intervalli sono in secondi **relativi a `t`**, solo per verdi garantiti,
 escludendo il giallo. Una lista vuota indica nessun verde noto nell'orizzonte;
-`None` indica assenza di previsione. I margini del motore DriveNow restano attivi.
+`None` indica assenza di previsione: il semaforo diventa «senza dati» e, con
+l'impostazione predefinita `Advisor.unknown_lights = "block"`, nessun semaforo oltre
+quello viene usato per il consiglio. I margini del motore DriveNow restano attivi.
+La tupla può continuare con altri elementi, nell'ordine comune a tutte le sorgenti
+(commento di `WindowsFn` in `drivenow/advisor.py`): `certo`, qualità, finestre sicure e
+`previsione`. Le finestre imparate da `learn_signals=True` sono segnate come previsione
+(sesto elemento vero) e ricevono `Advisor.forecast_margin` quando è impostato.
 Il chiamante deve mantenere la previsione coerente con le successive azioni
 semaforiche: il solo colore attuale o l'XML non bastano per un agente adattivo.
 Questa integrazione non aggiunge un previsore di azioni RL.
 
-Per un agente che rispetta regole note (verde minimo, intervallo di decisione, giallo, verde
-massimo) le finestre certe si ricavano dallo stato presente con
-`drivenow.committed.CommittedSignalSource(world.eng, rete, AgentTiming(...), mode="certain")`,
-che rispetta questo contratto; `mode="committed"` aggiunge le finestre probabili segnate non
-certe. Funziona con programmi a due verdi (verde, giallo, verde, giallo) come le griglie di
-`data/sumo/`; misure e limiti in [ppo-semafori.md](ppo-semafori.md).
+La tupla può avere un terzo elemento, `certo` (vero se assente): una finestra con
+`certo=False` è solo probabile e il motore la usa soltanto per piccoli cambi di velocità
+(al massimo 10 km/h in meno, `glosa.advise`), mai per un consiglio di fermarsi.
+
+### Agente con regole note: `timing` (punto 59)
+
+Per un agente che rispetta regole note (verde minimo e massimo, intervallo di decisione,
+giallo) basta passarle all'adapter:
+
+```python
+from drivenow.committed import AgentTiming
+
+bridge = LibSignalAdvisor(world, timing=AgentTiming(min_green=5, max_green=30, yellow=0,
+                                                    decision_interval=world.interval),
+                          penetration=0.5, seed=1)
+```
+
+- **Default `mode="committed"`**: finestre certe segnate certe quando dicono tutto; altrimenti
+  le finestre probabili (l'agente tiene il verde fino al massimo, o cambia appena può),
+  segnate non certe. Con le sole finestre certe il PPO faceva rallentare per luci che
+  restavano verdi (+22,3 % fermate, +9,4 % tempo; [ppo-semafori.md](ppo-semafori.md)).
+- **`mode="certain"`**: solo le finestre certe, come il contratto sopra.
+- **Stato letto dai colori**, mai dall'indice di fase: LibSignal installa un proprio
+  programma (`<id>_rl`, prima i verdi e poi i gialli) e chiama `setPhase` a ogni passo,
+  quindi indice e tempo trascorso del programma XML non significano nulla. Un cambio
+  visto tra due passi è avvenuto in quell'intervallo: si tengono le finestre certe valide
+  per entrambi gli estremi. Finché non ha visto un cambio, la fonte si astiene (`None`).
+- **Il giallo deve essere esattamente quello vero, nei due versi**: più corto promette il
+  verde durante il giallo, più lungo (o un giallo che non c'è) può promettere verde dopo
+  la fine del verde vero. Al commit fissato LibSignal, dopo i primi passi, passa da un
+  verde all'altro **senza giallo** (si legge in `pseudo_step`: `current_phase_time` non
+  torna più a 0), quindi con LibSignal si usa `yellow=0`. Le sue fasi intermedie, quando
+  ci sono, mostrano `r` e non `y`.
+- **Regole smentite → astensione.** La fonte controlla ogni cambio tra i due verdi. Dalle
+  osservazioni prima e dopo il cambio la durata vera della fase intermedia sta strettamente
+  tra un minimo e un massimo (con osservazioni ogni secondo, per esempio, tra 2 e 4 s per un
+  giallo di 3 s): se `yellow + all_red` non sta in quell'intervallo il semaforo è
+  incoerente. Basta quindi anche un secondo di differenza, senza tolleranze aggiunte,
+  **purché il cambio sia misurato abbastanza fine**: con osservazioni ogni secondo sì; con
+  osservazioni più rade un giallo sbagliato di 1 s può stare nell'intervallo e passare
+  inosservato (vedi sotto: allora il cambio non vale come prova). Lo
+  stesso vale per un passaggio diretto quando le regole prevedono un giallo e per una fase
+  intermedia quando non lo prevedono. Un semaforo incoerente finisce in
+  `source.inconsistent` e da lì non riceve più finestre.
+- **Prima la prova, poi la certezza.** Nessuna finestra certa finché il semaforo non ha
+  mostrato un cambio completo verde → (intermedio) → verde coerente con le regole **e
+  misurato abbastanza fine da escludere un errore di 1 s** (`source.verified`): per la fase
+  intermedia l'intervallo (minimo, massimo) deve lasciare fuori `yellow + all_red ± 1 s`
+  (quindi è largo al più 2 s, ciascun bordo noto entro 1 s); per il passaggio diretto le due
+  osservazioni distano al più 1 s. Un cambio coerente ma misurato più largo non verifica e
+  non accusa: si resta senza finestre certe finché non arriva un cambio misurato bene.
+  Intanto, in modo «committed», solo finestre probabili.
+- **Passo di osservazione.** `observe()` va chiamata una volta per passo di simulazione,
+  dopo il passo. Con un passo regolare di 1 s (o osservazioni irregolari che talvolta
+  stringono i bordi entro 1 s) i semafori vengono verificati; con un passo regolare
+  superiore a 1 s (1,5 s, 2 s…) nessun cambio è misurato abbastanza fine e **le finestre
+  certe possono non arrivare mai** (in modo «committed» restano quelle probabili).
+- **Stato visibile e ripartenza.** `source.inconsistent` e `source.verified` dicono a che
+  punto è ogni semaforo (lo smoke li riporta nel JSON: `lights_breaking_the_rules`,
+  `lights_verified`). Uno stato incoerente non si azzera da solo: per ripartire (regole
+  corrette, `world.reset()`) si crea un nuovo adapter, cioè una nuova fonte. Non osservare
+  durante l'avvio di LibSignal (le 500 fasi in cui scopre le fasi con il programma del file,
+  che ha i suoi gialli): creare l'adapter dopo `world.reset()`, come nello smoke.
+- Colori letti più di `max_age` (0,5 s) prima della richiesta non danno finestre.
+- `timing`, `windows_fn` e `learn_signals` si escludono a vicenda; `mode` senza `timing` è
+  un errore. Serve il file della rete (`world.net` o `net_path=`) per conoscere i movimenti.
+  Funziona con programmi a due verdi (verde, giallo, verde, giallo) come le griglie di
+  `data/sumo/`.
+
+Lo stesso `drivenow.committed.CommittedSignalSource(world.eng, rete, AgentTiming(...),
+mode="certain", state_from="colors")` si può passare come `windows_fn`. In generale, se la
+fonte delle finestre (`windows_fn`, `timing` o `learn_signals`) ha un metodo `observe(t)`,
+l'adapter lo chiama a ogni `step()`, prima dei consigli: una fonte che deve osservare i
+colori non va aggiornata a mano. Con `state_from="program"` (default, usato da
+`tools/ppo_bench.py`) legge invece fase e tempo trascorso del programma XML, giusto solo
+quando l'agente comanda proprio quel programma.
 
 ## Verifica ripetibile con LibSignal reale
 
@@ -90,7 +166,20 @@ verifica che l'adapter non cambi lo stato delle luci. L'inizializzazione upstrea
 esegue inoltre 500 passi per individuare le fasi, prima del reset del controllo.
 Non allena agenti e non scarica dati o modelli durante l'esecuzione.
 
-Il workflow `LibSignal integration` ripete questa verifica e i test del ponte.
+Con `--committed committed` (o `certain`) lo script usa invece un agente a regole
+(`RuleAgent`: verde tra `--min-green` e `--max-green`, default 5 e 30 s) e
+`LibSignalAdvisor(timing=...)` con `--yellow` (default 0, come LibSignal); conta i secondi
+di finestre certe smentite dal colore vero (`false_green_s`, deve restare 0; `null` se
+non è stata data nessuna finestra certa, quindi non c'era nulla da verificare), gli stati
+diversi dai verdi del programma di LibSignal, i semafori che violano le regole
+(`lights_breaking_the_rules`) e quelli verificati da un cambio coerente (`lights_verified`).
+Esito del
+01/12/2026, 600 passi, giallo 0: con «solo certe» 40 finestre certe e 0 s di verde
+promesso falso; con «certe + probabili» nessuna finestra certa data, quindi la metrica non
+è verificabile in quella corsa; nessuno stato intermedio visto. Con `--yellow 1` e
+`--yellow 3` il semaforo viene segnalato al primo cambio e non riceve finestre. Dettagli in [ppo-semafori.md](ppo-semafori.md).
+
+Il workflow `LibSignal integration` ripete queste verifiche e i test del ponte.
 La prova locale ha prodotto 1.865 campioni veicolo; è un controllo di
 compatibilità, **non un benchmark di traffico**. CityFlow, addestramento RL e
 confronti prestazionali non sono inclusi. Il percorso TraCI è verificato dal

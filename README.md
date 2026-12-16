@@ -40,10 +40,28 @@ Poi apri <http://localhost:8000>. La mappa si aggiorna 5 volte al secondo:
   pulsante "Solo il suo percorso" li mostra di nuovo tutti;
 - **il pannello "Il tuo veicolo"** segue un'auto e le dà il consiglio come lo
   vedrebbe un guidatore: velocità consigliata, fascia, prossimo incrocio,
-  conto alla rovescia del semaforo e, alla voce "Poi", il semaforo dopo;
-- **il confronto** misura, sui viaggi completati, fermate, frenate, energia
-  buttata nei freni e tempo di viaggio delle auto che seguono il consiglio
-  rispetto a quelle che non lo seguono.
+  conto alla rovescia del semaforo e, alla voce "Poi", il semaforo dopo.
+  Davanti a un semaforo (o a una precedenza) dice cosa fare con il pedale,
+  confrontando la velocità dell'auto con la fascia: «↑ Accelera fino a 38 km/h:
+  arrivi col verde», «= Velocità giusta», «↓ Alza il piede fino a 31 km/h» o
+  «⏱ Il verde non si prende: lascia scorrere l'auto». A un'auto ferma in coda
+  dice «In coda: riparti con calma» (né «Accelera» né «scendi»); con un verde solo
+  probabile «Stima del verde incerta», mai «arrivi col verde»; vicino alle strisce
+  pedonali o a una strada chiusa restano i loro testi («Strisce pedonali tra N m:
+  non accelerare»). Il passaggio a «Accelera» o «Velocità giusta» si mostra dopo
+  1 s, così il titolo non sfarfalla al bordo della fascia; le indicazioni di
+  prudenza («In coda», «Stima del verde incerta», «Alza il piede», «Il verde non
+  si prende») compaiono subito.
+  Se i dati dal server si interrompono, dopo 2 s il pannello diventa grigio
+  («Collegamento perso») e dopo 5 s il consiglio sparisce, anche dalla mappa,
+  finché non torna il collegamento (soglie impostabili con
+  `?stale_grey=2&stale_hide=5`, il grigio mai sotto 1,5 s). Il server manda un frame almeno ogni secondo,
+  anche a simulazione ferma, così una pausa non sembra un collegamento perso;
+- **il confronto** misura fermate, frenate, energia buttata nei freni e tempo
+  di viaggio delle auto che seguono il consiglio rispetto a quelle che non lo
+  seguono. Conta ogni auto: un'auto che non riesce a entrare in una strada piena
+  aspetta all'ingresso e quell'attesa entra nel suo tempo di viaggio (vedi
+  [Come si conta](#come-si-conta-ogni-auto-conta)).
 
 Clic su un'auto per seguirla, rotella per lo zoom, trascina per spostarti.
 
@@ -108,7 +126,9 @@ dalla repo), e il consiglio riceve solo le finestre a cui l'agente è impegnato
 Sugli stessi veicoli, tre semi: nessun verde promesso falso; con il piano noto il consiglio
 toglie il 90 % delle fermate, con l'agente le fermate non calano ma l'energia nei freni sì
 (12-31 %); usare solo le finestre certe con un agente che ha un verde minimo costa il 9 % di
-tempo, certe + probabili no. Dettagli, comandi e limiti in
+tempo, certe + probabili no. Questi numeri sono precedenti alla regola sul semaforo senza dati
+(punto 8 di «Come funziona il calcolo»), che cambia i casi «solo certe»: per rifarli uguali
+`--unknown-lights ignore`. Dettagli, comandi e limiti in
 [docs/ppo-semafori.md](docs/ppo-semafori.md).
 
 ### Repository integrate (`third_party/`)
@@ -189,6 +209,28 @@ Tutto il calcolo è in `drivenow/glosa.py`, separato da mappa e simulazione.
    sulla strada principale: un sensore all'incrocio o le auto stesse che
    condividono la posizione.
 
+8. **Semaforo senza dati davanti.** Un semaforo di cui non si sa nulla (nessun
+   dato, nessuna previsione, segnalato guasto) può essere rosso. DriveNow non
+   usa nessun semaforo oltre quello: il consiglio resta «guida normalmente»
+   (o il tetto di una rotonda, di una coda o di un cantiere prima) e il
+   pannello dice «Semaforo senza dati tra X m: guida secondo il semaforo»
+   (`Advisor.unknown_lights = "block"`, default; `"ignore"` è il comportamento
+   precedente, che lo saltava). Oltre quel semaforo contano solo i tetti che
+   abbassano la velocità (una coda ferma, una rotonda, una precedenza), mai un
+   verde. Una coda ferma davanti a quel semaforo o subito oltre fa scorrere
+   l'auto fino alla coda, anche se più avanti c'è un semaforo con dati. Con
+   `turns="common"` basta un'uscita senza dati perché il semaforo sia senza dati.
+9. **Da quanto lontano parte il consiglio.** `Advisor.activation` (metri,
+   default nessun limite oltre i 700 m di `lookahead`): oltre quella distanza il
+   semaforo non viene consigliato, il pannello dice solo «Semaforo tra X m» e la
+   mappa colora l'accesso solo da lì. Misure in «Semaforo senza dati,
+   distanza di attivazione e margini».
+10. **Margine secondo la fonte.** I margini del punto 2 possono essere più
+    larghi per le finestre che sono una previsione statistica o imparata
+    (`Advisor.forecast_margin`) e per quelle solo probabili, non certe
+    (`Advisor.likely_margin`). Di default restano 1 s: misure in «Semaforo
+    senza dati, distanza di attivazione e margini».
+
 Se nessuna velocità prende il verde, il consiglio è di lasciar scorrere l'auto
 fino alla linea, così si arriva piano e senza frenate brusche.
 
@@ -199,19 +241,29 @@ semaforo, a una rotonda o a una precedenza.
 ## Risultati in simulazione
 
 Traffico simulato con il 100% delle auto DriveNow contro lo 0%, valori medi per
-viaggio:
+auto finita, **ogni auto contata** (vedi [Come si conta](#come-si-conta-ogni-auto-conta)):
 
-| Rete | Fermate | Frenate | Energia nei freni | Tempo di viaggio |
-|---|---|---|---|---|
-| Città demo (simulatore interno, 3 semi, 30 min) | 1,33 → 0,59 | 2,70 → 1,50 | 99 → 25 kJ | 107 → 112 s (+4%) |
-| Griglia 2×2 della repo base (SUMO, 30 min) | 1,35 → 0,16 | 2,60 → 0,73 | 146 → 20 kJ | 92 → 95 s (+3%) |
-| Griglia 3×3 della repo base (SUMO, 30 min) | 2,23 → 0,23 | 4,59 → 1,11 | 230 → 28 kJ | 133 → 136 s (+2%) |
+| Rete | Fermate | Frenate | Energia nei freni | Tempo di viaggio | Auto finite / totali |
+|---|---|---|---|---|---|
+| Città demo (simulatore interno) | 1,38 → 0,63 | 2,81 → 1,65 | 99 → 27 kJ | 110 → 115 s (+5%) | 1.357 / 1.357 |
+| Griglia 2×2 della repo base (SUMO) | 1,43 → 0,23 | – | 152 → 20 kJ | 95 → 99 s (+4%) | 1.177 / 1.177 |
+| Griglia 3×3 della repo base (SUMO) | 2,26 → 0,30 | – | 232 → 30 kJ | 134 → 138 s (+3%) | 1.776 / 1.776 |
 
-Città demo: semi 1–3, 220 auto/ora per ingresso, nessun riscaldamento
-(contano i viaggi finiti dall'inizio), circa 1.180 viaggi finiti per seme. Il
-simulatore interno fa entrare a turno le auto che girano nella stessa strada
-(prima le lasciava sovrapporsi): rispetto alla misura precedente le fermate
-DriveNow salgono da 0,52 a 0,59 e l'energia nei freni da 23 a 25 kJ.
+Parametri comuni: semi 1–3 (media dei tre; le deviazioni standard tra i semi
+sono in `docs/benchmarks/`), nessun riscaldamento, passo 0,2 s, traffico generato
+per 30 minuti e poi nessuna auto nuova finché la rete è vuota (al massimo altri
+30 minuti; in tutte le corse si è svuotata, quindi nessuna auto non finita).
+Città demo: 220 auto/ora per ingresso (`tools/demo_experiment.py`, risultati in
+`docs/benchmarks/demo-conteggio.*`). Griglie: 300 auto/ora per ingresso, ciclo
+fisso noto, «100%» = DriveNow con il piano noto (`tools/ppo_bench.py --cases
+fixed::none fixed::plan`, risultati in `docs/benchmarks/glosa-2x2.*` e
+`glosa-3x3.*`); `ppo_bench` non conta le frenate, da qui il trattino. In ogni
+caso le stesse auto (stessi semi e stesso file di rotte) nei due gruppi.
+
+Con il conteggio precedente la città demo dava 1,34 → 0,59 fermate, 99 → 25 kJ e
+108 → 112 s: le stesse conclusioni, ma su meno auto, perché il 7% circa delle auto
+generate trovava l'ingresso occupato e veniva scartato (1.188 viaggi finiti per
+seme contro 1.357 auto, vedi `docs/benchmarks/demo-conteggio-vecchio.*`).
 
 Il piccolo aumento del tempo di viaggio ha due cause. Chi segue DriveNow
 rallenta prima delle rotonde invece di frenare all'ultimo. E non sfrutta mai
@@ -225,7 +277,98 @@ più d'uno (`max_signals`) per cercare un'onda verde. In simulazione però
 costava circa 3 s a viaggio senza togliere fermate, perché le code ai
 semafori successivi non sono prevedibili.
 
+### Come si conta: ogni auto conta
+
+Come in GreenWave, nei confronti nessuna auto sparisce e l'attesa per entrare
+conta (Piano N°6):
+
+- **Tempo di viaggio dalla richiesta d'ingresso.** Nel simulatore interno
+  un'auto generata quando il suo ingresso è occupato aspetta in coda fuori dalla
+  rete invece di sparire; in SUMO il tempo parte dalla partenza programmata nel
+  file di rotte (`departDelay` compreso). Il tempo dal solo ingresso in rete resta
+  in `travel_time_on_road`, l'attesa in `insertion_delay`.
+- **Fine della generazione e svuotamento.** Gli strumenti di confronto smettono di
+  generare auto alla durata indicata e continuano finché la rete è vuota, con un
+  tetto (`--drain` in `tools/hamburg_experiment.py`, `--until` in
+  `tools/ppo_bench.py`, `--drain` in `tools/demo_experiment.py`).
+- **Auto non finite contate.** Al tetto, le auto ancora in rete e quelle ancora in
+  attesa d'ingresso sono riportate come `unfinished` (di cui `unfinished_waiting`
+  mai entrate), con `vehicles_total` = finite + non finite. Anche le auto tolte da
+  SUMO per una chiusura senza alternative sono contate. `travel_time_all` è la
+  media su tutte le auto, con le non finite contate solo fino alla fine: un limite
+  inferiore.
+- **Riscaldamento.** Nei mondi di Amburgo e WZDx un'auto è «misurata» se ha
+  chiesto di entrare dopo il riscaldamento, non se è entrata dopo.
+- **Server dal vivo.** Il server gira senza fine: lì la coda d'ingresso è limitata
+  a 50 auto per ingresso (oltre si scartano e si contano in `rejected`).
+
+`SimConfig(entry_queue=False)` e `tools/sim_profile.py sim --old-count` rifanno il
+conteggio precedente (stessa impronta dei risultati di prima); nei mondi SUMO lo
+fa `SumoWorld(old_count=True)`. Hanno `--old-count` anche `demo_experiment.py`,
+`perception_experiment.py`, `wzdx_experiment.py` e `record_replay.py` (città
+demo); senza, gli strumenti chiudono il conteggio con `finish()` o, con
+`--drain MIN`, svuotano prima la rete. `probe_accuracy.py` non conta viaggi e
+non cambia. **Le tabelle delle
+altre sezioni (Amburgo, WZDx, auto che guidano da sole, `docs/ppo-semafori.md`)
+sono misurate con il conteggio precedente** (solo viaggi finiti, tempo
+dall'ingresso in rete) e non sono state rifatte, salvo dove indicato.
+
+### Confronto con il GLOSA di SUMO
+
+SUMO ha un suo dispositivo GLOSA (`device.glosa`): alle auto che lo hanno dà una
+velocità per arrivare al semaforo col verde, leggendo il programma del semaforo
+in SUMO, a partire da una distanza `range` (100 m di default). È un GLOSA già
+pronto e documentato, quindi un riferimento per capire quanto del beneficio
+viene dalle scelte di DriveNow (lasciare il piede invece di frenare, margini,
+code, varchi) e quanto dal GLOSA in sé (Piano N°8).
+
+Griglie della repo base, ciclo fisso (il programma lo conoscono sia SUMO sia
+DriveNow: confronto alla pari), 300 auto/ora per ingresso per 30 minuti poi
+svuotamento, semi 1–3, ogni auto contata (tutte finite in ogni corsa), il 100%
+delle auto con il consiglio indicato:
+
+| Rete | Consiglio | Fermate | Energia nei freni | Tempo |
+|---|---|---|---|---|
+| 2×2 | nessuno | 1,43 ± 0,03 | 152 ± 2 kJ | 95,0 ± 0,9 s |
+| | GLOSA di SUMO, 100 m | 1,33 ± 0,03 | 153 ± 2 kJ | 94,8 ± 0,8 s |
+| | GLOSA di SUMO, 300 m (sensibilità) | 0,17 ± 0,02 | 120 ± 3 kJ | 93,7 ± 1,0 s |
+| | DriveNow (piano noto) | 0,23 ± 0,04 | 20 ± 1 kJ | 99,1 ± 1,8 s |
+| 3×3 | nessuno | 2,26 ± 0,02 | 232 ± 1 kJ | 134,2 ± 0,7 s |
+| | GLOSA di SUMO, 100 m | 2,15 ± 0,03 | 234 ± 1 kJ | 134,2 ± 0,7 s |
+| | GLOSA di SUMO, 300 m (sensibilità) | 0,30 ± 0,02 | 175 ± 1 kJ | 132,9 ± 0,7 s |
+| | DriveNow (piano noto) | 0,30 ± 0,03 | 30 ± 1 kJ | 138,5 ± 1,2 s |
+
+Media ± deviazione standard tra i semi. Il dispositivo era attivo su ogni auto
+(auto con il dispositivo = auto entrate, in ogni corsa: 1.128, 1.179 e 1.225 sulla
+2×2, 1.832, 1.747 e 1.750 sulla 3×3). Parametri del GLOSA: velocità minima 5 m/s,
+`max-speedfactor` 1,0 (mai sopra il limite; il default di SUMO è 1,1),
+`use-queue` spento (richiede semafori con rilevatori). La riga a 300 m è una
+prova di sensibilità dichiarata, non il default di SUMO.
+
+- Con il range di default (100 m) il GLOSA di SUMO quasi non agisce: −5/−7% di
+  fermate, energia nei freni invariata. A 100 m dalla linea c'è poco da fare.
+- Con 300 m toglie quasi tutte le fermate, come DriveNow, ed è anche un po' più
+  veloce (−1%); ma l'energia nei freni cala solo del 21–25%, contro l'87% di
+  DriveNow. Il GLOSA di SUMO raggiunge la velocità consigliata con il modello di
+  guida di SUMO, cioè frenando; DriveNow lascia il piede e fa scendere la velocità
+  da sola. Il calcolo dell'energia (`record_motion`) è lo stesso per tutti.
+- DriveNow costa il 3–4% di tempo: non sfrutta il giallo e rallenta prima.
+
+Comandi (circa 10 minuti di calcolo per rete):
+
+```bash
+python tools/ppo_bench.py --agent random --net data/sumo/2_2_intersections.net.xml --demand 300 \
+    --duration 1800 --until 3600 --warmup 0 --seeds 1 2 3 \
+    --cases fixed::none fixed::sumo-glosa fixed::plan --out docs/benchmarks/glosa-2x2
+python tools/ppo_bench.py ... --cases fixed::sumo-glosa --glosa-range 300   # riga di sensibilità
+```
+
+(`--agent random` serve solo a non caricare il PPO: con soli casi `fixed`
+nessun agente comanda i semafori.)
+
 ## Dati reali: Amburgo
+
+> Le tabelle di questa sezione sono misurate con il conteggio precedente (solo viaggi finiti, tempo dall'ingresso in rete; vedi [Come si conta](#come-si-conta-ogni-auto-conta)), salvo dove è indicato «ogni auto contata».
 
 Per provare DriveNow su dati veri ci sono due scenari reali di Amburgo,
 entrambi nell'ora di punta di giovedì 14 settembre 2023, dalle 17 alle 18:
@@ -277,26 +420,234 @@ quasi tutta l'ora di prova. In quel caso il ciclo si ricava dagli inizi del
 verde del semaforo stesso. Se non c'è un ciclo regolare (una strada
 principale che diventa rossa solo a richiesta), la previsione è la quota di
 tempo in cui il semaforo è stato verde nell'ultima mezz'ora. Se non si sa
-proprio nulla, DriveNow non dà consigli per quel semaforo, invece di
-considerarlo sempre rosso.
+proprio nulla, DriveNow non dà consigli per quel semaforo né per quelli oltre
+(punto 8 di «Come funziona il calcolo»), invece di considerarlo sempre rosso.
+
+**Qualità misurata in tempo reale (punto 2 del Piano).** Come fa il
+previsore di PrioBike, per ogni segnale DriveNow controlla ogni secondo se la
+previsione fatta un secondo prima era giusta, usando solo dati già passati.
+La quota di secondi giusti negli ultimi 120 s è la qualità del momento
+(`QualityMonitor` in `drivenow/hamburg/signals.py`):
+
+- da 0,9 in su la previsione è considerata certa;
+- tra 0,5 e 0,9 è «incerta»: il consiglio la usa solo per piccoli cambi di
+  velocità, come per gli orari ancora sospetti imparati dalle auto;
+- sotto 0,5 il semaforo è trattato come un semaforo senza dati: nessun
+  consiglio, nessun conto alla rovescia, e sulla mappa un cerchio grigio con
+  «?». Nel pannello, dopo la fusione con la modifica 1, comparirà «Semaforo
+  senza dati»; per i semafori mostrati il pannello scrive «previsione
+  affidabile al 93%».
+
+Con meno di 60 secondi confrontabili (stato ignoto, nessuna previsione) la
+qualità è sconosciuta: mai certa, ma non basta da sola a nascondere il
+semaforo. Le soglie si cambiano con `--quality-certain` e `--quality-min` di
+`tools/hamburg_experiment.py`; `--no-quality` torna al comportamento di prima.
+L'oracolo non ha la misura di qualità, perché è il dato vero.
+
+**Dati fermi.** Come in PrioBike (qualità -1 se il dato ha più di 10 minuti),
+se l'intero flusso dello scenario non registra nessun cambio per più di 10
+minuti tutte le previsioni vengono tolte, come sotto 0,5, finché il flusso
+riparte; i secondi di dati fermi non entrano nella qualità. Il giudizio è
+sull'intero flusso e non sul singolo segnale, perché un segnale può restare
+rosso a lungo (a Gärtnerstraße il ds 9901 per 3328 s). A Willy-Brandt-Straße
+il flusso non tace mai per più di 7 s; a Gärtnerstraße la registrazione non
+ha nessuna riga da 314 s a 1550 s dopo l'inizio, quindi le previsioni sono
+tolte da 914 s a 1550 s. Limite: con un solo segnale nella storia un flusso
+fermo e un rosso lungo non si distinguono.
+
+**Tre classi al posto di una soglia (punto 36).** Con `--classes`
+(`HamburgWorld(classes=True)`) la probabilità di ogni secondo non si riduce più
+a sì/no con la soglia dell'80%, come fa trafficpilot: un secondo è verde
+«certo» dal 95% in su, «probabile» dal 50% in su, e non conta mai come verde se
+la probabilità è tra 0,3 e 0,7, nemmeno per allungare un verde già acceso
+(soglie `--p-certain`, `--p-probable`, `--unsure`). Con i valori di default i
+secondi probabili sono quindi quelli dal 70% in su. Le finestre «probabili»
+possono cambiare il consiglio solo di poco, in entrambe le direzioni: se il
+consiglio con le finestre probabili differisce di più di 10 km/h da quello
+calcolato con le sole finestre certe, o se uno dei due è un «fermati» e
+l'altro no, valgono solo le finestre certe (`glosa.advise`, campo
+`Control.sure_windows`, nota `probable-dropped:`). Di default è spento: vedi
+le misure più sotto, fatte quando il limite valeva solo per i rallentamenti.
+
+**Gruppi di cicli simili (punto 3).** Con `--predictor cluster` (anche nel
+server: `python -m drivenow.server --hamburg willy-brandt --predictor cluster`)
+i cicli passati vengono raggruppati come fa il previsore di PrioBike: due
+cicli stanno insieme se il loro verde differisce per meno di 20 secondi. I
+secondi già trascorsi del ciclo in corso scelgono il gruppo più vicino (a
+parità il più numeroso), e la quota di verde di quel gruppo prevede il resto
+del ciclo. Per i cicli successivi si usa il profilo di tutti i cicli
+(`--cluster-later profile`, default) oppure il gruppo più numeroso
+(`largest`). Il metodo di default resta `profile`. Un semaforo che non ha
+ancora nessun dato registrato non ha previsione (prima risultava «mai
+verde», usando di fatto il sapere che il dato sarebbe arrivato dopo).
 
 Ecco quanto la previsione indovina lo stato reale nell'ora di prova
-(Willy-Brandt-Straße):
+(Willy-Brandt-Straße). Misura di `tools/forecast_accuracy.py`: i 44 segnali
+di `links.json` presenti nella registrazione, un'origine ogni 5 s per 60
+minuti dall'inizio dello scenario, solo i secondi con stato noto. La tabella
+che stava qui prima (93,4% a 5 s) non si riproduce con nessun insieme di
+segnali documentato, ed è stata sostituita da questa misura:
 
 | Fra | 5 s | 15 s | 30 s | 60 s | 90 s |
 |---|---|---|---|---|---|
-| Stato corretto | 93,4% | 92,5% | 92,1% | 92,2% | 91,7% |
-| Previsto verde, era rosso | 1,0% | 1,1% | 0,5% | 0,5% | 0,5% |
-| Verde reale non previsto | 5,6% | 6,4% | 7,4% | 7,4% | 7,8% |
+| Stato corretto | 89,8% | 88,3% | 88,1% | 88,1% | 88,0% |
+| Previsto verde, era rosso | 1,3% | 1,5% | 0,5% | 0,5% | 0,5% |
+| Verde reale non previsto | 8,9% | 10,3% | 11,4% | 11,4% | 11,4% |
 
 L'errore pericoloso, cioè promettere un verde che non arriva, è raro. Quello
 più frequente è prudente: un verde reale che il modello non dà per certo.
 
+**Varianti (punti 2, 36 e 3), stessa misura.** Valori «stato corretto /
+verde promesso falso / verde non previsto», in %:
+
+| Willy-Brandt-Straße | 5 s | 30 s | 90 s |
+|---|---|---|---|
+| Profilo (default) | 89,8 / 1,3 / 8,9 | 88,1 / 0,5 / 11,4 | 88,0 / 0,5 / 11,4 |
+| Profilo, tre classi (certe + probabili) | 88,7 / 1,0 / 10,3 | 88,6 / 1,0 / 10,4 | 88,4 / 1,1 / 10,5 |
+| Profilo, tre classi, solo certe | 86,5 / 0,2 / 13,3 | 86,5 / 0,2 / 13,3 | 86,6 / 0,2 / 13,3 |
+| Gruppi di cicli, poi profilo | 90,8 / 2,7 / 6,4 | 88,3 / 1,7 / 10,0 | 88,0 / 0,5 / 11,4 |
+| Gruppi di cicli, poi gruppo più numeroso | 90,7 / 2,9 / 6,4 | 88,1 / 3,0 / 8,9 | 87,2 / 3,4 / 9,4 |
+
+| Gärtnerstraße | 5 s | 30 s | 90 s |
+|---|---|---|---|
+| Profilo (default) | 96,0 / 1,9 / 2,1 | 95,6 / 2,2 / 2,2 | 95,2 / 2,3 / 2,5 |
+| Profilo, tre classi (certe + probabili) | 95,1 / 2,4 / 2,5 | 95,1 / 2,5 / 2,4 | 94,6 / 2,8 / 2,6 |
+| Gruppi di cicli, poi profilo | 97,1 / 1,6 / 1,3 | 95,4 / 2,4 / 2,2 | 95,2 / 2,3 / 2,5 |
+| Gruppi di cicli, poi gruppo più numeroso | 97,1 / 1,6 / 1,3 | 95,3 / 2,5 / 2,1 | 94,5 / 3,2 / 2,3 |
+
+A Gärtnerstraße la registrazione non ha nessuna riga da 314 s a 1550 s:
+dagli istanti in cui il flusso tace da più di 10 minuti (da 914 s) la
+previsione è tolta, e la misura li lascia fuori (4826 momenti su 27360;
+`stale_moments` nel JSON), invece di confrontarli con l'ultimo stato
+registrato prima del buco.
+
+- I gruppi di cicli indovinano più spesso il verde dei prossimi secondi, ma a
+  Willy-Brandt-Straße raddoppiano i verdi promessi falsi a 5–30 s. Usare il
+  gruppo più numeroso anche per i cicli successivi peggiora gli orizzonti
+  lunghi; per questo il default dei gruppi è «poi profilo», e il metodo di
+  default resta il profilo.
+- Le sole finestre «certe» quasi azzerano il verde promesso falso, ma perdono
+  molti verdi veri: da sole sarebbero troppo prudenti.
+
+**La qualità in tempo reale separa bene le previsioni buone da quelle
+cattive** (profilo, stato corretto e verde promesso falso a 5 s per fascia di
+qualità, con la quota dei momenti):
+
+| Fascia di qualità | Willy-Brandt-Straße | Gärtnerstraße |
+|---|---|---|
+| Da 0,9: certa | 95,3% / 1,0% (74% dei momenti) | 99,1% / 0,3% (86%) |
+| 0,5–0,9: incerta | 74,4% / 2,0% (26%) | 77,4% / 9,9% (10%) |
+| Sotto 0,5: nascosta | nessun momento | 52,9% / 34,6% (1,8%) |
+
+Il resto dei momenti ha una qualità ancora sconosciuta (meno di 60 secondi
+confrontabili): lo 0,1% a Willy-Brandt-Straße, il 2% a Gärtnerstraße, subito
+dopo la ripresa del flusso.
+
+A Gärtnerstraße, nei momenti sotto 0,5, una volta su tre la previsione
+promette un verde che non arriva: sono i momenti che ora non vengono più
+mostrati. Il controllo `--check-past`
+dello strumento rifà la previsione su 30 istanti con la registrazione tagliata
+all'istante stesso e ottiene sempre lo stesso risultato (solo dati passati).
+
 ### Effetto in simulazione
 
-Ogni esperimento dura un'ora; il confronto è tra 0% e 100% di auto DriveNow.
-L'"oracolo" usa il futuro registrato al posto della previsione e indica il
-massimo ottenibile con una previsione perfetta.
+Il confronto è tra 0% e 100% di auto DriveNow. L'"oracolo" usa il futuro
+registrato al posto della previsione sui 9 impianti con dati e indica il
+massimo ottenibile con una previsione perfetta. Come riferimento c'è anche il
+GLOSA di SUMO (vedi [Confronto con il GLOSA di SUMO](#confronto-con-il-glosa-di-sumo)).
+Queste misure, come le altre di Amburgo, sono precedenti alla regola sul
+semaforo senza dati (punto 8): il suo effetto è in «Semaforo senza dati,
+distanza di attivazione e margini».
+
+**Ora di punta, ogni auto contata (versione ridotta).** Willy-Brandt-Straße,
+traffico ipotizzato (`--demand assumed`, quota del 9% dell'ora di punta,
+`--scale 1`): 30 minuti di traffico generato (1.999 auto) e poi al massimo 30
+minuti di svuotamento senza auto nuove; nessun riscaldamento; semi 1–3;
+penetrazione 100% (0% per «nessuno»). È una versione ridotta del piano (un'ora
+di traffico): **i numeri non si confrontano con la tabella da un'ora più sotto**.
+
+| Consiglio | Fermate | Frenate | Energia nei freni | Tempo dalla richiesta | Ritardo d'ingresso | Auto finite / totali | Teletrasporti |
+|---|---|---|---|---|---|---|---|
+| nessuno | 3,88 ± 0,01 | 13,34 ± 0,16 | 409 ± 1 kJ | 392 ± 5 s | 15 ± 1 s | 1.990 / 1.999 | 27 |
+| GLOSA di SUMO, 100 m | 3,82 ± 0,01 | 13,50 ± 0,13 | 409 ± 2 kJ | 418 ± 45 s | 27 ± 21 s | 1.987 / 1.999 | 32 |
+| previsione | 3,89 ± 0,04 | 11,69 ± 0,12 | 259 ± 1 kJ | 468 ± 8 s | 25 ± 1 s | 1.997 / 1.999 | 26 |
+| oracolo | 3,92 ± 0,03 | 11,80 ± 0,09 | 261 ± 3 kJ | 480 ± 14 s | 22 ± 2 s | 1.992 / 1.999 | 28 |
+
+Media ± deviazione standard tra i 3 semi; auto finite e teletrasporti sono
+medie arrotondate. Le auto non finite sono quelle ancora in rete al tetto di
+svuotamento (nessuna è rimasta in attesa d'ingresso): in 11 corse su 12 lo
+svuotamento arriva al tetto dei 30 minuti con 2–18 auto in rete. Sono auto
+vere, non un errore di conteggio: in una corsa di controllo («nessuno», seme 1)
+alla fine la lista di DriveNow e SUMO (`vehicle.getIDCount`) hanno entrambe 10
+auto, nessuna in attesa d'ingresso, e `getMinExpectedNumber` vale 10. Sono in
+coda su poche strade laterali (per esempio gli archi `-1055775015` e
+`164239555#1`) e ogni tanto avanzano di pochi metri, quindi il teletrasporto di
+SUMO (dopo 300 s da ferme) non scatta. Valori per seme (seme 1 / 2 / 3):
+
+| Consiglio | Fermate | Energia nei freni (kJ) | Tempo (s) | Auto finite | Teletrasporti |
+|---|---|---|---|---|---|
+| nessuno | 3,87 / 3,88 / 3,88 | 409 / 408 / 409 | 386 / 392 / 397 | 1.989 / 1.991 / 1.991 | 27 / 27 / 26 |
+| GLOSA di SUMO, 100 m | 3,83 / 3,81 / 3,83 | 411 / 407 / 408 | 470 / 392 / 392 | 1.981 / 1.991 / 1.989 | 46 / 28 / 22 |
+| previsione | 3,92 / 3,85 / 3,89 | 260 / 260 / 258 | 474 / 459 / 470 | 1.994 / 1.999 / 1.997 | 26 / 25 / 28 |
+| oracolo | 3,94 / 3,93 / 3,89 | 265 / 259 / 261 | 484 / 491 / 464 | 1.991 / 1.991 / 1.995 | 30 / 28 / 27 |
+
+- **Previsione e oracolo** tolgono il 36–37% dell'energia nei freni e
+  l'11–12% delle frenate; le fermate non cambiano (differenze nel rumore). Il tempo
+  dalla richiesta invece sale del 19% (previsione) e del 23% (oracolo). Non è un
+  errore di conteggio: in ogni corsa partono tutte le 1.999 auto e nessuna resta
+  in attesa d'ingresso. Il rallentamento è sulla strada (intervalli tra i semi,
+  percentuali sulle medie, dai JSON delle corse):
+  - tempo dall'ingresso in rete: 373–381 s senza consiglio, 434–448 s con la
+    previsione (+17%), 439–470 s con l'oracolo (+21%);
+  - ritardo d'ingresso: 13–15 s, 24–26 s con la previsione, 21–24 s con
+    l'oracolo: spiega solo 8–11 s dei 76–88 s in più;
+  - auto in rete al minuto 30: 432–442, 524–538 con la previsione (+22%),
+    513–561 con l'oracolo (+25%);
+  - viaggi lungo tutto il corridoio (59 per corsa): 299–313 s, 428–451 s con la
+    previsione (+43%), 420–510 s con l'oracolo (+56%).
+
+  Il +2% di tempo della tabella da un'ora con il conteggio precedente era
+  probabilmente favorito da un bias dei sopravvissuti: contava solo i viaggi
+  finiti entro l'ora, e con DriveNow restavano in rete più auto, le più lente.
+  **Perché il consiglio rallenti il corridoio è ancora da analizzare.** Tra
+  previsione e oracolo le differenze sono nel rumore.
+- **GLOSA di SUMO (range 100 m, velocità minima 5 m/s, `max-speedfactor` 1,0):**
+  fermate −1,5%, energia e frenate nel rumore. Il tempo medio più alto viene
+  da un solo seme (il seme 1, con più teletrasporti e più attesa d'ingresso);
+  con i semi 2 e 3 è uguale a «nessuno». Il dispositivo era attivo su ogni auto:
+  auto con il dispositivo = auto partite (1.999 in ogni corsa) e, nel tripinfo,
+  ogni viaggio finito ha `glosa` tra i dispositivi.
+- **Il confronto con il GLOSA di SUMO non è alla pari.** Il GLOSA legge il
+  programma del semaforo in SUMO. Sui 9 impianti con dati reali lo scenario
+  imposta lo stato secondo per secondo (programma `online`, con una fase da
+  86.400 s): il GLOSA crede che lo stato attuale duri 24 ore, quindi non ne
+  conosce il futuro e lì praticamente non agisce. Sui 26 impianti senza dati,
+  che in SUMO girano sul programma statico, ne conosce invece il futuro esatto,
+  da oracolo; DriveNow quelli li deve imparare dalle auto e all'inizio non ne sa
+  nulla.
+
+Comandi (per ogni seme `s` e modo `m`; circa 3 min per «nessuno» e per il
+GLOSA, 7–12 min per previsione e oracolo, una corsa alla volta):
+
+```bash
+python tools/hamburg_experiment.py $m --scenario willy-brandt --minutes 30 --drain 30 --seed $s \
+    --out wbs_${m}_${s}.json      # m = none | sumo-glosa | predict | oracle
+# per sumo-glosa anche: --tripinfo wbs_sumo-glosa_${s}.trip.xml (verifica del dispositivo)
+```
+
+I valori per seme e le medie sono in `docs/benchmarks/wbs-conteggio.json`.
+
+**Conteggio precedente, un'ora** (solo viaggi finiti, tempo dall'ingresso in
+rete; non rifatta, salvo le righe «Ora di punta» qui sopra in versione ridotta):
+
+Le tabelle da un'ora su Amburgo, in questa sezione e in quelle che seguono
+(Gärtnerstraße compresa), sono state misurate prima di due cambi della
+previsione: la qualità in tempo reale (punto 2), che allora non c'era (come
+oggi con `--no-quality`), e la correzione del profilo per i segnali senza
+ancora nessun dato registrato, che allora risultavano «mai verde» (a
+Willy-Brandt-Straße 3 segnali nei primi 894 s). Con il codice attuale i
+valori cambiano: l'effetto della qualità è misurato a 30 minuti in «Qualità,
+classi e gruppi di cicli» qui sotto.
 
 | Traffico | Consiglio | Fermate | Frenate | Energia nei freni | Tempo |
 |---|---|---|---|---|---|
@@ -307,9 +658,10 @@ massimo ottenibile con una previsione perfetta.
 | | previsione | 2,90 | 10,13 | 326 kJ | 259 s |
 | | oracolo | 2,89 | 10,13 | 328 kJ | 259 s |
 
-L'energia buttata nei freni cala del 18–20% e le frenate dal 4 al 13%. Le
-fermate, invece, quasi non cambiano. Contando dove si fermano le auto (metà
-traffico, primi 25 minuti), il motivo si vede:
+Con il conteggio precedente l'energia buttata nei freni calava del 18–20% e le
+frenate dal 4 al 13%. Le fermate, invece, quasi non cambiano. Contando dove si
+fermano le auto (metà traffico, primi 25 minuti, conteggio precedente), il
+motivo si vede:
 
 | Dove avviene la fermata | Quota |
 |---|---|
@@ -340,6 +692,119 @@ Sui 9 impianti con dati reali, con l'oracolo, le fermate calano del 10%. Il coll
 bottiglia quindi non è la previsione, che è quasi buona quanto l'oracolo, ma
 la **copertura**: dei 35 impianti semaforici della zona simulata, solo 9
 hanno dati reali. Per questo c'è il secondo scenario.
+
+#### Qualità, classi e gruppi di cicli (punti 2, 36, 3)
+
+**Griglia ridotta: 30 minuti, non un'ora.** Questi numeri non vanno
+confrontati con le tabelle da un'ora qui sopra. Parametri:
+`tools/hamburg_experiment.py predict --minutes 30 --warmup 5`, domanda
+`assumed`, penetrazione 100%, semi 1 e 2. Willy-Brandt-Straße a traffico
+pieno (4103 viaggi caricati), Gärtnerstraße con `--scale 0.5` (1507 viaggi
+caricati). "Viaggi finiti" sono i viaggi conclusi dopo i 5 minuti di
+warm-up, su cui si calcolano le medie per viaggio; "ancora in rete" sono le
+auto non arrivate alla fine. In tutte le corse: nessuna collisione e nessun
+rosso bruciato.
+
+Le righe di Gärtnerstraße con la qualità attiva sono misurate con la regola
+dei dati fermi (vedi «Previsione dei semafori»): da 914 s a 1550 s, cioè per
+circa 10,6 dei 25 minuti misurati, tutte le previsioni di Gärtnerstraße sono
+tolte. Willy-Brandt-Straße non ne è toccata: il suo flusso non tace mai per
+più di 7 s. Le tre classi di Willy-Brandt-Straße sono state misurate prima
+che il limite delle finestre probabili valesse anche verso l'alto; quelle di
+Gärtnerstraße con la regola attuale.
+
+Willy-Brandt-Straße:
+
+| Variante | Seme | Viaggi finiti | Fermate | Frenate | Energia nei freni | Tempo | Ancora in rete |
+|---|---|---|---|---|---|---|---|
+| Senza qualità (`--no-quality`) | 1 | 1072 | 2,69 | 8,93 | 207,3 kJ | 260,9 s | 540 |
+| | 2 | 1072 | 2,69 | 8,98 | 206,2 kJ | 254,3 s | 537 |
+| | **media** | 1072 | 2,69 | 8,96 | 206,8 kJ | 257,6 s | 538,5 |
+| Solo «nascosto» sotto 0,5 (`--quality-certain 0.5`) | 1 | 1072 | 2,65 | 8,83 | 205,7 kJ | 257,8 s | 534 |
+| | 2 | 1014 | 2,63 | 9,01 | 209,4 kJ | 250,4 s | 566 |
+| | **media** | 1043 | 2,64 | 8,92 | 207,6 kJ | 254,1 s | 550 |
+| Qualità (default) | 1 | 1046 | 2,64 | 8,98 | 217,1 kJ | 251,3 s | 522 |
+| | 2 | 1062 | 2,82 | 9,29 | 216,4 kJ | 263,0 s | 526 |
+| | **media** | 1054 | 2,73 | 9,13 | 216,8 kJ | 257,1 s | 524 |
+| Qualità + tre classi (`--classes`) | 1 | 1077 | 2,78 | 9,15 | 217,2 kJ | 260,0 s | 495 |
+| | 2 | 1088 | 2,77 | 9,19 | 213,6 kJ | 259,9 s | 514 |
+| | **media** | 1082,5 | 2,77 | 9,17 | 215,4 kJ | 259,9 s | 504,5 |
+| Qualità + gruppi di cicli (`--predictor cluster`) | 1 | 1095 | 2,86 | 9,29 | 220,7 kJ | 265,5 s | 503 |
+| | 2 | 1066 | 2,76 | 9,06 | 211,4 kJ | 262,4 s | 535 |
+| | **media** | 1080,5 | 2,81 | 9,18 | 216,1 kJ | 263,9 s | 519 |
+
+Gärtnerstraße (metà traffico):
+
+| Variante | Seme | Viaggi finiti | Fermate | Frenate | Energia nei freni | Tempo | Ancora in rete |
+|---|---|---|---|---|---|---|---|
+| Senza qualità (`--no-quality`) | 1 | 243 | 0,75 | 2,64 | 101,1 kJ | 147,9 s | 70 |
+| | 2 | 242 | 0,76 | 2,64 | 100,8 kJ | 145,5 s | 71 |
+| | **media** | 242,5 | 0,76 | 2,64 | 100,9 kJ | 146,7 s | 70,5 |
+| Solo «nascosto» sotto 0,5 (`--quality-certain 0.5`) | 1 | 243 | 0,73 | 2,70 | 105,4 kJ | 152,4 s | 70 |
+| | 2 | 242 | 0,74 | 2,72 | 105,2 kJ | 144,2 s | 71 |
+| | **media** | 242,5 | 0,73 | 2,71 | 105,3 kJ | 148,3 s | 70,5 |
+| Qualità (default) | 1 | 243 | 0,72 | 2,72 | 105,6 kJ | 150,1 s | 70 |
+| | 2 | 243 | 0,71 | 2,71 | 106,4 kJ | 143,5 s | 70 |
+| | **media** | 243 | 0,71 | 2,71 | 106,0 kJ | 146,8 s | 70 |
+| Qualità + tre classi (`--classes`) | 1 | 244 | 0,74 | 2,72 | 104,2 kJ | 149,3 s | 69 |
+| | 2 | 242 | 0,70 | 2,70 | 105,2 kJ | 135,5 s | 71 |
+| | **media** | 243 | 0,72 | 2,71 | 104,7 kJ | 142,4 s | 70 |
+| Qualità + gruppi di cicli (`--predictor cluster`) | 1 | 243 | 0,72 | 2,72 | 106,4 kJ | 145,7 s | 70 |
+| | 2 | 244 | 0,74 | 2,73 | 106,6 kJ | 141,7 s | 69 |
+| | **media** | 243,5 | 0,73 | 2,73 | 106,5 kJ | 143,7 s | 69,5 |
+
+Una differenza tra le medie è «nel rumore» se è minore della differenza tra
+i due semi di una delle due varianti confrontate. Che cosa si vede:
+
+- **Qualità (punto 2) contro nessuna qualità.** A Willy-Brandt-Straße
+  l'energia nei freni sale del 4,8% (+10,0 kJ per viaggio, con 1,1 kJ di
+  differenza tra i semi): **è un peggioramento oltre la variabilità dei due
+  semi**. Fermate, frenate e tempo sono nel rumore. Lì nessun semaforo
+  scende sotto 0,5, ma il 24% delle previsioni è «incerto» (tra 0,5 e 0,9);
+  una previsione incerta può chiedere solo piccoli rallentamenti, quindi più
+  auto arrivano al rosso e frenano.
+- **Qualità a Gärtnerstraße.** Il 52% delle richieste di previsione cade nel
+  buco dei dati e viene tolto (36% certe, 12% incerte). Rispetto a nessuna
+  qualità l'energia nei freni sale del 5,0% (+5,1 kJ, 0,8 kJ tra i semi) e le
+  frenate del 2,8%, mentre le fermate calano del 5,3%: tutto oltre la
+  variabilità dei due semi; tempo e viaggi finiti nel rumore. Il costo viene
+  dai dati fermi: in simulazione i semafori seguono la registrazione, quindi
+  nel buco restano davvero fermi sull'ultimo stato, e il vecchio «fermati»
+  dato per certo era giusto. Su strada un impianto continua a ciclare anche
+  se il suo flusso tace, e quella previsione sarebbe sbagliata: la regola
+  resta. Prima della regola, con le stesse corse, la qualità a Gärtnerstraße
+  era tutta nel rumore.
+- **Solo «nascosto» sotto 0,5** (`--quality-certain 0.5`: le previsioni da
+  0,5 in su restano certe). A Willy-Brandt-Straße tutto nel rumore; il
+  secondo seme perde 58 viaggi finiti con una differenza minima nelle
+  opzioni: è la misura di quanto ballano i viaggi finiti in questa griglia.
+  A Gärtnerstraße quasi lo stesso effetto della qualità completa (+4,3% di
+  energia nei freni, +2,7% di frenate, −2,6% di fermate), perché lì il costo
+  viene dai dati fermi, che tolgono la previsione anche con questa opzione.
+- **Tre classi (punto 36) contro la qualità.** A Willy-Brandt-Straße nel
+  rumore (corse con la regola vecchia). A Gärtnerstraße, con la regola
+  attuale, l'energia nei freni cala dell'1,2% (1,0 kJ tra i semi, appena
+  oltre) e il resto è nel rumore. Nessun vantaggio chiaro: `classes=False`
+  resta il default.
+- **Gruppi di cicli (punto 3) contro la qualità.** Tutto nel rumore, salvo
+  le frenate a Gärtnerstraße (+0,4%, minimo). Nessun vantaggio in guida, e
+  offline i verdi promessi falsi raddoppiano a Willy-Brandt-Straße:
+  `predictor="profile"` resta il default.
+
+**Default.** La qualità resta attiva con le soglie 0,9 e 0,5 della scheda:
+nasconde le previsioni sotto 0,5, che a Gärtnerstraße promettono un verde
+falso una volta su tre, e il pannello mostra quanto è affidabile ogni
+semaforo. Il prezzo misurato è il +4,8% di energia nei freni a
+Willy-Brandt-Straße, dovuto alle previsioni «incerte»; chi vuole solo la
+parte che nasconde, che lì non costa nulla, usa `--quality-certain 0.5`. Il
++5,0% di Gärtnerstraße viene invece dai dati fermi, ed è un effetto della
+registrazione congelata in simulazione. Due semi da 30 minuti non bastano
+per scegliere fra le due soglie; servirebbero più semi e corse da un'ora.
+
+Un semaforo nascosto non diventa il «prossimo semaforo» del pannello:
+l'advisor salta i segnali senza finestre. Dopo la fusione con il punto 1
+diventerà un controllo «Semaforo senza dati» che blocca i consigli per i
+semafori oltre.
 
 ### Semafori senza dati: imparati dalle auto
 
@@ -385,6 +850,120 @@ Rispetto a nessun consiglio (tabella più sopra), a Willy-Brandt-Straße
 DriveNow ora toglie l'8% delle fermate e il 36% dell'energia nei freni, per
 il 6% di tempo in più.
 
+### Semaforo senza dati, distanza di attivazione e margini
+
+Tre regole del consiglio (punti 8–10 di «Come funziona il calcolo»), misurate
+a Willy-Brandt-Straße con la previsione statistica, i semafori imparati dalle
+auto (`--learner check`), domanda `assumed`, scala 1,0 e 100% di auto
+DriveNow. Due semi per riga (1 e 2): due semi non sono una prova, ma dicono
+quanto balla il risultato.
+
+**Codice delle corse.** La riga `block` della tabella sul semaforo senza dati
+e la base rifatta della griglia ridotta sono misurate con la correzione
+`5cfc072` di `block`: una coda ferma subito oltre il semaforo senza dati fa
+scorrere l'auto fino alla coda, come con `ignore` (prima era ignorata); con
+`turns="common"` (non usato qui) un'uscita senza dati rende senza dati il
+semaforo. **Le righe `activation` e `forecast_margin` della griglia ridotta
+precedono questa correzione** e vanno confrontate solo con la base vecchia,
+misurata con lo stesso codice.
+
+**Semaforo senza dati (`unknown_lights`).** Un'ora, nessun warm-up, misura
+su tutti i viaggi finiti:
+
+| Willy-Brandt-Straße, 60 min, semi 1–2 | Fermate | Frenate | Energia nei freni | Tempo | Viaggi finiti |
+|---|---|---|---|---|---|
+| `ignore`: semaforo senza dati saltato (comportamento precedente) | 3,03 | 9,52 | 222 kJ | 334 s | 2.856 |
+| `block`: nessun consiglio oltre quel semaforo (default) | 2,96 | 9,51 | 228 kJ | 346 s | 2.737 |
+
+Per seme (1 / 2):
+
+| Willy-Brandt-Straße, 60 min | Fermate | Frenate | Energia nei freni | Tempo | Viaggi finiti |
+|---|---|---|---|---|---|
+| `ignore` | 3,05 / 3,01 | 9,61 / 9,43 | 222,6 / 220,9 kJ | 339 / 329 s | 2.850 / 2.863 |
+| `block` | 2,93 / 2,99 | 9,44 / 9,58 | 227,3 / 229,1 kJ | 337 / 354 s | 2.771 / 2.702 |
+
+La riga `ignore` è fatta con il codice del solo N°1 (commit `ca01435`): con
+`ignore` la correzione `5cfc072` non cambia nulla, e i default sono gli stessi
+(nessuna soglia di attivazione, margine di 1 s). Rifà esattamente i numeri
+delle tabelle precedenti (3,03 fermate, 222 kJ, 334 s, 2.856 viaggi). La riga
+`block` è rifatta con `5cfc072`. Con `block`, rispetto a `ignore`:
+
+- energia nei freni +2,9% (+6,5 kJ; seme 1 +2,1%, seme 2 +3,7%), più dello
+  scarto tra i semi (1,7 e 1,8 kJ);
+- viaggi finiti −4,2% (−120; seme 1 −2,8%, seme 2 −5,6%), più dello scarto tra
+  i semi (13 e 69): il tempo è quindi misurato su viaggi in parte diversi;
+- fermate −2,3% (seme 1 −4%, seme 2 −1%), appena sopra lo scarto tra i semi
+  (0,04 e 0,06): un segnale debole;
+- tempo +3,5% (+12 s), **nel rumore**: tra i due semi di `block` ballano 18 s
+  (seme 1 −2 s, seme 2 +25 s rispetto a `ignore`);
+- frenate **nel rumore** (−0,01 contro uno scarto tra i semi di 0,14–0,18).
+
+Non si consiglia più di rallentare per un verde oltre un semaforo che può
+essere rosso. Rispetto alla vecchia corsa `block` (prima di `5cfc072`: 2,93
+fermate, 228 kJ, 339 s, 2.797 viaggi) le differenze sono nel rumore (tempo
++6 s e viaggi −60, contro scarti tra i semi di 18 s e 69 viaggi). In circa un
+aggiornamento del consiglio su dieci c'è davanti un semaforo senza dati.
+`block` resta il default perché il consiglio non deve mai contare su un
+semaforo di cui non si sa nulla. Nessun tetto di velocità davanti a quel
+semaforo (`unknown_entry=None`, `--unknown-kmh` negli strumenti): il tetto non è
+stato misurato, e che farebbe rallentare a ogni semaforo non coperto è
+un'ipotesi. Oltre il semaforo senza dati contano ancora solo i tetti che
+abbassano la velocità: una coda ferma, una rotonda, una precedenza (mai i suoi
+varchi come finestre).
+
+**Le altre tabelle di Amburgo in questo README sono state misurate prima di
+questa regola**, cioè come `--unknown-lights ignore`: per confrontarle con nuove
+corse usare quell'opzione, oppure rifare anche la base con il default.
+
+**Distanza di attivazione e margini: griglia ridotta.** Per stare nel tempo di
+calcolo queste corse durano **30 minuti in tutto, di cui i primi 5 di warm-up**
+(i viaggi partiti nel warm-up non sono misurati), quindi i numeri **non sono
+confrontabili con le tabelle da un'ora**: la base è rifatta agli stessi
+parametri, con il default `block`. Provati solo 250 e 400 m per
+l'attivazione e 3 e 7 s per il margine delle previsioni. Le righe
+`activation` e `forecast_margin` sono misurate con il codice precedente alla
+correzione `5cfc072` e confrontate con la base vecchia (stesso codice); la base
+è stata poi rifatta con `5cfc072` (ultima riga), ma le varianti no.
+
+| Willy-Brandt-Straße, 30 min (5 di warm-up), semi 1–2 | Fermate | Frenate | Energia nei freni | Tempo | Viaggi finiti | Scarto tra i semi (energia / tempo) |
+|---|---|---|---|---|---|---|
+| Base vecchia (prima di `5cfc072`): nessuna soglia, margine 1 s (default) | 2,69 | 8,94 | 216,9 kJ | 254 s | 1.068 | 4,6 kJ / 1,1 s |
+| `activation` 250 m | 2,68 | 8,91 | 219,8 kJ | 246 s | 1.033 | 2,4 kJ / 2,3 s |
+| `activation` 400 m | 2,84 | 9,38 | 224,2 kJ | 268 s | 1.101 | 17,8 kJ / 18,9 s |
+| `forecast_margin` 3 s | 2,66 | 8,89 | 214,6 kJ | 252 s | 1.048 | 0,1 kJ / 9,0 s |
+| `forecast_margin` 7 s | 2,69 | 8,81 | 210,9 kJ | 255 s | 1.055 | 1,0 kJ / 2,5 s |
+| Base rifatta con `5cfc072` (stessi parametri della base vecchia) | 2,68 | 8,87 | 212,7 kJ | 254 s | 1.057 | 1,9 kJ / 3,0 s |
+
+Nessuna collisione e nessun passaggio col rosso in tutte le corse.
+
+La base rifatta (semi 1 / 2: 211,7 / 213,6 kJ, 255 / 252 s, 1.073 / 1.040
+viaggi) differisce da quella vecchia **nel rumore**: −4,3 kJ (−2%) di energia
+nei freni contro uno scarto tra i semi della base vecchia di 4,6 kJ, −1 s di
+tempo, −12 viaggi finiti (scarto tra i semi 12 e 33), fermate e frenate quasi
+uguali. Le righe `activation` e `forecast_margin` **non vanno confrontate con
+la base rifatta** (codice diverso); le conclusioni qui sotto su N°4 e N°37
+restano quelle ottenute con la base vecchia, da confermare con il codice
+attuale.
+
+- **Attivazione.** Con 250 m il tempo medio cala del 3%, ma finiscono il 3% di
+  viaggi in meno, quindi il tempo è misurato su viaggi in parte diversi;
+  l'energia nei freni sale dell'1%. Con 400 m i due semi divergono più
+  dell'effetto (un seme è come la base, l'altro molto peggio). Nessun
+  vincitore chiaro: `Advisor.activation` resta `None` (nessuna soglia oltre i
+  700 m di `lookahead`).
+- **Margine delle previsioni.** Con 7 s l'energia nei freni cala del 2–4% in
+  ciascun seme (seme 1 −3,6%, seme 2 −2,0%), a parità di tempo, con l'1% di viaggi finiti in meno; con
+  3 s dell'1%. È poco più dello scarto tra i semi della base vecchia (4,6 kJ) e
+  misurato su corse brevi: un candidato da confermare con corse da un'ora,
+  non ancora un guadagno chiaro. `forecast_margin` e `likely_margin` restano
+  quindi `None` (margine di 1 s come per i piani fissi).
+
+```bash
+python tools/hamburg_experiment.py predict --scenario willy-brandt --seed 1 --unknown-lights ignore   # o block
+python tools/hamburg_experiment.py predict --scenario willy-brandt --seed 1 --minutes 30 --warmup 5 --activation 250
+python tools/hamburg_experiment.py predict --scenario willy-brandt --seed 1 --minutes 30 --warmup 5 --forecast-margin 7
+```
+
 ### Code e incroci "precedenza a destra"
 
 Due cause di fermata alle precedenze, sull'asse principale:
@@ -417,8 +996,16 @@ Il modello non conosce le corsie: un'auto ferma nella corsia di svolta può
 far rallentare chi va dritto. Nonostante questo il bilancio resta positivo.
 
 Riassunto, Willy-Brandt-Straße all'ora di punta, 0% contro 100% di auto
-DriveNow: fermate 3,44 → 3,04 (−12%), energia nei freni 387 → 221 kJ (−43%),
-tempo di viaggio 329 → 337 s (+2%).
+DriveNow, con ogni auto contata (versione ridotta: 30 minuti di traffico e poi
+lo svuotamento; tabella in [Effetto in simulazione](#effetto-in-simulazione)):
+fermate invariate, energia nei freni 409 → 259 kJ (−37%), tempo dalla richiesta
+392 → 468 s (+19%; dall'ingresso in rete +17%, lungo tutto il corridoio +43%).
+**Questo risultato smentisce le vecchie conclusioni «fermate −12%» e «tempo
++2%»** del conteggio precedente (un'ora, solo viaggi finiti): le fermate non
+calano e il tempo sale molto. Le due misure hanno durata e conteggio diversi,
+quindi i numeri non si confrontano uno a uno; resta in entrambe il calo
+dell'energia nei freni. Perché il corridoio rallenti è un'analisi ancora
+aperta.
 
 ### Quando un semaforo cambia orario
 
@@ -1349,9 +1936,15 @@ vicini. In `data/wzdx/<nome>/` salva:
 
 ```bash
 python tools/wzdx_build.py --pick 2 --cache /tmp/wzdx
-python tools/wzdx_experiment.py predict --scenario modot-44-66-7th-st-lp-44-mo-66 --lights learned --events aware --seed 1
+python tools/wzdx_experiment.py predict --scenario modot-44-66-7th-st-lp-44-mo-66 --lights learned --events aware --seed 1 \
+    --old-count     # le tabelle qui sotto (conteggio precedente); senza: ogni auto contata, con --drain MIN
 python tools/wzdx_summary.py CARTELLA_RISULTATI
 ```
+
+Le tabelle di questa sezione sono misurate con il conteggio precedente (solo viaggi finiti, tempo
+dall'ingresso in rete, riscaldamento per ingresso; vedi [Come si conta](#come-si-conta-ogni-auto-conta)):
+si rifanno con `--old-count`. Senza, lo strumento conta ogni auto (tempo dalla partenza
+programmata, auto non finite contate a parte; con `--drain MIN` svuota la rete).
 
 | Scenario | Cantiere (dal feed) | Semafori nella rete (vicino al cantiere) |
 |---|---|---|
@@ -1379,9 +1972,11 @@ SUMO assegna quindi un piano fisso stimato. Ci sono due casi:
 - **tempi noti:** il consiglio conosce quel piano, come se la città lo trasmettesse (SPaT);
 - **tempi imparati:** il consiglio impara ogni accesso dalle auto DriveNow (`probe.ProbeLearner`),
   come per i semafori senza dati di Amburgo. Un semaforo non ancora imparato non dà consiglio:
-  non vale mai come verde.
+  non vale mai come verde, e con il default `unknown_lights="block"` nemmeno i semafori oltre.
 
-**Le prove:**
+**Le prove** (misurate prima della regola sul semaforo senza dati, punto 8 di «Come funziona
+il calcolo»: un semaforo non ancora imparato veniva saltato, oggi blocca il consiglio per i
+semafori oltre; per confrontarle con nuove corse usare `--unknown-lights ignore`):
 - 105 simulazioni: 3 scenari × 7 condizioni × 5 seed;
 - 60 minuti ciascuna, di cui 10 di riscaldamento non contati;
 - traffico ipotizzato di 900 auto/h entranti (per queste strade non ci sono conteggi aperti);
@@ -1473,9 +2068,15 @@ La previsione, misurata sui segnali usati dalla simulazione:
 
 | Fra | 5 s | 15 s | 30 s | 60 s | 90 s |
 |---|---|---|---|---|---|
-| Stato corretto | 96,8% | 96,5% | 96,3% | 96,0% | 95,9% |
-| Previsto verde, era rosso | 1,5% | 1,7% | 1,8% | 2,0% | 2,0% |
-| Verde reale non previsto | 1,7% | 1,8% | 1,9% | 1,9% | 2,2% |
+| Stato corretto | 96,0% | 95,8% | 95,6% | 95,3% | 95,2% |
+| Previsto verde, era rosso | 1,9% | 2,0% | 2,2% | 2,4% | 2,3% |
+| Verde reale non previsto | 2,1% | 2,2% | 2,2% | 2,3% | 2,5% |
+
+(Rimisurata con `tools/forecast_accuracy.py`: i 38 segnali di `links.json`
+presenti nella registrazione, ogni 5 s per 60 minuti, senza gli istanti in
+cui il flusso dei dati tace da più di 10 minuti, da 914 s a 1550 s. Prima
+quegli istanti erano confrontati con l'ultimo stato registrato prima del
+buco, e la tabella dava 96,8% a 5 s.)
 
 Metà del traffico stimato (a pieno traffico la rete ritagliata si
 intasa), un'ora, 0% contro 100% di auto DriveNow. "Asse" sono i viaggi che
@@ -1609,7 +2210,11 @@ il confronto con loro è a loro favore.
 
 ### Risultati
 
-`tools/perception_experiment.py`: semi 1, 2 e 3, 30 minuti ciascuno, nessun
+> Le tabelle di questa sezione sono misurate con il conteggio precedente (solo viaggi finiti, tempo dall'ingresso in rete; vedi [Come si conta](#come-si-conta-ogni-auto-conta)), salvo dove è indicato «ogni auto contata».
+
+`tools/perception_experiment.py --old-count` (il conteggio precedente; senza
+`--old-count` lo strumento conta ogni auto e aggiunge la colonna `unfinished`,
+con `--drain MIN` svuota la rete): semi 1, 2 e 3, 30 minuti ciascuno, nessun
 riscaldamento (contano i viaggi finiti dall'inizio), 220 auto all'ora per
 ingresso, tutte DriveNow a guida autonoma (tranne le prime due righe),
 30 auto all'ora in doppia fila, 60 pedoni all'ora per strisce. Città demo:
@@ -1786,7 +2391,12 @@ regole del progetto. Vedi la [guida](docs/agent-skills.md).
 Il [ponte SUMO per LibSignal](docs/libsignal.md) legge i veicoli dal suo mondo
 simulato e può applicare i consigli DriveNow mentre LibSignal controlla i
 semafori. Include una verifica eseguibile con il sorgente upstream reale;
-le finestre di verde possono essere fornite dal controllore o stimate dagli stati già osservati con `learn_signals=True`.
+le finestre di verde possono essere fornite dal controllore, stimate dagli stati già osservati con `learn_signals=True`
+o, per un agente che rispetta regole note (verde minimo e massimo, decisioni, giallo), ricavate da quelle regole con
+`timing=AgentTiming(...)`: per default finestre certe più probabili, con lo stato letto dai colori perché LibSignal usa un
+proprio programma semaforico; il giallo delle regole deve essere quello vero, e un semaforo che le smentisce non riceve
+più finestre. La prova con un agente a regole (`tools/libsignal_smoke.py --committed certain`) non ha trovato verdi certi
+falsi (40 finestre certe in 600 passi); in modo «certe + probabili» quella corsa non ha dato finestre certe da verificare.
 
 ## Confronto previsioni con Darts
 

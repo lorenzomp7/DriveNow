@@ -88,7 +88,12 @@ finestre certe, certe + probabili.
 
 Rete 2×2, 216 veicoli/h per ingresso (la probabilità 0,06 al secondo del repository) per
 1000 s, simulazione fino a 1250 s, riscaldamento 200 s (contano i viaggi conclusi dopo),
-passo 0,2 s, semi 1, 2, 3, pesi sha256 `6a234a23e975…`:
+passo 0,2 s, semi 1, 2, 3, pesi sha256 `6a234a23e975…`. Queste misure sono precedenti alla
+regola sul semaforo senza dati (`Advisor.unknown_lights = "block"`, README, punto 8 di «Come
+funziona il calcolo»): allora un semaforo senza finestre veniva saltato e si usava quello dopo,
+oggi blocca il consiglio per i semafori oltre. La regola cambia soprattutto i casi «solo
+certe», dove un semaforo senza finestre certe è senza dati; per rifare queste tabelle uguali
+`--unknown-lights ignore`, altrimenti vanno rimisurate tutte con il default:
 
 | Semafori | Regole | Consiglio | Viaggi | Tempo (s) | Fermate | Energia freni (kJ) | Δ tempo | Δ fermate | Δ energia | Verde promesso falso (s) |
 |---|---|---|---|---|---|---|---|---|---|---|
@@ -103,6 +108,16 @@ passo 0,2 s, semi 1, 2, 3, pesi sha256 `6a234a23e975…`:
 
 Media ± deviazione standard tra i semi (viaggi: media); Δ rispetto agli stessi semafori
 senza consiglio. Dati per corsa in `docs/benchmarks/ppo-2x2.csv`.
+
+Questa tabella è misurata con il **conteggio precedente** (solo viaggi conclusi entro
+1250 s, tempo dall'ingresso in rete) e `docs/benchmarks/ppo-2x2.*` non è stato rigenerato.
+Dal Piano N°6 `ppo_bench` conta ogni auto: dopo `--duration` non genera più auto, si ferma
+appena la rete è vuota (al più a `--until`), il tempo parte dalla partenza programmata e le
+auto non finite sono contate a parte; le nuove colonne sono «Auto finite / totali» e
+«Attesa all'ingresso» (vedi [Come si conta](../README.md#come-si-conta-ogni-auto-conta)).
+Con il ciclo fisso c'è anche il caso `fixed::sumo-glosa`: tutte le auto con il dispositivo
+GLOSA di SUMO al posto di DriveNow (`--glosa-range` ecc.), confronto nel README alla
+sezione «Confronto con il GLOSA di SUMO» (`docs/benchmarks/glosa-2x2.*`, `glosa-3x3.*`).
 
 Cosa dice:
 
@@ -132,8 +147,58 @@ Cosa dice:
 Limiti: una sola rete (2×2) e tre semi; quota DriveNow 0 % o 100 %, non intermedia (con
 quote intermedie l'equipaggiamento in SUMO viene ancora dal generatore casuale, punto 9);
 l'agente reagisce alle auto DriveNow, quindi «PPO con consiglio» confronta anche due
-comportamenti diversi dell'agente. Non provato qui: `tools/libsignal_smoke.py` con
-`CommittedSignalSource` (richiede l'ambiente LibSignal di `docs/libsignal.md`).
+comportamenti diversi dell'agente.
+
+Il benchmark usa `AgentWorld` (lo stato si legge dal programma XML che l'agente comanda),
+non `LibSignalAdvisor`. Ricontrollato il 01/12/2026 con le sole righe «verde 5-60 s»
+(`--cases ppo:rules:none ppo:rules:certain ppo:rules:committed`, semi 1-3, torch 2.15.0 da
+PyPI): numeri identici alla tabella, 0 s di verde promesso falso.
+
+### Con LibSignal (punto 59 e punto 7)
+
+In `LibSignalAdvisor` «certe + probabili» è il default quando si passano le regole
+dell'agente (`timing=AgentTiming(...)`); «solo certe» resta come `mode="certain"`. Con
+LibSignal lo stato si legge dai colori, perché LibSignal usa un proprio programma
+([libsignal.md](libsignal.md)). Prova con `tools/libsignal_smoke.py --committed`, LibSignal
+`127af9f`, rete 1×1, 600 passi, agente a regole (verde 5-30 s; cambia quando gli ingressi
+in rosso hanno più auto ferme di quelli in verde), una sola corsa per riga:
+
+| Modo | Giallo supposto | Cambi | Stati tra i verdi visti | Semaforo segnalato | Finestre certe | Finestre probabili | Consigli con semaforo | Verde promesso falso |
+|---|---|---|---|---|---|---|---|---|
+| solo certe | 0 s | 27 | 0 | no | 40 | 0 | 698 | 0 s |
+| certe + probabili | 0 s | 27 | 0 | no | 0 | 336 | 365 | — (nessuna finestra certa data: non verificabile in questa corsa) |
+| solo certe | 1 s | 28 | 0 | sì | 0 | 0 | 0 | — |
+| solo certe | 3 s | 28 | 0 | sì | 0 | 0 | 0 | — |
+| certe + probabili | 3 s | 28 | 0 | sì | 0 | 0 | 0 | — |
+
+È una prova di compatibilità, non un benchmark: dice che il ponte funziona con il vero
+`World` di LibSignal e che le 40 finestre certe date con le regole giuste non sono mai
+state smentite, non quanto il consiglio aiuti. Si controllano solo le finestre certe: le
+probabili, per definizione, possono non avverarsi.
+
+**Il giallo deve essere esattamente quello vero, nei due versi.** Un giallo supposto più
+corto del vero promette il verde mentre c'è ancora il giallo; uno più lungo (o un giallo
+che non c'è) sposta in avanti il verde atteso e può promettere secondi di verde dopo che il
+verde vero è già finito. Che LibSignal `127af9f`, dopo l'avvio, cambi verde senza giallo si
+legge nel codice (`pseudo_step`: `current_phase_time` non torna più a 0, quindi si chiama
+direttamente `_change_phase`); la prova lo conferma: nessuno stato diverso dai verdi del suo
+programma (le sue fasi intermedie mostrano `r`, non `y`, e sono contate anch'esse). Per
+questo la fonte controlla ogni cambio tra i due verdi: la durata vera della fase intermedia
+sta strettamente tra il minimo e il massimo permessi dalle osservazioni prima e dopo il
+cambio, e se `yellow + all_red` ne esce (anche di un secondo, senza tolleranze aggiunte) il
+semaforo viene segnalato e da quel momento non riceve più finestre, come nelle righe con
+giallo supposto 1 e 3 s. Inoltre nessuna finestra certa viene data prima che il semaforo
+abbia mostrato un cambio completo coerente con le regole. I test (`tests/test_committed.py`:
+`test_a_wrong_yellow_makes_the_light_abstain`,
+`test_a_yellow_wrong_by_a_second_is_caught_before_any_certain_window`) provano gialli
+sbagliati nei due versi (vero 3 e supposto 0, vero 0 e supposto 3; di un secondo: 3/2, 4/3,
+2/3, 3/4; e 3/1), con verde massimo 8 e 30 s: nessun verde certo falso, mai una finestra
+certa data. Con il giallo giusto e osservazioni sfasate rispetto ai cambi nessun falso
+allarme. Con verde massimo 30 s, in questa corsa, l'attesa del verde non ha dato finestre
+certe.
+
+Resta del punto 7: lo stesso calcolo per `AdaptivePlan` nel simulatore interno (dopo il
+punto 23) e i programmi con più di due verdi (punto 61).
 
 ## Verifica
 

@@ -1,13 +1,19 @@
 """One hour of Hamburg's evening peak, with and without DriveNow.
 
-    python tools/hamburg_experiment.py none|predict|oracle [--minutes 60]
+    python tools/hamburg_experiment.py none|predict|oracle|sumo-glosa [--minutes 60] [--drain 30]
+
+``sumo-glosa`` gives SUMO's own GLOSA device to the cars instead of DriveNow (Piano N°8), with
+``--glosa-range`` etc.; ``--tripinfo FILE`` writes SUMO's trip output, to check the device.
+``--drain MIN`` (Piano N°6): after ``--minutes`` no new car enters and the run goes on until the
+network is empty, for at most MIN minutes; the cars left (or never let in) count as unfinished.
 """
 import argparse, json, os, sys, time
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from drivenow.hamburg.world import HamburgWorld
+from drivenow.sumo_world import glosa_in_tripinfo
 
 ap = argparse.ArgumentParser()
-ap.add_argument("mode", choices=["none", "predict", "oracle"])
+ap.add_argument("mode", choices=["none", "predict", "oracle", "sumo-glosa"])
 ap.add_argument("--minutes", type=float, default=60)
 ap.add_argument("--out", default=None)
 ap.add_argument("--scenario", default="gaertnerstrasse")
@@ -52,12 +58,66 @@ ap.add_argument("--demand", choices=["assumed", "dtv"], default="assumed",
 ap.add_argument("--official-limits", action="store_true", help="Hamburg's official speed limits at the recorded hour")
 ap.add_argument("--crossings", action="store_true", help="the advice does not speed up just before zebra crossings")
 ap.add_argument("--warmup", type=float, default=0.0, help="minutes at the start whose trips are not in 'measured'")
+ap.add_argument("--unknown-lights", choices=["block", "ignore"], default="block",
+                help="a light without data: block the advice for the lights beyond it (default) or skip it (old)")
+ap.add_argument("--unknown-kmh", type=float, default=None,
+                help="km/h: cap the speed at which a light without data is crossed (default: no cap)")
+ap.add_argument("--activation", type=float, default=None,
+                help="m: a light is advised only from this distance (default: no limit, the old behaviour)")
+ap.add_argument("--forecast-margin", type=float, default=None,
+                help="s from both edges of a forecast green (default: the usual 1 s)")
+ap.add_argument("--likely-margin", type=float, default=None,
+                help="s from both edges of a suspected (not certain) green (default: the usual 1 s)")
+ap.add_argument("--no-quality", action="store_true", help="do not measure the forecast's live quality (old behaviour)")
+ap.add_argument("--quality-certain", type=float, default=0.9, help="live quality from which a forecast counts as certain")
+ap.add_argument("--quality-min", type=float, default=0.5, help="live quality below which a forecast is not used")
+ap.add_argument("--classes", action="store_true", help="certain and probable green seconds instead of one threshold (N°36)")
+ap.add_argument("--p-certain", type=float, default=0.95, help="green probability from which a second is certain")
+ap.add_argument("--p-probable", type=float, default=0.5, help="green probability from which a second is probable")
+ap.add_argument("--unsure", type=float, nargs=2, default=(0.3, 0.7), metavar=("LO", "HI"),
+                help="probabilities strictly between these are never green")
+ap.add_argument("--predictor", choices=["profile", "cluster"], default="profile",
+                help="forecast from all recent cycles, or from the group of similar cycles (N°3)")
+ap.add_argument("--cluster-later", choices=["profile", "largest"], default="profile",
+                help="with --predictor cluster: cycles after the running one from the profile or the largest group")
+ap.add_argument("--drain", type=float, default=0.0,
+                help="minutes at most to empty the network after --minutes, with no new cars (0: stop at once)")
+ap.add_argument("--glosa-range", type=float, default=100.0, help="sumo-glosa: m before the line where the device acts")
+ap.add_argument("--glosa-min-speed", type=float, default=5.0, help="sumo-glosa: m/s, lowest speed it asks for")
+ap.add_argument("--glosa-max-speedfactor", type=float, default=1.0, help="sumo-glosa: highest speed, times the limit")
+ap.add_argument("--tripinfo", default=None, help="write SUMO's tripinfo output here")
 a = ap.parse_args()
+glosa = {"range": a.glosa_range, "min-speed": a.glosa_min_speed, "max-speedfactor": a.glosa_max_speedfactor}
+glosa_label = f"_g{a.glosa_range}_{a.glosa_min_speed}_{a.glosa_max_speedfactor}" if a.mode == "sumo-glosa" else ""
 w = HamburgWorld(scenario=a.scenario, penetration=0.0 if a.mode == "none" else a.penetration, forecast="oracle" if a.mode == "oracle" else "predict",
-                 seed=a.seed, label=f"exp_{a.seed}_{a.mode}_{a.threshold}_{a.scenario}_{a.no_gaps}_{a.no_left_gaps}_{a.inconsiderate}_{a.no_learn}_{a.no_queue}_{a.replan}_{a.learner}_{a.confirm_cycles}_{a.no_confirm_clean}_{a.slow_traffic}_{a.slow_standing_only}_{a.slow_min_gap}_{a.slow_min_kmh}_{a.follow_shown}_{a.display_up}_{a.vehicle_mix}_{a.profiles}_{a.turns}_{a.commit}_{a.gps}_{a.gps_max_sigma}_{a.gps_sigma}_{a.gps_delay}_{a.occupancy}_{a.penetration}", scale=a.scale,
+                 seed=a.seed, label=f"exp_{a.seed}_{a.mode}_{a.threshold}_{a.scenario}_{a.no_gaps}_{a.no_left_gaps}_{a.inconsiderate}_{a.no_learn}_{a.no_queue}_{a.replan}_{a.learner}_{a.confirm_cycles}_{a.no_confirm_clean}_{a.slow_traffic}_{a.slow_standing_only}_{a.slow_min_gap}_{a.slow_min_kmh}_{a.follow_shown}_{a.display_up}_{a.vehicle_mix}_{a.profiles}_{a.turns}_{a.commit}_{a.gps}_{a.gps_max_sigma}_{a.gps_sigma}_{a.gps_delay}_{a.occupancy}_{a.penetration}_{a.no_quality}_{a.quality_certain}_{a.quality_min}_{a.classes}_{a.p_certain}_{a.p_probable}_{a.unsure[0]}_{a.unsure[1]}_{a.predictor}_{a.cluster_later}_{a.unknown_lights}_{a.unknown_kmh}_{a.activation}_{a.forecast_margin}_{a.likely_margin}_{a.drain}{glosa_label}", scale=a.scale,
                  threshold=a.threshold, road_events=a.road_events, warmup=a.warmup * 60,
-                 demand=a.demand, official_limits=a.official_limits, crossings=a.crossings)
+                 demand=a.demand, official_limits=a.official_limits, crossings=a.crossings,
+                 quality=not a.no_quality, quality_certain=a.quality_certain, quality_min=a.quality_min,
+                 classes=a.classes, p_certain=a.p_certain, p_probable=a.p_probable, unsure=tuple(a.unsure),
+                 predictor=a.predictor, cluster_later=a.cluster_later,
+                 baseline="sumo-glosa" if a.mode == "sumo-glosa" else None, glosa=glosa,
+                 extra_args=["--tripinfo-output", os.path.abspath(a.tripinfo)] if a.tripinfo else None)
 w.advisor.gap_aware = not a.no_gaps
+w.advisor.unknown_lights = a.unknown_lights
+w.advisor.unknown_entry = None if a.unknown_kmh is None else a.unknown_kmh / 3.6
+w.advisor.activation = a.activation
+w.advisor.forecast_margin, w.advisor.likely_margin = a.forecast_margin, a.likely_margin
+# How often the advice stopped at a light without data (N°1) or at the activation distance (N°4).
+note_counts = {"advice": 0, "unknown": 0, "far": 0}
+_advise = w.advisor.advise
+
+
+def _counted(*args, **kw):
+    adv, nc = _advise(*args, **kw)
+    note_counts["advice"] += 1
+    for key in ("unknown", "far"):
+        if any(n.startswith(key + ":") for n in adv.notes):
+            note_counts[key] += 1
+    return adv, nc
+
+
+w.advisor.advise = _counted
 w.advisor.gap_left_turns = not a.no_left_gaps
 w.advisor.considerate = not a.inconsiderate
 w.learn_lights = not a.no_learn
@@ -103,8 +163,15 @@ for i in range(int(a.minutes * 60 / w.dt)):
                 acc[1] += 1
     if i % 3000 == 0:
         print(a.mode, round(w.t), "s, vehicles", len(w.vehicles), "wall", round(time.time() - t0), flush=True)
+pending_at_end = len(w.conn.simulation.getPendingVehicles())
+in_network_at_end = len(w.vehicles)
+if a.drain > 0:
+    w.generate_until = a.minutes * 60
+    w.run_until_empty(a.drain * 60)
+else:
+    w.finish()
 grp = w.stats[a.mode != "none"]
-res = {"scenario": a.scenario, "mode": a.mode, "seed": a.seed, "gaps": not a.no_gaps, "left_gaps": not a.no_left_gaps, "considerate": not a.inconsiderate, "learn": not a.no_learn, "queue": not a.no_queue, "slow_traffic": a.slow_traffic, "follow_shown": a.follow_shown, "vehicle_mix": a.vehicle_mix, "profiles": a.profiles, "turns": a.turns, "commit": a.commit, "display_up": a.display_up, "slow_moving": w.advisor.slow_moving, "slow_min_gap": w.advisor.slow_min_gap, "slow_min_speed": w.advisor.slow_min_speed, "replan": a.replan, "learner": a.learner, "confirm_cycles": w.probe.confirm_cycles, "confirm_clean": w.probe.confirm_clean, "timings_dropped": len(w.probe.drops), "threshold": a.threshold, "minutes": a.minutes, "scale": a.scale, **grp.summary(),
+res = {"scenario": a.scenario, "mode": a.mode, "seed": a.seed, "gaps": not a.no_gaps, "left_gaps": not a.no_left_gaps, "considerate": not a.inconsiderate, "learn": not a.no_learn, "queue": not a.no_queue, "slow_traffic": a.slow_traffic, "follow_shown": a.follow_shown, "vehicle_mix": a.vehicle_mix, "profiles": a.profiles, "turns": a.turns, "commit": a.commit, "display_up": a.display_up, "slow_moving": w.advisor.slow_moving, "slow_min_gap": w.advisor.slow_min_gap, "slow_min_speed": w.advisor.slow_min_speed, "replan": a.replan, "learner": a.learner, "confirm_cycles": w.probe.confirm_cycles, "confirm_clean": w.probe.confirm_clean, "timings_dropped": len(w.probe.drops), "threshold": a.threshold, "quality": not a.no_quality, "quality_certain": a.quality_certain, "quality_min": a.quality_min, "forecast_calls": dict(w.forecast_calls), "classes": a.classes, "p_certain": a.p_certain, "p_probable": a.p_probable, "unsure": list(a.unsure), "predictor": a.predictor, "cluster_later": a.cluster_later, "minutes": a.minutes, "scale": a.scale, **grp.summary(),
        "still_in_network": len(w.vehicles), "along_corridor": w.corridor_stats[a.mode != "none"].summary()}
 if w.learnt:
     def err(i, j):
@@ -118,6 +185,12 @@ if w.gps_errors:
     res["gps_error_m"] = {"median": round(e[len(e) // 2], 1), "p90": round(e[int(0.9 * len(e))], 1),
                           "mean_signed": round(sum(w.gps_errors) / len(w.gps_errors), 1)}
 res["occupancy"], res["penetration"] = a.occupancy, a.penetration
+# Piano N°6: how the cars were counted.
+res.update({"drain_min": a.drain, "end_s": round(w.t, 1), "in_network_at_minutes": in_network_at_end,
+            "pending_at_minutes": pending_at_end, "teleports": w.teleports, "departed": w.departed,
+            "count": "every car (time from the scheduled departure; unfinished counted)"})
+if a.mode == "sumo-glosa":
+    res.update({"glosa": glosa, "glosa_equipped": w.glosa_equipped})
 if w.queue_errors:
     def qerr(xs):
         n = len(xs)
@@ -127,6 +200,9 @@ if w.queue_errors:
     res["loops"] = [{"thing": th, "emulated": em, "recorded": rec} for th, em, rec in w.loop_counts()]
 res["unequipped"] = w.stats[False].summary() if a.mode != "none" else None
 res["warmup_min"] = a.warmup
+res["unknown_lights"], res["unknown_kmh"], res["activation"] = a.unknown_lights, a.unknown_kmh, a.activation
+res["forecast_margin"], res["likely_margin"] = a.forecast_margin, a.likely_margin
+res["advice_notes"] = note_counts
 res["measured"] = {"drivenow": w.measured[True].summary() if a.mode != "none" else None,
                    "others": w.measured[False].summary()}
 res["road_events"] = a.road_events
@@ -139,7 +215,10 @@ if a.road_events:
                                       "edges": len(e.edges), "text": e.text[:80]} for e in w.road_events]
     res.update({"events_in_force_at_start": sum(w._applied.values()), "zone_speeding_s": round(w.zone_speeding, 1),
                 "zone_time_s": round(w.zone_time, 1), "rerouted": w.rerouted, "no_way_round": w.no_way_round})
+w.close()
+if a.tripinfo:
+    with_device, trips = glosa_in_tripinfo(a.tripinfo)
+    res["tripinfo"] = {"with_glosa_device": with_device, "trips": trips}
 print(json.dumps(res))
 if a.out:
     json.dump(res, open(a.out, "w"))
-w.close()
