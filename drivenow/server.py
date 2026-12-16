@@ -13,7 +13,9 @@ Then open http://localhost:8000. Only the Python standard library is needed
 Endpoints:
   GET  /api/network   network geometry, sent once
   GET  /api/stream    Server-Sent Events: vehicles and lights 5 times a
-                      second, the speed map once a second
+                      second, the speed map once a second; a frame at least
+                      once a second (``heartbeat``) even when the world is
+                      paused, so the page can tell a lost link from a pause
   GET  /api/admin     {"locked": true} when the settings need the administrator token
   POST /api/settings  {"speed": 2, "penetration": 0.5, "demand": 300}; with the environment variable
                       DRIVENOW_ADMIN_TOKEN set (the public demo on the VM) only requests with the
@@ -47,7 +49,8 @@ WEB_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__)
 class Runner:
     """Advances a world in (scaled) real time on a background thread."""
 
-    def __init__(self, world, speed: float = 1.0, restart_every: float = 0.0, factory=None) -> None:
+    def __init__(self, world, speed: float = 1.0, restart_every: float = 0.0, factory=None,
+                 heartbeat: float = 1.0) -> None:
         """``restart_every`` > 0 with ``factory(penetration)``: when the world's clock reaches it, the
         world is closed and a new one starts from the beginning with the same settings (a recorded
         scenario such as Hamburg covers one hour only)."""
@@ -56,6 +59,9 @@ class Runner:
         self.restart_every = restart_every
         self.factory = factory
         self.restarts = 0
+        # s: longest time without a frame, even when the world does not move (speed 0).
+        # The page greys the advice after 2 s without frames (punto 50).
+        self.heartbeat = heartbeat
         self.lock = threading.Lock()
         self.frame: Optional[str] = None
         self.field: Optional[str] = None
@@ -87,7 +93,7 @@ class Runner:
                     self.world.step()
                     budget -= dt
                     steps += 1
-                if steps and now - last_frame >= 0.2:
+                if (steps and now - last_frame >= 0.2) or now - last_frame >= self.heartbeat:
                     last_frame = now
                     snap = self.world.snapshot()
                     snap["speed"] = self.speed

@@ -62,6 +62,21 @@ function showServer() {
     + "La pagina torna alla VM da sola appena risponde." : "La simulazione arriva dalla VM";
 }
 
+// Punto 50: when frames stop coming the advice gets old. After STALE.greyMs without a
+// frame the panel turns grey («Collegamento perso»), after STALE.hideMs the advice is
+// hidden. Both can be set in the address: ?stale_grey=2&stale_hide=5 (seconds).
+// The grey threshold stays above the server's 1 s heartbeat (at least 1.5 s), so a paused
+// simulation never looks like a lost link; with only stale_grey, hide = max(grey, 5).
+const STALE = (() => {
+  const q = new URLSearchParams(location.search);
+  const num = (k) => { const x = q.has(k) ? Number(q.get(k)) : NaN; return Number.isFinite(x) && x > 0 ? x : null; };
+  const grey = Math.max(num("stale_grey") ?? 2, 1.5);
+  const hide = Math.max(num("stale_hide") ?? Math.max(grey, 5), grey);
+  return { checkMs: 500, greyMs: grey * 1000, hideMs: hide * 1000 };
+})();
+const STALE_GREY = "#4b5563";
+let staleState = "ok";  // "ok" | "grey" | "hidden"
+
 let NET = null;
 const edges = new Map();
 const nodes = new Map();
@@ -305,6 +320,8 @@ function pill(x, y, text, color) {
 }
 
 function draw() {
+  // A stale advice (punto 50) must not stay on the map either: no colours, no speeds.
+  const fld = staleState === "hidden" ? {} : field;
   requestAnimationFrame(draw);
   if (!NET) return;
   const vs = interpolated();
@@ -338,7 +355,7 @@ function draw() {
   const laneW = Math.max(3 * m, 2);
   for (const e of edges.values()) {
     strokePath(e.shape, laneW, C.lane);
-    const f = field[e.id];
+    const f = fld[e.id];
     if (!f) continue;
     const node = nodes.get(e.to);
     const isSignal = node.kind === "signal";
@@ -347,7 +364,7 @@ function draw() {
       const s1 = i + 1 < f.length ? f[i + 1][0] : e.len;
       const cat = category(lo, hi, e.kmh, isSignal);
       if (!cat) continue;
-      strokePath(lanePart(e, s, s1), laneW, C[cat]);
+      strokePath(lanePart(e, s, s1), laneW, staleState === "grey" ? STALE_GREY : C[cat]);
     }
   }
 
@@ -363,7 +380,8 @@ function draw() {
       const st = frame.signals[node.id][g];
       if (!st) continue;
       const dim = tiers !== null && !tier;  // not on the chosen vehicle's way
-      const col = st[0] === "G" ? C.go : st[0] === "y" ? "#facc15" : C.stop;
+      // With the advice hidden (link lost for long) the colours are as old as it: grey.
+      const col = staleState === "hidden" ? STALE_GREY : st[0] === "G" ? C.go : st[0] === "y" ? "#facc15" : C.stop;
       const sure = st[3] !== false;  // false: a timing learnt from the cars, or a forecast often wrong lately
       const poor = typeof st[4] === "number" && st[4] < 0.5;  // forecast too unreliable: not used at all
       const r = Math.max(2.6 * m, 3.5) * (tier && tier[0] === 1 ? 1.5 : 1);
@@ -377,9 +395,9 @@ function draw() {
         ctx.beginPath(); ctx.arc(sx, sy, r + 2.5, 0, 7); ctx.stroke();
       }
       ctx.globalAlpha = 1;
-      if (!dim && m > 0.75 && (st[1] !== null || poor)) {
+      if (!dim && m > 0.75 && (st[1] !== null || poor) && staleState !== "hidden") {
         ctx.font = "600 10px ui-sans-serif, system-ui, sans-serif";
-        ctx.fillStyle = poor ? "#8b949e" : col; ctx.textAlign = "center"; ctx.textBaseline = "middle";
+        ctx.fillStyle = staleState === "grey" ? "#6b7280" : poor ? "#8b949e" : col; ctx.textAlign = "center"; ctx.textBaseline = "middle";
         const [, , h] = pointAt(e, e.len);
         const ox = Math.cos(h + Math.PI / 2) * -9, oy = -Math.sin(h + Math.PI / 2) * -9;
         ctx.fillText(poor ? "?" : (sure ? "" : "~") + Math.ceil(st[1]) + "s", sx + ox, sy + oy);
@@ -394,7 +412,7 @@ function draw() {
   // Speed labels along the approaches.
   if (m > 0.9) {
     for (const e of edges.values()) {
-      const f = field[e.id];
+      const f = fld[e.id];
       if (!f) continue;
       const isSignal = nodes.get(e.to).kind === "signal";
       for (const target of [70, 190]) {
@@ -409,7 +427,7 @@ function draw() {
         const [x, y, h] = pointAt(e, best[0]);
         const off = 11 / m;
         const [px, py] = toScreen(x + Math.sin(h) * off, y - Math.cos(h) * off);
-        pill(px, py, text, C[cat]);
+        pill(px, py, text, staleState === "grey" ? STALE_GREY : C[cat]);
       }
     }
   }
@@ -431,7 +449,7 @@ function draw() {
 
   // What the chosen self-driving car sees: the object ahead where its sensors put it.
   const mine = vs.find((v) => v[0] === selected);
-  const seen = mine && mine[17];
+  const seen = mine && seenOf(mine);
   if (seen && seen[3] !== null) {
     const [ax, ay] = toScreen(mine[1], mine[2]);
     const [bx, by] = toScreen(seen[3], seen[4]);
@@ -497,8 +515,41 @@ function qualityText(q) {
   return q < 0.5 ? " · previsione troppo incerta: nessun consiglio" : ` · previsione affidabile al ${Math.round(q * 100)}%`;
 }
 
+// [17] is what to do with the pedal (display.advice_direction), [18] what a self-driving car
+// sees. Recordings made before the direction existed have the second at [17].
+const DIRS = ["accelera", "mantieni", "rallenta", "aspetta", "riparti", "incerto"];
+const dirOf = (v) => (DIRS.includes(v[17]) ? v[17] : null);
+const seenOf = (v) => (Array.isArray(v[17]) ? v[17] : v[18] || null);
+const DIR_ICON = { accelera: "↑", mantieni: "=", rallenta: "↓", aspetta: "⏱", riparti: "↗", incerto: "~" };
+// A move to «Accelera» or «Velocità giusta» is shown only after it has lasted DIR_HOLD ms
+// (1 s; ?dir_hold=ms), so the title does not flicker at the edge of the band. Directions that
+// make the driver slower or more careful (riparti, incerto, rallenta, aspetta) show at once.
+const DIR_AT_ONCE = new Set(["riparti", "incerto", "rallenta", "aspetta"]);
+const DIR_HOLD = (() => {
+  const q = Number(new URLSearchParams(location.search).get("dir_hold"));
+  return Number.isFinite(q) && q >= 0 && new URLSearchParams(location.search).has("dir_hold") ? q : 1000;
+})();
+const dirState = { id: null, shown: null, pending: null, since: 0 };
+function steadyDir(id, dir) {
+  const st = dirState, now = performance.now();
+  if (st.id !== id || st.shown === null || dir === null || DIR_AT_ONCE.has(dir) || DIR_HOLD === 0) {
+    Object.assign(st, { id, shown: dir, pending: null });
+  } else if (dir === st.shown) {
+    st.pending = null;
+  } else if (st.pending !== dir) {
+    st.pending = dir; st.since = now;
+  } else if (now - st.since >= DIR_HOLD) {
+    st.shown = dir; st.pending = null;
+  }
+  return st.shown;
+}
+
 let lastAnnounce = { id: null, n: 0 };
 function updateHud() {
+  hudFromFrame();
+  if (staleState !== "ok") setStale(staleState);  // choosing another car keeps an old advice grey
+}
+function hudFromFrame() {
   if (!frame) return;
   let v = frame.vehicles.find((r) => r[0] === selected);
   if (!v) { pickEquipped(false); v = frame.vehicles.find((r) => r[0] === selected); }
@@ -511,7 +562,7 @@ function updateHud() {
   lastAnnounce = { id: v[0], n: ann };
   const kind = KIND[kc] || "free";
   const tag = $("veh-tag");
-  const seen = v[17];
+  const seen = seenOf(v);
   tag.textContent = seen ? "Guida da sola" : eq ? "Segue DriveNow" : "Non segue il consiglio";
   $("sees-row").hidden = !seen;
   $("legend-seen").hidden = !seen;
@@ -533,7 +584,26 @@ function updateHud() {
   if (nk === "works") labels.cap = `Cantiere, limite ${ng} km/h`;
   if (nk === "closure") { labels.cap = "Strada chiusa più avanti"; labels.stop = "Strada chiusa più avanti"; }
   if (nk === "unknown") { labels.free = "Semaforo senza dati"; labels.cap = "Semaforo senza dati"; }
-  const k = $("kind"); k.textContent = labels[kind]; k.className = "kind " + kind;
+  // Lights and gaps at a give-way line: say what to do with the pedal, not only the kind of advice.
+  // Never «Accelera» towards a zebra crossing or a closed road (the server already avoids it).
+  let dir = steadyDir(v[0], dirOf(v));
+  if (dir === "accelera" && (nk === "crossing" || nk === "closure")) dir = "mantieni";
+  // Only towards a light or a give-way line: a zebra crossing, a closure or anything else keeps
+  // its own texts («Strisce pedonali tra N m: non accelerare»).
+  const steer = dir && (nk === "signal" || giveWay) && (kind === "go" || kind === "slow" || kind === "stop");
+  const dirLabels = {
+    accelera: `Accelera fino a ${target} km/h: ${giveWay ? "arrivi quando la strada è libera" : "arrivi col verde"}`,
+    mantieni: "Velocità giusta",
+    rallenta: `Alza il piede fino a ${target} km/h`,
+    aspetta: giveWay ? "Dai precedenza" : "Il verde non si prende: lascia scorrere l'auto",
+    riparti: "In coda: riparti con calma",
+    incerto: giveWay ? "Varco incerto" : "Stima del verde incerta",
+  };
+  const k = $("kind");
+  if (steer) { k.textContent = dirLabels[dir]; k.className = "kind " + kind + " dir-" + dir; }
+  else { k.textContent = labels[kind]; k.className = "kind " + kind; }
+  const icon = $("dir-icon");
+  if (icon) { icon.textContent = steer ? DIR_ICON[dir] : ""; icon.className = "dir" + (steer ? " dir-" + dir : ""); }
 
   const node = nn ? nodes.get(nn) : null;
   const where = node ? node.name : "";
@@ -570,6 +640,20 @@ function updateHud() {
     texts[kind] = `Semaforo senza dati tra ${nd} m: guida secondo il semaforo` + (kind === "cap" ? `; non superare ${hi} km/h.` : ".");
   if (nk === "closure" && (kind === "cap" || kind === "stop"))
     texts[kind] = `La strada è chiusa tra ${nd} m: alza il piede e lascia scorrere l'auto fino a fermarti prima della chiusura.`;
+  if (steer && dir === "riparti")
+    texts[kind] = `Quando la coda riparte, sali con calma fino a circa ${target} km/h.`;
+  else if (steer && dir === "incerto")
+    texts[kind] = giveWay
+      ? `Il varco sulla strada principale è solo probabile: guida normalmente senza superare ${hi} km/h.`
+      : `Il verde è solo probabile: guida normalmente senza superare ${hi} km/h, senza inseguire il verde.`;
+  else if (steer && dir === "accelera")
+    texts[kind] = giveWay
+      ? `Quando la strada davanti è libera sali a circa ${target} km/h (tra ${lo} e ${hi}): arrivi all'incrocio quando la strada principale è libera, senza fermarti.`
+      : `Quando la strada davanti è libera sali a circa ${target} km/h. Tra ${lo} e ${hi} km/h arrivi al semaforo col verde, senza frenare.`;
+  else if (steer && dir === "mantieni" && kind === "slow")
+    texts[kind] = giveWay
+      ? `Tieni questa velocità: tra ${lo} e ${hi} km/h arrivi all'incrocio quando la strada principale è libera.`
+      : `Tieni questa velocità: tra ${lo} e ${hi} km/h arrivi al semaforo col verde, senza frenare.`;
   $("advice").textContent = texts[kind];
   $("band").textContent = lo !== null && hi !== null ? `${lo}–${hi} km/h` : hi !== null ? `fino a ${hi} km/h` : "nessuna";
   $("speed").textContent = `${speed} km/h · limite ${limit}`;
@@ -676,12 +760,40 @@ function showFrame(f) {
   prevFrame = frame;
   frame = f;
   frameAt = performance.now();
+  if (staleState !== "ok") setStale("ok");
   if (selected === null) {
     pickEquipped(false);
     if (selected !== null) view.s = Math.max(view.s, 1.4);
   }
   updateHud(); updateStats(); updateMeta();
   $("legend-peds").hidden = !f.crossings;
+}
+
+function setStale(state) {
+  staleState = state;
+  const hud = $("hud");
+  hud.classList.toggle("stale", state !== "ok");
+  hud.classList.toggle("advice-hidden", state === "hidden");
+  if (state === "ok") { delete hud.dataset.reason; $("live").classList.add("on"); return; }
+  $("live").classList.remove("on");
+  const k = $("kind"); k.className = "kind stale";
+  const icon = $("dir-icon"); if (icon) { icon.textContent = ""; icon.className = "dir"; }
+  const grey = Math.round(STALE.greyMs / 1000), hide = Math.round(STALE.hideMs / 1000);
+  k.textContent = "Collegamento perso";
+  if (state === "grey") {
+    $("advice").textContent = `Nessun dato da più di ${grey} s: il consiglio potrebbe non valere più. Guida normalmente; riprova tra qualche secondo.`;
+  } else {
+    hud.dataset.reason = "stale";
+    $("advice").textContent = `Consiglio nascosto: nessun dato dal server da più di ${hide} s. Guida normalmente entro il limite; il consiglio torna appena riprende il collegamento.`;
+    for (const id of ["target", "band", "next", "light", "light2"]) $(id).textContent = "—";
+    $("g-band").setAttribute("d", "");
+  }
+}
+function checkStale() {
+  if (!frameAt) return;  // nothing shown yet
+  const age = performance.now() - frameAt;
+  const want = age > STALE.hideMs ? "hidden" : age > STALE.greyMs ? "grey" : "ok";
+  if (want !== staleState && want !== "ok") setStale(want);
 }
 
 // Live: frames from the Python server. With VM and Render (FAILOVER) a watchdog moves the page to the next
@@ -777,6 +889,7 @@ async function startLive() {
   if (srv > 0) recheckSoon();
   setInterval(() => watchdog(false), 5000);
   document.addEventListener("visibilitychange", () => { if (!document.hidden) watchdog(true); });
+  setInterval(checkStale, STALE.checkMs);  // only live: a replay has no link to lose
 }
 
 // Replay: a recording made by tools/record_replay.py, played back in a loop.
