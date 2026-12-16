@@ -46,6 +46,8 @@ from .guida import Guida, guida_max_da_env
 from .network import demo_city, load_sumo_net
 from .simulation import SimConfig, Simulation, static_network
 
+GUIDA_BODY_MAX = 1024     # bytes of a /api/guida request
+GUIDA_LETTURA_S = 2.0     # s to wait for the body that Content-Length announces
 WEB_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "web")
 
 
@@ -290,14 +292,27 @@ def make_handler(runner: Runner, admin_token: Optional[str] = None, allowed_orig
             self._send(204, b"", "text/plain")
 
         def _guida(self) -> None:
+            # The size is checked before reading: a body that is too big is never read.
             try:
                 n = int(self.headers.get("Content-Length", ""))
-                body = json.loads(self.rfile.read(n))
-            except (ValueError, TypeError):
+            except ValueError:
+                n = -1
+            if n < 0:
+                return self._send(400, b"bad request", "text/plain")
+            if n > GUIDA_BODY_MAX:
+                self.close_connection = True
+                return self._send(413, b"body too large", "text/plain")
+            try:
+                self.connection.settimeout(GUIDA_LETTURA_S)   # a false Content-Length must not hold a thread
+                raw = self.rfile.read(n)
+                if len(raw) != n:
+                    raise ValueError("short body")
+                body = json.loads(raw)
+            except (ValueError, TypeError, OSError):
                 return self._send(400, b"bad request", "text/plain")
             code, answer = guida.rispondi(body)
             if answer is None:
-                return self._send(code, b"bad request", "text/plain")
+                return self._send(code, b"too many requests" if code == 429 else b"bad request", "text/plain")
             self._send(code, json.dumps(answer).encode(), "application/json")
 
         def _stream(self) -> None:

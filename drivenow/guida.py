@@ -25,6 +25,8 @@ from .network import Network
 
 KMH = 3.6
 GUIDA_MAX_DEFAULT = 50
+TTL = 10.0         # s: a driver is active, and its position is kept, for this long after its last request
+INTERVALLO = 1.0   # s: one request per pseudonym
 
 
 def guida_max_da_env(environ=None) -> int:
@@ -67,6 +69,18 @@ class Guida:
         self.advisor = Advisor(net, windows_fn=tempi_fn or (lambda *_: None))
         self.advisor.turns = "straight"
         self.lock = threading.Lock()
+        # pseudonym -> (time, edge, pos, v) of its last accepted request: the active drivers. Never more
+        # than ``guida_max`` entries, none older than TTL. Not the fleet's database: it never feeds the advice.
+        self.attivi: Dict[str, Tuple[float, str, float, float]] = {}
+
+    def _scadenze(self, t: float) -> None:
+        for p in [p for p, r in self.attivi.items() if t - r[0] > TTL]:
+            del self.attivi[p]
+
+    def n_attivi(self) -> int:
+        with self.lock:
+            self._scadenze(self.now())
+            return len(self.attivi)
 
     def rispondi(self, body) -> Tuple[int, Optional[Dict]]:
         """(HTTP status, answer): 400 for anything that is not a valid matched position."""
@@ -80,11 +94,19 @@ class Guida:
         if e is None or pos is None or v is None or not 0 <= v < 70:
             return 400, None
         pos = min(max(pos, 0.0), e.length)
-        return 200, self._consiglio(edge, pos, v)
-
-    def _consiglio(self, edge: str, pos: float, v: float) -> Dict:
         with self.lock:
-            adv, first = self.advisor.advise([edge], 0, pos, v, self.now(), {})
+            t = self.now()
+            self._scadenze(t)
+            last = self.attivi.get(p)
+            if last is not None and t - last[0] < INTERVALLO:
+                return 429, None
+            if last is None and len(self.attivi) >= self.guida_max:
+                return 429, None
+            self.attivi[p] = (t, edge, pos, v)
+            return 200, self._consiglio(edge, pos, v, t)
+
+    def _consiglio(self, edge: str, pos: float, v: float, t: float) -> Dict:
+        adv, first = self.advisor.advise([edge], 0, pos, v, t, {})
         ok = affidabilita(adv.notes)
         kind, target = adv.kind, _kmh(adv.target)
         if ok == "nessuna":

@@ -111,3 +111,110 @@ def test_http_guida_risponde_senza_il_blocco_del_simulatore_e_non_tocca_la_flott
         assert _post(base, None, raw=b"not json")[0] == 400
     finally:
         srv.shutdown()
+
+
+def test_una_richiesta_al_secondo_per_pseudonimo():
+    net = demo_city()
+    t = [1000.0]
+    g = Guida(net, None, 50, now=lambda: t[0])
+    assert g.rispondi(_body(net))[0] == 200
+    t[0] += 0.5
+    assert g.rispondi(_body(net))[0] == 429               # troppo presto
+    assert g.rispondi(_body(net, p="a2"))[0] == 200        # un altro guidatore non ne risente
+    t[0] += 0.5
+    assert g.rispondi(_body(net))[0] == 200                # un secondo dopo la prima accettata
+
+
+def test_tetto_dei_guidatori_attivi_entro_dieci_secondi():
+    net = demo_city()
+    t = [1000.0]
+    g = Guida(net, None, 3, now=lambda: t[0])
+    for i in range(3):
+        assert g.rispondi(_body(net, p=f"a{i}"))[0] == 200
+    assert g.rispondi(_body(net, p="nuovo"))[0] == 429
+    t[0] += 1.5
+    assert g.rispondi(_body(net, p="a0"))[0] == 200        # chi c'e' gia' continua
+    assert g.rispondi(_body(net, p="nuovo"))[0] == 429
+    t[0] += 9.0                                            # a1 e a2 hanno 10.5 s: dimenticati
+    assert g.rispondi(_body(net, p="nuovo"))[0] == 200
+    assert len(g.attivi) == 2 and g.n_attivi() == 2
+
+
+def test_la_memoria_resta_entro_guida_max_e_dopo_dieci_secondi_non_resta_nulla():
+    net = demo_city()
+    t = [1000.0]
+    g = Guida(net, None, 5, now=lambda: t[0])
+    for i in range(200):
+        g.rispondi(_body(net, p=f"p{i}"))
+        t[0] += 0.7
+        assert len(g.attivi) <= 5
+    t[0] += 10.1
+    assert g.n_attivi() == 0 and g.attivi == {}
+
+
+def test_una_richiesta_sbagliata_non_registra_il_guidatore():
+    net = demo_city()
+    g = Guida(net, None, 1, now=lambda: 1000.0)
+    assert g.rispondi(_body(net, edge="no-such-edge"))[0] == 400
+    assert g.rispondi(_body(net, p="b"))[0] == 200
+
+
+def test_guida_max_dall_ambiente():
+    from drivenow.guida import guida_max_da_env
+    assert guida_max_da_env({}) == 50
+    assert guida_max_da_env({"DRIVENOW_GUIDA_MAX": "7"}) == 7
+    assert guida_max_da_env({"DRIVENOW_GUIDA_MAX": "0"}) == 50
+    assert guida_max_da_env({"DRIVENOW_GUIDA_MAX": "boh"}) == 50
+
+
+def test_http_429_per_il_secondo_invio_e_per_troppi_guidatori():
+    sim, runner, srv, base = _server(Guida(demo_city(), None, 2))
+    try:
+        assert _post(base, _body(sim.net, p="x1"))[0] == 200
+        assert _post(base, _body(sim.net, p="x1"))[0] == 429
+        assert _post(base, _body(sim.net, p="x2"))[0] == 200
+        assert _post(base, _body(sim.net, p="x3"))[0] == 429
+    finally:
+        srv.shutdown()
+
+
+def _raw(base, head, body=b"", read_after=None):
+    import socket
+    host, port = base.replace("http://", "").split(":")
+    with socket.create_connection((host, int(port)), timeout=5) as s:
+        s.sendall(head.encode() + b"\r\n\r\n" + body)
+        data = b""
+        while True:
+            try:
+                chunk = s.recv(4096)
+            except socket.timeout:
+                break
+            if not chunk:
+                break
+            data += chunk
+    return int(data.split(b" ", 2)[1]) if data else None
+
+
+def test_http_corpo_troppo_grande_413_senza_leggerlo_e_lunghezza_falsa_400(monkeypatch):
+    import drivenow.server as server_mod
+    monkeypatch.setattr(server_mod, "GUIDA_LETTURA_S", 0.3)
+    sim, runner, srv, base = _server()
+    try:
+        head = "POST /api/guida HTTP/1.0\r\nContent-Type: application/json\r\nContent-Length: %s"
+        # 1025 byte annunciati e mai inviati: se il server li aspettasse non risponderebbe
+        assert _raw(base, head % 1025) == 413
+        assert _raw(base, head % 99999) == 413
+        good = json.dumps(_body(sim.net)).encode()
+        assert _raw(base, head % len(good), good) == 200
+        # Content-Length assente, non numerico, negativo
+        assert _raw(base, "POST /api/guida HTTP/1.0") == 400
+        assert _raw(base, head % "abc") == 400
+        assert _raw(base, head % "-5") == 400
+        # Content-Length piu' grande del corpo vero: il server non resta in attesa, risponde 400
+        assert _raw(base, head % (len(good) + 50), good) == 400
+        # Content-Length piu' piccolo: il JSON tagliato non e' valido
+        assert _raw(base, head % 10, good) == 400
+        # esattamente 1024 byte e' ammesso (qui JSON non valido, ma letto): 400 e non 413
+        assert _raw(base, head % 1024, b" " * 1024) == 400
+    finally:
+        srv.shutdown()
