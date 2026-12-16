@@ -22,6 +22,8 @@ Endpoints:
                       header X-Admin-Token equal to it change them, the others get 401
 The page can also be served from another site (GitHub Pages): DRIVENOW_ALLOWED_ORIGINS lists the
 origins, comma separated, allowed to read the API and the stream and to send the settings (CORS).
+  POST /api/guida     {"p": "pseudonym", "edge": "...", "pos": 12.5, "v": 8.3}: advice for a real driver
+                      (guida.py), answered at once; the position is not kept in the fleet
   POST /api/report    {"car": "pseudonym", "edge": "...", "pos": 12.5, "v": 8.3}: a phone's
                       position into the fleet database (fleet.py); GET /api/fleet counts it
 """
@@ -40,6 +42,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Optional
 
 from .fleet import FleetDB
+from .guida import Guida, guida_max_da_env
 from .network import demo_city, load_sumo_net
 from .simulation import SimConfig, Simulation, static_network
 
@@ -183,10 +186,12 @@ class Runner:
                 w.cfg.demand = min(max(float(settings["demand"]), 0.0), 900.0)
 
 
-def make_handler(runner: Runner, admin_token: Optional[str] = None, allowed_origins=()):
+def make_handler(runner: Runner, admin_token: Optional[str] = None, allowed_origins=(), guida: Optional[Guida] = None):
     """``admin_token``: if set, only requests carrying it in X-Admin-Token change the settings.
     ``allowed_origins``: other sites (e.g. https://lorenzomp7.github.io) whose pages may use the API."""
     origins = tuple(allowed_origins)
+    # advice for real drivers (guida.py): its own advisor and lock, never the demo's
+    guida = guida or Guida(runner.world.net, None, guida_max_da_env())
 
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, fmt, *args):  # quiet
@@ -254,6 +259,8 @@ def make_handler(runner: Runner, admin_token: Optional[str] = None, allowed_orig
         def do_POST(self) -> None:
             if self.path == "/api/report":
                 return self._report()
+            if self.path == "/api/guida":
+                return self._guida()
             if self.path != "/api/settings":
                 return self._send(404, b"not found", "text/plain")
             if admin_token is not None:
@@ -281,6 +288,17 @@ def make_handler(runner: Runner, admin_token: Optional[str] = None, allowed_orig
             with runner.fleet_lock:
                 runner.fleet.report(car, time.time(), edge, min(max(pos, 0.0), length), v)
             self._send(204, b"", "text/plain")
+
+        def _guida(self) -> None:
+            try:
+                n = int(self.headers.get("Content-Length", ""))
+                body = json.loads(self.rfile.read(n))
+            except (ValueError, TypeError):
+                return self._send(400, b"bad request", "text/plain")
+            code, answer = guida.rispondi(body)
+            if answer is None:
+                return self._send(code, b"bad request", "text/plain")
+            self._send(code, json.dumps(answer).encode(), "application/json")
 
         def _stream(self) -> None:
             self.send_response(200)

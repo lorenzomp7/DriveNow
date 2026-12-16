@@ -1,0 +1,99 @@
+"""Advice for a real driver: one request, one answer (voce 78), apart from the live demo.
+
+``Guida.rispondi`` takes what a phone sends, ``{"p": pseudonym, "edge": ..., "pos": m, "v": m/s}``
+(edge and position already matched to the road, as for ``/api/report``), and answers with the advice
+of the advisor (``advisor.py``, ``glosa.py``): ``consiglio`` (kind, target in km/h), ``fascia`` (low,
+high in km/h), ``semaforo`` (node, distance in m), ``secondi`` and ``affidabilita``.
+
+- ``tempi_fn`` is the advisor's ``windows_fn`` (green windows of a movement). Without it (None) no
+  light has data: the answer says so (``affidabilita`` "nessuna") and never promises a green. Missing
+  data is never a safe green.
+- The advisor has its own lock: the answer never waits for the demo's simulation.
+- lat and lon are not read; the position stays in memory 10 s at most and never enters the fleet.
+"""
+
+from __future__ import annotations
+
+import math
+import os
+import threading
+import time
+from typing import Callable, Dict, Optional, Tuple
+
+from .advisor import Advisor
+from .network import Network
+
+KMH = 3.6
+GUIDA_MAX_DEFAULT = 50
+
+
+def guida_max_da_env(environ=None) -> int:
+    """DRIVENOW_GUIDA_MAX: most drivers at the same time (default 50)."""
+    raw = (os.environ if environ is None else environ).get("DRIVENOW_GUIDA_MAX", "").strip()
+    try:
+        n = int(raw)
+    except ValueError:
+        return GUIDA_MAX_DEFAULT
+    return n if n > 0 else GUIDA_MAX_DEFAULT
+
+
+def affidabilita(notes) -> str:
+    """'nessuna' when a light without data is in the way, 'bassa' for a guessed timing, else 'certa'."""
+    if any(n.startswith("unknown:") for n in notes):
+        return "nessuna"
+    if any(n.startswith(("uncertain:", "probable:")) for n in notes):
+        return "bassa"
+    return "certa"
+
+
+def _kmh(x: Optional[float]) -> Optional[float]:
+    return None if x is None else round(x * KMH, 1)
+
+
+def _numero(x) -> Optional[float]:
+    if isinstance(x, bool) or not isinstance(x, (int, float)) or not math.isfinite(x):
+        return None
+    return float(x)
+
+
+class Guida:
+    def __init__(self, net: Network, tempi_fn=None, guida_max: int = GUIDA_MAX_DEFAULT,
+                 now: Callable[[], float] = time.time) -> None:
+        self.net = net
+        self.guida_max = guida_max
+        self.now = now
+        # An advisor of its own: with no windows source the nodes' fixed plans are not used either
+        # (a plan is not what the light does on the road): every light is unknown.
+        self.advisor = Advisor(net, windows_fn=tempi_fn or (lambda *_: None))
+        self.advisor.turns = "straight"
+        self.lock = threading.Lock()
+
+    def rispondi(self, body) -> Tuple[int, Optional[Dict]]:
+        """(HTTP status, answer): 400 for anything that is not a valid matched position."""
+        if not isinstance(body, dict):
+            return 400, None
+        p, edge = body.get("p"), body.get("edge")
+        pos, v = _numero(body.get("pos")), _numero(body.get("v"))
+        if not isinstance(p, str) or not 0 < len(p) <= 64 or not isinstance(edge, str):
+            return 400, None
+        e = self.net.edges.get(edge)
+        if e is None or pos is None or v is None or not 0 <= v < 70:
+            return 400, None
+        pos = min(max(pos, 0.0), e.length)
+        return 200, self._consiglio(edge, pos, v)
+
+    def _consiglio(self, edge: str, pos: float, v: float) -> Dict:
+        with self.lock:
+            adv, first = self.advisor.advise([edge], 0, pos, v, self.now(), {})
+        ok = affidabilita(adv.notes)
+        kind, target = adv.kind, _kmh(adv.target)
+        if ok == "nessuna":
+            kind, target = "unknown", None   # a light without data: the speed limit is a cap, not an advice
+        semaforo = None
+        if first is not None and first.kind in ("signal", "unknown"):
+            semaforo = {"nodo": first.node, "distanza": round(first.distance, 1)}
+        return {"consiglio": {"kind": kind, "target": target},
+                "fascia": {"low": _kmh(adv.low), "high": _kmh(adv.high)},
+                "semaforo": semaforo,
+                "secondi": None if adv.eta is None else round(adv.eta, 1),
+                "affidabilita": ok}
