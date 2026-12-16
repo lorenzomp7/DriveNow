@@ -1,9 +1,14 @@
 import json
+import os
+import subprocess
+import sys
 import threading
 import time
 import urllib.error
 import urllib.request
 from http.server import ThreadingHTTPServer
+
+import pytest
 
 from drivenow.network import demo_city
 from drivenow.server import Runner, make_handler
@@ -341,26 +346,40 @@ def test_live_server_caps_the_entry_queues():
     assert sim.cfg.entry_queue and sim.cfg.entry_queue_max == ENTRY_QUEUE_MAX
 
 
-def _cpu_of(thread):
-    """CPU seconds used by one thread (the process clock also counts the runners other tests leave on)."""
-    if hasattr(time, "pthread_getcpuclockid") and thread.ident is not None:
-        return time.clock_gettime(time.pthread_getcpuclockid(thread.ident))
-    return time.process_time()
+_DEMO_FERMA = """
+import sys, time
+from drivenow.network import demo_city
+from drivenow.server import Runner
+from drivenow.simulation import SimConfig, Simulation
+runner = Runner(Simulation(demo_city(), SimConfig(seed=2)), speed=5, ferma_senza_spettatori=True)
+runner.start()
+time.sleep(0.5)  # the loop notices that nobody is watching
+print("pronto", flush=True)
+time.sleep(30)
+"""
+
+
+def _cpu_del_processo(pid):
+    """CPU seconds (user + system) of a process, from /proc (Linux)."""
+    with open(f"/proc/{pid}/stat") as f:
+        campi = f.read().rsplit(")", 1)[1].split()
+    return (int(campi[11]) + int(campi[12])) / os.sysconf("SC_CLK_TCK")
 
 
 def test_demo_stands_still_without_viewers():
-    # Punto 78.4: nobody watching, nothing to compute.
-    sim = Simulation(demo_city(), SimConfig(seed=2))
-    runner = Runner(sim, speed=5, ferma_senza_spettatori=True)
-    runner.start()
+    # Punto 78.4: nobody watching, nothing to compute: the CPU of the whole demo process stays near zero.
+    if not os.path.exists("/proc/self/stat"):
+        pytest.skip("la CPU di un altro processo si legge da /proc: solo Linux")
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    proc = subprocess.Popen([sys.executable, "-c", _DEMO_FERMA], cwd=root, stdout=subprocess.PIPE, text=True)
     try:
-        time.sleep(0.3)  # the loop notices that nobody is watching
-        t0, cpu0 = sim.t, _cpu_of(runner._thread)
+        assert proc.stdout.readline().strip() == "pronto"
+        cpu0 = _cpu_del_processo(proc.pid)
         time.sleep(1.0)
-        assert sim.t == t0
-        assert _cpu_of(runner._thread) - cpu0 < 0.05
+        assert _cpu_del_processo(proc.pid) - cpu0 < 0.05
     finally:
-        runner._stop = True
+        proc.kill()
+        proc.wait(10)
 
 
 def test_demo_runs_with_a_viewer_and_stops_when_it_leaves():
