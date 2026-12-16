@@ -13,7 +13,7 @@ Risposta: `consiglio` (`kind`, `target` in km/h), `fascia` (`low`, `high` in km/
 |---|---|
 | strada sconosciuta, numeri mancanti o non finiti, `Content-Length` assente o falso, JSON non valido | 400 |
 | corpo oltre 1024 byte (rifiutato senza leggerlo) | 413 |
-| più di una richiesta al secondo per pseudonimo; guidatori attivi (ultimi 10 s) già `DRIVENOW_GUIDA_MAX` (default 50) | 429 |
+| due richieste dello stesso pseudonimo a meno di 0,8 s l'una dall'altra (un telefono che invia ogni secondo, anche con jitter, passa); guidatori attivi (ultimi 10 s) già `DRIVENOW_GUIDA_MAX` (default 50) | 429 |
 
 Memoria: la posizione (strada, punto, velocità) serve solo a rispondere e non viene conservata; per ogni pseudonimo
 resta soltanto l'istante dell'ultima richiesta, al massimo `GUIDA_MAX` pseudonimi, dimenticati dopo 10 s (la pulizia

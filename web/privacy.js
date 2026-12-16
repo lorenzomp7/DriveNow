@@ -29,7 +29,13 @@
       attesa = attesa.filter((a) => !pronti.includes(a));
       const corpo = { p: viaggio.pseudonimo, edge: c.edge, pos: c.pos, v: c.v };
       if (pronti.length) corpo.passaggi = pronti.map((a) => ({ nodo: a.nodo, t: a.t }));
-      return invia(corpo);
+      const esito = invia(corpo);
+      // se il server non ha accettato la richiesta, i passaggi non sono partiti: tornano in attesa
+      const riporta = () => { if (!viaggio.finito) attesa = pronti.concat(attesa); };
+      if (pronti.length && esito && typeof esito.then === "function") {
+        esito.then((r) => { if (r && r.ok === false) riporta(); }, riporta);
+      }
+      return esito;
     };
     viaggio.fine = function () {
       viaggio.finito = true;

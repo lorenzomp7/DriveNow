@@ -62,3 +62,22 @@ def test_i_passaggi_non_ancora_maturi_si_perdono_alla_fine_del_viaggio():
       v.campione({edge: "e", pos: 900, v: 5, metri: 900});     // dopo la fine non esce piu' nulla di vecchio
       console.log(JSON.stringify(inviati));""")
     assert not any(b.get("passaggi") for b in r)
+
+
+def test_se_la_risposta_non_e_ok_i_passaggi_tornano_in_attesa():
+    r = _node("""
+      const inviati = [];
+      let esito = {ok: false, status: 429};
+      const v = P.nuovoViaggio((b) => { inviati.push(b); return Promise.resolve(esito); });
+      (async () => {
+        v.campione({edge: "e", pos: 400, v: 5, metri: 400, passaggio: "A", t: 1});
+        v.campione({edge: "e", pos: 700, v: 5, metri: 700});    // A matura: parte, ma il server risponde 429
+        await new Promise((r) => setTimeout(r, 10));
+        esito = {ok: true, status: 200};
+        v.campione({edge: "e", pos: 710, v: 5, metri: 710});    // A e' tornato in attesa: riparte
+        await new Promise((r) => setTimeout(r, 10));
+        v.campione({edge: "e", pos: 720, v: 5, metri: 720});    // ok: non riparte piu'
+        console.log(JSON.stringify(inviati.map((b) => b.passaggi || null)));
+      })();""")
+    A = [{"nodo": "A", "t": 1}]
+    assert r == [None, A, A, None]

@@ -28,7 +28,7 @@ from .network import Network
 KMH = 3.6
 GUIDA_MAX_DEFAULT = 50
 TTL = 10.0         # s: a driver counts as active (only the instant of its last request is kept) for this long after its last request
-INTERVALLO = 1.0   # s: one request per pseudonym
+INTERVALLO_MIN = 0.8   # s: least time between two requests of a pseudonym (a phone sending every 1.0 s with jitter passes)
 PASSAGGI_MAX = 10  # passages a request may carry
 BUCKET = 60        # s: aggregation interval of the passages sent towards the archive
 PASSAGGIO_ETA = 600.0  # s: older passages (or in the future) are not counted
@@ -111,7 +111,7 @@ class Guida:
             t = self.now()
             self._scadenze(t)
             last = self.attivi.get(p)
-            if last is not None and t - last < INTERVALLO:
+            if last is not None and t - last < INTERVALLO_MIN:
                 return 429, None
             if last is None and len(self.attivi) >= self.guida_max:
                 return 429, None

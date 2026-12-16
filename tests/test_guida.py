@@ -8,7 +8,7 @@ import urllib.error
 import urllib.request
 from http.server import ThreadingHTTPServer
 
-from drivenow.guida import Guida, affidabilita
+from drivenow.guida import INTERVALLO_MIN, Guida, affidabilita
 from drivenow.network import demo_city
 from drivenow.server import Runner, make_handler
 from drivenow.simulation import SimConfig, Simulation
@@ -132,6 +132,22 @@ def test_una_richiesta_al_secondo_per_pseudonimo():
     assert g.rispondi(_body(net, p="a2"))[0] == 200        # un altro guidatore non ne risente
     t[0] += 0.5
     assert g.rispondi(_body(net))[0] == 200                # un secondo dopo la prima accettata
+
+
+def test_intervallo_minimo_08_s_con_jitter_di_un_telefono_che_invia_ogni_secondo():
+    net = demo_city()
+    t = [1000.0]
+    g = Guida(net, None, 50, now=lambda: t[0])
+    assert INTERVALLO_MIN == 0.8
+    assert g.rispondi(_body(net))[0] == 200
+    # richieste a +1,0, +1,95, +2,9 s dalla prima: ogni intervallo e' di 0,8 s o piu'
+    for dt in (1.0, 0.95, 0.95):
+        t[0] += dt
+        assert g.rispondi(_body(net))[0] == 200, dt
+    t[0] += 0.5
+    assert g.rispondi(_body(net))[0] == 429                # sotto 0,8 s resta il 429
+    t[0] += 0.4
+    assert g.rispondi(_body(net))[0] == 200                # 0,9 s dall'ultima accettata
 
 
 def test_tetto_dei_guidatori_attivi_entro_dieci_secondi():
