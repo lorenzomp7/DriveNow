@@ -336,3 +336,40 @@ def misura_risposte(n=200):
 def test_tempi_di_risposta_p95_sotto_100_ms():
     ms, n, p50, p95 = misura_risposte(200)
     assert n == 200 and p95 < 100, (p50, p95)
+
+
+def test_nessuna_coordinata_nei_log(capfd, monkeypatch):
+    """Voce 80.5: ne' stdout/stderr ne' log_message/log_error vedono mai lat, lon o il corpo."""
+    from http.server import BaseHTTPRequestHandler
+    visti = []
+    for nome in ("log_message", "log_error", "log_request"):
+        monkeypatch.setattr(BaseHTTPRequestHandler, nome,
+                            lambda self, *a, _n=nome, **k: visti.append((_n, a)), raising=True)
+    sim, runner, srv, base = _server()
+    e = _edge(sim.net)
+    gps = {"lat": 45.123456, "lon": 9.654321}
+    try:
+        validi = {"p": "g1", "edge": e.id, "pos": 5.0, "v": 5.0, **gps}
+        sbagliati = [{**validi, "edge": "no-such-edge"}, {**validi, "v": "veloce"}, {**validi, "pos": float("nan")},
+                     {"p": "g2", "lat": 45.123456, "lon": 9.654321}]
+        for i, corpo in enumerate([validi, *sbagliati]):
+            _post(base, {**corpo, "p": f"g{i}"} if "p" in corpo else corpo)
+            for path in ("/api/guida", "/api/report"):
+                data = json.dumps({**corpo, "car": f"c{i}"}).encode()
+                req = urllib.request.Request(base + path, data=data, method="POST")
+                try:
+                    urllib.request.urlopen(req, timeout=5)
+                except urllib.error.HTTPError:
+                    pass
+        for raw in (b'{"lat": 45.123456, "lon": 9.654321',                       # JSON troncato
+                    b'{"lat": 45.123456, "lon": 9.654321' + b" " * 2000):        # troppo grande
+            try:
+                _post(base, None, raw=raw)
+            except OSError:   # il server chiude senza leggere un corpo troppo grande
+                pass
+    finally:
+        srv.shutdown()
+    out, err = capfd.readouterr()
+    for testo in (out, err, repr(visti)):
+        for tracce in ("45.1234", "9.6543", "lat", "lon"):
+            assert tracce not in testo, tracce
