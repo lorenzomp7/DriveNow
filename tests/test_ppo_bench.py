@@ -52,7 +52,7 @@ def test_the_check_sees_a_false_promise():
     w = _world("certain", "bench_test_b")
     try:
         w.source = CommittedSignalSource(w.conn, w.net_path, AgentTiming(min_green=20, max_green=60),
-                                         mode="certain", record=True)
+                                         mode="certain", record=True, state_from="program")
         w.advisor.windows_fn = w.source
         _run(w, 300)
         assert w.false_green > 0

@@ -140,10 +140,12 @@ def test_colours_refuse_time_that_does_not_advance():
         src.observe(5.0)
 
 
-def test_program_mode_is_unchanged_and_rejects_unknown_sources():
+def test_default_reads_colours_and_program_must_be_asked_for():
     with pytest.raises(ValueError):
         CommittedSignalSource(SimpleNamespace(trafficlight=Lights(NS)), NET, T, state_from="phase")
-    src = CommittedSignalSource(SimpleNamespace(trafficlight=Lights(NS)), NET, T)
+    default = CommittedSignalSource(SimpleNamespace(trafficlight=Lights(NS)), NET, T)
+    assert default.state_from == "colors"      # getPhase is never read by default
+    src = CommittedSignalSource(SimpleNamespace(trafficlight=Lights(NS)), NET, T, state_from="program")
     assert src.state_from == "program"
     src.observe(1.0)                 # a no-op: the program mode reads phases when asked
 
