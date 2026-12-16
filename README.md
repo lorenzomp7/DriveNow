@@ -78,7 +78,7 @@ pubblica: sta solo nel secret `VM_HOST` (lo controlla `tests/test_vm_host.py`).
 |---|---|---|
 | Secret | `VM_HOST` | IP della VM (secret e non variabile: GitHub lo nasconde nei log) |
 | Secret | `VM_SSH_KEY` | chiave privata di deploy di DriveNow (`drivenow_deploy`) |
-| Secret | `DRIVENOW_ADMIN_TOKEN` | codice dell'amministratore (almeno 16 caratteri: lettere, cifre, `-`, `_`) |
+| Secret | `DRIVENOW_ADMIN_TOKEN` | codice dell'amministratore (almeno 16 caratteri, senza apici né a capo; consigliati lettere, cifre, `-` e `_`) |
 
 - `deploy/Dockerfile` e `deploy/compose.yml`: container `drivenow` (porta 8000) con SUMO (`deploy/requirements.txt`)
   sulla rete `web` della VM, al più 512 MB e una CPU (misurati: circa 160 MB e un terzo di CPU nell'ora più piena);

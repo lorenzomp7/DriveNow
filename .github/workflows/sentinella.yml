@@ -29,7 +29,7 @@ concurrency:
 
 jobs:
   controlla:
-    uses: lorenzomp7/GateVM/.github/workflows/sentinella.yml@ff1bf7a74f263dbe3d85eef7cd8e5d67ea1b9b42 # claude/gatevm-5
+    uses: lorenzomp7/GateVM/.github/workflows/sentinella.yml@12b61d63ea7d922113d96df5171cf6ce67597eea # claude/gatevm-5
     with:
       vm_apps: drivenow/api/fleet
       # servizio di riserva su Render (render.yaml, chiavi-render.yml), stesso valore di pages.yml

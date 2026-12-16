@@ -18,7 +18,7 @@ concurrency:
 
 jobs:
   copia:
-    uses: lorenzomp7/GateVM/.github/workflows/chiavi-render.yml@ff1bf7a74f263dbe3d85eef7cd8e5d67ea1b9b42 # claude/gatevm-5
+    uses: lorenzomp7/GateVM/.github/workflows/chiavi-render.yml@12b61d63ea7d922113d96df5171cf6ce67597eea # claude/gatevm-5
     with:
       # il servizio creato dal Blueprint (render.yaml) il 02/12/2026: il nome deve restare quello di render.yaml
       servizio_render_id: "srv-dc87ghijnfac73e2e9gg"

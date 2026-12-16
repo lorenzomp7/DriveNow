@@ -15,7 +15,7 @@ concurrency: {group: deploy-backend, cancel-in-progress: false}
 
 jobs:
   deploy:
-    uses: lorenzomp7/GateVM/.github/workflows/deploy-progetto.yml@ff1bf7a74f263dbe3d85eef7cd8e5d67ea1b9b42 # claude/gatevm-5
+    uses: lorenzomp7/GateVM/.github/workflows/deploy-progetto.yml@12b61d63ea7d922113d96df5171cf6ce67597eea # claude/gatevm-5
     with:
       app: drivenow
       vm_user: ${{ vars.VM_USER || 'ubuntu' }}
