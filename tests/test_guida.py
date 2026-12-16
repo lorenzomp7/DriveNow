@@ -37,6 +37,7 @@ def test_senza_tempi_il_semaforo_e_sconosciuto_mai_verde():
     assert r["consiglio"]["target"] is None
     assert r["semaforo"] == {"nodo": _edge(net).to_node, "distanza": 100.0}
     assert r["secondi"] is None
+    assert r["fascia"] == {"low": None, "high": None}        # nemmeno il limite di velocita' come tetto
     assert set(r) == {"consiglio", "fascia", "semaforo", "secondi", "affidabilita"}
 
 

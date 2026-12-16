@@ -155,13 +155,15 @@ class Guida:
         adv, first = self.advisor.advise([edge], 0, pos, v, t, {})
         ok = affidabilita(adv.notes)
         kind, target = adv.kind, _kmh(adv.target)
+        fascia = {"low": _kmh(adv.low), "high": _kmh(adv.high)}
         if ok == "nessuna":
-            kind, target = "unknown", None   # a light without data: the speed limit is a cap, not an advice
+            # a light without data: the speed limit is a cap, not an advice (neither target nor band)
+            kind, target, fascia = "unknown", None, {"low": None, "high": None}
         semaforo = None
         if first is not None and first.kind in ("signal", "unknown"):
             semaforo = {"nodo": first.node, "distanza": round(first.distance, 1)}
         return {"consiglio": {"kind": kind, "target": target},
-                "fascia": {"low": _kmh(adv.low), "high": _kmh(adv.high)},
+                "fascia": fascia,
                 "semaforo": semaforo,
                 "secondi": None if adv.eta is None else round(adv.eta, 1),
                 "affidabilita": ok}

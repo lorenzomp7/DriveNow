@@ -7,7 +7,7 @@ facoltativo `passaggi` (massimo 10 voci `{"nodo", "t"}`, vedi sotto). `lat` e `l
 
 Risposta: `consiglio` (`kind`, `target` in km/h), `fascia` (`low`, `high` in km/h), `semaforo` (`nodo`,
 `distanza` in m), `secondi` e `affidabilita`: `nessuna` (semaforo senza dati), `bassa` (tempi solo probabili),
-`certa`. Senza fonte dei tempi (oggi sempre) ogni semaforo è sconosciuto: `kind` è `unknown`, mai `go`.
+`certa`. Senza fonte dei tempi (oggi sempre) ogni semaforo è sconosciuto: `kind` è `unknown`, mai `go`, e `target` e `fascia` (`low`, `high`) sono `null`: il limite di velocità non è un consiglio.
 
 | Caso | Risposta |
 |---|---|
