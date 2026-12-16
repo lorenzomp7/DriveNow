@@ -880,6 +880,7 @@ async function watchdog(forcePrimary) {
   } finally { busy = false; }
 }
 async function startLive() {
+  setInterval(checkStale, STALE.checkMs);  // only live: a replay has no link to lose
   if (!FAILOVER) {
     await connect(0);
     return;
@@ -889,7 +890,6 @@ async function startLive() {
   if (srv > 0) recheckSoon();
   setInterval(() => watchdog(false), 5000);
   document.addEventListener("visibilitychange", () => { if (!document.hidden) watchdog(true); });
-  setInterval(checkStale, STALE.checkMs);  // only live: a replay has no link to lose
 }
 
 // Replay: a recording made by tools/record_replay.py, played back in a loop.
