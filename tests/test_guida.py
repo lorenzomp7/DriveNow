@@ -8,7 +8,7 @@ import urllib.error
 import urllib.request
 from http.server import ThreadingHTTPServer
 
-from drivenow.guida import INTERVALLO_MIN, Guida, affidabilita
+from drivenow.guida import CAMPIONI_MAX, INTERVALLO_MIN, Guida, affidabilita
 from drivenow.network import demo_city
 from drivenow.server import Runner, make_handler
 from drivenow.simulation import SimConfig, Simulation
@@ -348,10 +348,10 @@ def test_stato_guidatori_celle_e_tempi_di_risposta():
     assert s["guidatori"] == 3 and s["celle"] == 0
     r = s["risposta_ms"]
     assert r["n"] == 3 and 0 <= r["p50"] <= r["p95"] < 1000
-    for i in range(20):                   # i campioni sono limitati a guida_max
+    for i in range(250):                  # i campioni sono limitati a CAMPIONI_MAX (200), non a guida_max
         t[0] += 11
         g.rispondi(_body(net, p="z"))
-    assert g.stato()["risposta_ms"]["n"] == 5
+    assert g.stato()["risposta_ms"]["n"] == CAMPIONI_MAX == 200
     t[0] += 11
     assert g.stato()["guidatori"] == 0
 

@@ -29,6 +29,7 @@ KMH = 3.6
 GUIDA_MAX_DEFAULT = 50
 TTL = 10.0         # s: a driver counts as active (only the instant of its last request is kept) for this long after its last request
 INTERVALLO_MIN = 0.8   # s: least time between two requests of a pseudonym (a phone sending every 1.0 s with jitter passes)
+CAMPIONI_MAX = 200  # answer times kept for /api/status (apart from GUIDA_MAX)
 PASSAGGI_MAX = 10  # passages a request may carry
 BUCKET = 60        # s: aggregation interval of the passages sent towards the archive
 PASSAGGIO_ETA = 600.0  # s: older passages (or in the future) are not counted
@@ -82,7 +83,7 @@ class Guida:
         # that the oldest aggregates are lost (deque ``maxlen``).
         self.coda: deque = deque(maxlen=guida_max)
         # s of the advice computation only (not body reading, not the lock wait): for /api/status
-        self.durate: deque = deque(maxlen=guida_max)
+        self.durate: deque = deque(maxlen=CAMPIONI_MAX)
         self.attivi: Dict[str, float] = {}
 
     def _scadenze(self, t: float) -> None:

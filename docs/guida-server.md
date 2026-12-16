@@ -24,7 +24,7 @@ La coda verso l'archivio dei semafori tiene solo aggregati `{semaforo, intervall
 non esiste ancora (voce 77): la coda si svuota solo con il riavvio.
 
 `GET /api/status`: `{"guidatori", "celle" (0: le celle non ci sono ancora), "risposta_ms": {"p50", "p95", "n"}}`;
-i tempi sono quelli degli ultimi `GUIDA_MAX` consigli. `risposta_ms` misura solo il calcolo del consiglio: esclude
+i tempi sono quelli degli ultimi 200 consigli (`CAMPIONI_MAX`, indipendente da `GUIDA_MAX`). `risposta_ms` misura solo il calcolo del consiglio: esclude
 la lettura del corpo e l'attesa del lock.
 
 ## Rischi rimasti (non corretti)
