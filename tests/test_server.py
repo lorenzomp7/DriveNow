@@ -326,3 +326,16 @@ def test_paused_world_still_sends_a_heartbeat_frame():
     finally:
         runner._stop = True
         srv.shutdown()
+
+
+def test_live_server_caps_the_entry_queues():
+    # The server runs without end: the cars waiting at a blocked entry must not grow without bound.
+    import argparse
+
+    from drivenow.server import ENTRY_QUEUE_MAX, build_world
+
+    args = argparse.Namespace(hamburg=None, sumo=False, net=None, demand=600.0, penetration=0.5, seed=1,
+                              autopilot=False, sensors="camera+radar", weather="clear", no_light_timing=False,
+                              double_parking=0.0, pedestrians=0.0)
+    sim = build_world(args)
+    assert sim.cfg.entry_queue and sim.cfg.entry_queue_max == ENTRY_QUEUE_MAX

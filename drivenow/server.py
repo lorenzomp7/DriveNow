@@ -278,6 +278,11 @@ def make_handler(runner: Runner, admin_token: Optional[str] = None, allowed_orig
     return Handler
 
 
+# Cars waiting at each entry of the built-in simulation (Piano N°6): the server runs without end,
+# so beyond this many a blocked entry drops new cars (counted in Simulation.rejected).
+ENTRY_QUEUE_MAX = 50
+
+
 def build_world(args):
     if args.hamburg:
         from .hamburg.world import HamburgWorld
@@ -295,7 +300,7 @@ def build_world(args):
     return Simulation(net, SimConfig(demand=args.demand, penetration=args.penetration, seed=args.seed,
                                      autopilot=args.autopilot, sensors=args.sensors, weather=args.weather,
                                      light_timing=not args.no_light_timing, double_parking=args.double_parking,
-                                     pedestrians=args.pedestrians))
+                                     pedestrians=args.pedestrians, entry_queue_max=ENTRY_QUEUE_MAX))
 
 
 def main(argv=None) -> None:

@@ -56,7 +56,9 @@ class HamburgWorld(ProbeReports, SumoWorld):
                  crossings: bool = False, quality: bool = True, quality_certain: float = 0.9,
                  quality_min: float = 0.5, classes: bool = False, p_certain: float = 0.95,
                  p_probable: float = 0.5, unsure: Tuple[float, float] = (0.3, 0.7),
-                 predictor: str = "profile", cluster_later: str = "profile") -> None:
+                 predictor: str = "profile", cluster_later: str = "profile",
+                 baseline: Optional[str] = None, glosa: Optional[Dict[str, float]] = None,
+                 extra_args: Optional[List[str]] = None) -> None:
         data_dir = scenario_dir(scenario)
         scen = json.load(open(os.path.join(data_dir, "scenario.json")))
         self.scenario = scenario
@@ -86,7 +88,7 @@ class HamburgWorld(ProbeReports, SumoWorld):
         super().__init__(os.path.join(data_dir, "corridor.net.xml"), penetration=penetration, seed=seed, dt=dt,
                          gui=gui, label=label, teleport=300,
                          route_file=os.path.join(data_dir, {"assumed": "routes.rou.xml", "dtv": "routes_dtv.rou.xml"}[demand]),
-                         scale=scale)
+                         scale=scale, baseline=baseline, glosa=glosa, extra_args=extra_args)
         self.net.name = scen.get("title", "Amburgo")
         self._index_movements()
         self.advisor = Advisor(self.net, windows_fn=self._windows)
@@ -94,8 +96,9 @@ class HamburgWorld(ProbeReports, SumoWorld):
         self.main_roads = set(scen.get("main_roads") or [])
         self.corridor_stats = {True: GroupStats(), False: GroupStats()}
         self._wcache: Dict[Tuple[int, int], Tuple[Optional[List[Tuple[float, float]]], Optional[list]]] = {}
-        # Lights without Hamburg data: learn their timing from the DriveNow cars that pass them.
-        self.learn_lights = True
+        # Lights without Hamburg data: learn their timing from the DriveNow cars that pass them
+        # (not with SUMO's GLOSA as the baseline: there are no DriveNow cars).
+        self.learn_lights = baseline is None
         self.probe = ProbeLearner()
         self._probe_edges = {e for n in self.net.nodes.values() if n.kind == SIGNAL
                              for e in self.net.in_edges[n.id] if e not in self.edge_ds}
@@ -109,7 +112,8 @@ class HamburgWorld(ProbeReports, SumoWorld):
         self._loop_em: Optional[LoopEmulator] = None
         self._queue_clock = 0.0
         self.queue_errors: Dict[str, Dict[str, List[Tuple[int, int]]]] = {}  # group -> source -> [(estimated, true)]
-        # Trips that started after the warm-up (s).
+        # Trips requested after the warm-up (s): from the scheduled departure, so a car that waited
+        # to enter is in or out by when it asked, not by when it got in (Piano N°6).
         self.warmup = warmup
         self.measured = {True: GroupStats(), False: GroupStats()}
         # Road events read for this scenario (data/hamburg/<scenario>/road_events.json, see
@@ -243,10 +247,16 @@ class HamburgWorld(ProbeReports, SumoWorld):
         return total > 0 and main / total >= 0.6
 
     def _on_arrival(self, veh) -> None:
-        if veh.t_start >= self.warmup:
+        if veh.requested >= self.warmup:
             self.measured[veh.equipped].add(veh, self.t)
         if self.along_corridor(veh.route):
             self.corridor_stats[veh.equipped].add(veh, self.t)
+
+    def _on_unfinished(self, veh, entered: bool) -> None:
+        if veh.requested >= self.warmup:
+            self.measured[veh.equipped].add_unfinished(veh, self.t, entered)
+        if veh.route and self.along_corridor(veh.route):
+            self.corridor_stats[veh.equipped].add_unfinished(veh, self.t, entered)
 
     # -- learning lights without data -------------------------------------------
 
