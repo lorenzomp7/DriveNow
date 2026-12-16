@@ -22,6 +22,7 @@ Endpoints:
                       header X-Admin-Token equal to it change them, the others get 401
 The page can also be served from another site (GitHub Pages): DRIVENOW_ALLOWED_ORIGINS lists the
 origins, comma separated, allowed to read the API and the stream and to send the settings (CORS).
+  GET  /api/status    {"guidatori": active drivers, "celle": 0, "risposta_ms": {"p50", "p95", "n"}}
   POST /api/guida     {"p": "pseudonym", "edge": "...", "pos": 12.5, "v": 8.3}: advice for a real driver
                       (guida.py), answered at once; the position is not kept in the fleet
   POST /api/report    {"car": "pseudonym", "edge": "...", "pos": 12.5, "v": 8.3}: a phone's
@@ -242,6 +243,8 @@ def make_handler(runner: Runner, admin_token: Optional[str] = None, allowed_orig
             if path == "/api/admin":
                 return self._send(200, json.dumps({"locked": admin_token is not None}).encode(),
                                   "application/json")
+            if path == "/api/status":
+                return self._send(200, json.dumps(guida.stato()).encode(), "application/json")
             if path == "/api/fleet":
                 with runner.fleet_lock:
                     occ = runner.fleet.occupancy(time.time())

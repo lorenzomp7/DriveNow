@@ -280,3 +280,35 @@ def test_la_coda_ha_un_tetto():
     assert len(g.coda) == 4
     assert g.coda.maxlen == 4
     assert [a["intervallo"] for a in g.coda] == sorted(a["intervallo"] for a in g.coda)
+
+
+def test_stato_guidatori_celle_e_tempi_di_risposta():
+    net = demo_city()
+    t = [1000.0]
+    g = Guida(net, None, 5, now=lambda: t[0])
+    assert g.stato() == {"guidatori": 0, "celle": 0, "risposta_ms": {"p50": None, "p95": None, "n": 0}}
+    for i in range(3):
+        g.rispondi(_body(net, p=f"s{i}"))
+    g.rispondi(_body(net, p="s0"))       # 429: non conta fra i tempi
+    s = g.stato()
+    assert s["guidatori"] == 3 and s["celle"] == 0
+    r = s["risposta_ms"]
+    assert r["n"] == 3 and 0 <= r["p50"] <= r["p95"] < 1000
+    for i in range(20):                   # i campioni sono limitati a guida_max
+        t[0] += 11
+        g.rispondi(_body(net, p="z"))
+    assert g.stato()["risposta_ms"]["n"] == 5
+    t[0] += 11
+    assert g.stato()["guidatori"] == 0
+
+
+def test_http_api_status():
+    sim, runner, srv, base = _server()
+    try:
+        assert json.load(urllib.request.urlopen(base + "/api/status"))["guidatori"] == 0
+        _post(base, _body(sim.net))
+        s = json.load(urllib.request.urlopen(base + "/api/status"))
+        assert s["guidatori"] == 1 and s["celle"] == 0 and s["risposta_ms"]["n"] == 1
+        assert set(s) == {"guidatori", "celle", "risposta_ms"}
+    finally:
+        srv.shutdown()

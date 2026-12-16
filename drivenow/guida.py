@@ -78,6 +78,7 @@ class Guida:
         # Towards the archive of the lights (voce 77): only counts per light and minute, {"semaforo",
         # "intervallo", "conteggio"}; no pseudonym, position or edge. Born empty, never above ``guida_max``.
         self.coda: deque = deque(maxlen=guida_max)
+        self.durate: deque = deque(maxlen=guida_max)   # s taken by the last answers (for /api/status)
         self.attivi: Dict[str, Tuple[float, str, float, float]] = {}
 
     def _scadenze(self, t: float) -> None:
@@ -114,7 +115,20 @@ class Guida:
                 return 429, None
             self.attivi[p] = (t, edge, pos, v)
             self._in_coda(passaggi, t)
-            return 200, self._consiglio(edge, pos, v, t)
+            inizio = time.perf_counter()
+            risposta = self._consiglio(edge, pos, v, t)
+            self.durate.append(time.perf_counter() - inizio)
+            return 200, risposta
+
+    def stato(self) -> Dict:
+        """For /api/status: active drivers, cells in memory (none yet: voce 76), answer times in ms."""
+        with self.lock:
+            self._scadenze(self.now())
+            d = sorted(self.durate)
+            n = len(d)
+            ms = (lambda q: round(d[min(int(q * n), n - 1)] * 1000, 3)) if n else (lambda q: None)
+            return {"guidatori": len(self.attivi), "celle": 0,
+                    "risposta_ms": {"p50": ms(0.50), "p95": ms(0.95), "n": n}}
 
     def _in_coda(self, passaggi, t: float) -> None:
         """Count the passages at lights (``{"nodo", "t"}``); anything else is dropped."""
