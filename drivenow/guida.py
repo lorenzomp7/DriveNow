@@ -9,7 +9,8 @@ high in km/h), ``semaforo`` (node, distance in m), ``secondi`` and ``affidabilit
   light has data: the answer says so (``affidabilita`` "nessuna") and never promises a green. Missing
   data is never a safe green.
 - The advisor has its own lock: the answer never waits for the demo's simulation.
-- lat and lon are not read; the position stays in memory 10 s at most and never enters the fleet.
+- lat and lon are not read. The position (edge, pos, v) is used for the answer and not kept at all: only the
+  instant of the last request of each pseudonym is remembered, for 10 s, to apply the limits.
 """
 
 from __future__ import annotations
@@ -26,7 +27,7 @@ from .network import Network
 
 KMH = 3.6
 GUIDA_MAX_DEFAULT = 50
-TTL = 10.0         # s: a driver is active, and its position is kept, for this long after its last request
+TTL = 10.0         # s: a driver counts as active (only the instant of its last request is kept) for this long after its last request
 INTERVALLO = 1.0   # s: one request per pseudonym
 PASSAGGI_MAX = 10  # passages a request may carry
 BUCKET = 60        # s: aggregation interval of the passages sent towards the archive
@@ -73,16 +74,17 @@ class Guida:
         self.advisor = Advisor(net, windows_fn=tempi_fn or (lambda *_: None))
         self.advisor.turns = "straight"
         self.lock = threading.Lock()
-        # pseudonym -> (time, edge, pos, v) of its last accepted request: the active drivers. Never more
-        # than ``guida_max`` entries, none older than TTL. Not the fleet's database: it never feeds the advice.
+        # pseudonym -> time of its last accepted request: the active drivers. Never the position, edge or
+        # speed. Never more than ``guida_max`` entries; the expired ones (older than TTL) are dropped at every
+        # access (request, status) and no cleaning thread exists. Not the fleet's database.
         # Towards the archive of the lights (voce 77): only counts per light and minute, {"semaforo",
         # "intervallo", "conteggio"}; no pseudonym, position or edge. Born empty, never above ``guida_max``.
         self.coda: deque = deque(maxlen=guida_max)
         self.durate: deque = deque(maxlen=guida_max)   # s taken by the last answers (for /api/status)
-        self.attivi: Dict[str, Tuple[float, str, float, float]] = {}
+        self.attivi: Dict[str, float] = {}
 
     def _scadenze(self, t: float) -> None:
-        for p in [p for p, r in self.attivi.items() if t - r[0] > TTL]:
+        for p in [p for p, ts in self.attivi.items() if t - ts > TTL]:
             del self.attivi[p]
 
     def n_attivi(self) -> int:
@@ -109,11 +111,11 @@ class Guida:
             t = self.now()
             self._scadenze(t)
             last = self.attivi.get(p)
-            if last is not None and t - last[0] < INTERVALLO:
+            if last is not None and t - last < INTERVALLO:
                 return 429, None
             if last is None and len(self.attivi) >= self.guida_max:
                 return 429, None
-            self.attivi[p] = (t, edge, pos, v)
+            self.attivi[p] = t
             self._in_coda(passaggi, t)
             inizio = time.perf_counter()
             risposta = self._consiglio(edge, pos, v, t)

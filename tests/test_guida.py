@@ -74,10 +74,19 @@ def test_dati_sbagliati_sono_400():
 
 def test_lat_e_lon_sono_ignorati_e_non_si_conservano():
     net = demo_city()
-    g = Guida(net, None, 50, now=lambda: 1000.0)
-    code, r = g.rispondi(_body(net, lat=45.1, lon=9.7))
+    t = [1000.0]
+    g = Guida(net, None, 50, now=lambda: t[0])
+    e = _edge(net)
+    code, r = g.rispondi(_body(net, lat=45.1, lon=9.7, pos=e.length - 123.456, v=7.654))
     assert code == 200
-    assert "45.1" not in repr(g.__dict__) and "9.7" not in repr(g.__dict__)
+    stato = repr(g.__dict__)
+    assert "45.1" not in stato and "9.7" not in stato
+    # la posizione non si conserva affatto: ne' pos, ne' strada, ne' velocita' della richiesta
+    assert "123.456" not in stato and str(e.length - 123.456) not in stato and "7.654" not in stato
+    assert e.id not in stato and "a1" in stato                  # resta solo il pseudonimo con l'istante
+    assert g.attivi == {"a1": 1000.0}
+    t[0] += 10.5                                                # scaduto: sparisce anche senza nuove richieste
+    assert g.stato()["guidatori"] == 0 and "a1" not in repr(g.__dict__)
 
 
 def _server(guida=None):

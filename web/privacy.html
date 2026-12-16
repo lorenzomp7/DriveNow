@@ -24,7 +24,9 @@ nome, nessuna traccia del viaggio.</p>
   <li>Un <strong>pseudonimo</strong> casuale, creato nel browser e cambiato a ogni viaggio: due viaggi dello stesso
       telefono non si collegano fra loro.</li>
   <li>La strada, il punto sulla strada e la velocità, una volta al secondo, per avere il consiglio. Il server li
-      tiene in memoria al massimo 10 secondi, non li scrive su disco e non li unisce ai dati della flotta.</li>
+      usa per rispondere e non li conserva: non li scrive su disco, non li tiene in memoria e non li unisce ai dati
+      della flotta. Di ogni pseudonimo ricorda soltanto l'istante dell'ultima richiesta, per 10 secondi, per
+      applicare i limiti.</li>
   <li>I passaggi ai semafori arrivano con 300 m di ritardo; i primi e gli ultimi 300 m di ogni viaggio non vengono
       mai inviati.</li>
 </ul>

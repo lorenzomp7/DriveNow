@@ -15,7 +15,9 @@ Risposta: `consiglio` (`kind`, `target` in km/h), `fascia` (`low`, `high` in km/
 | corpo oltre 1024 byte (rifiutato senza leggerlo) | 413 |
 | più di una richiesta al secondo per pseudonimo; guidatori attivi (ultimi 10 s) già `DRIVENOW_GUIDA_MAX` (default 50) | 429 |
 
-Memoria: al massimo `GUIDA_MAX` guidatori, ciascuno dimenticato dopo 10 s; la posizione non entra nella flotta.
+Memoria: la posizione (strada, punto, velocità) serve solo a rispondere e non viene conservata; per ogni pseudonimo
+resta soltanto l'istante dell'ultima richiesta, al massimo `GUIDA_MAX` pseudonimi, dimenticati dopo 10 s (la pulizia
+avviene a ogni richiesta e a ogni `/api/status`; non c'è un thread di pulizia). La posizione non entra nella flotta.
 La coda verso l'archivio dei semafori tiene solo aggregati `{semaforo, intervallo (60 s), conteggio}` (al massimo
 `GUIDA_MAX`), senza pseudonimo, posizione o strada; i nodi che non sono semafori sono scartati. L'archivio vero
 non esiste ancora (voce 77): la coda si svuota solo con il riavvio.
