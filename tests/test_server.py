@@ -339,3 +339,75 @@ def test_live_server_caps_the_entry_queues():
                               double_parking=0.0, pedestrians=0.0)
     sim = build_world(args)
     assert sim.cfg.entry_queue and sim.cfg.entry_queue_max == ENTRY_QUEUE_MAX
+
+
+def _cpu_of(thread):
+    """CPU seconds used by one thread (the process clock also counts the runners other tests leave on)."""
+    if hasattr(time, "pthread_getcpuclockid") and thread.ident is not None:
+        return time.clock_gettime(time.pthread_getcpuclockid(thread.ident))
+    return time.process_time()
+
+
+def test_demo_stands_still_without_viewers():
+    # Punto 78.4: nobody watching, nothing to compute.
+    sim = Simulation(demo_city(), SimConfig(seed=2))
+    runner = Runner(sim, speed=5, ferma_senza_spettatori=True)
+    runner.start()
+    try:
+        time.sleep(0.3)  # the loop notices that nobody is watching
+        t0, cpu0 = sim.t, _cpu_of(runner._thread)
+        time.sleep(1.0)
+        assert sim.t == t0
+        assert _cpu_of(runner._thread) - cpu0 < 0.05
+    finally:
+        runner._stop = True
+
+
+def test_demo_runs_with_a_viewer_and_stops_when_it_leaves():
+    sim = Simulation(demo_city(), SimConfig(seed=2))
+    runner = Runner(sim, speed=5, ferma_senza_spettatori=True)
+    runner.start()
+    srv = ThreadingHTTPServer(("127.0.0.1", 0), make_handler(runner))
+    srv.daemon_threads = True
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    base = f"http://127.0.0.1:{srv.server_address[1]}"
+    try:
+        time.sleep(0.3)
+        assert sim.t == 0
+        resp = urllib.request.urlopen(base + "/api/stream", timeout=5)
+        deadline = time.time() + 1.0
+        frames = 0
+        while time.time() < deadline and frames < 2:
+            if resp.readline().decode().strip() == "event: frame":
+                frames += 1
+        assert frames >= 2 and sim.t > 0 and runner.spettatori == 1
+        resp.close()
+        deadline = time.time() + 5
+        while runner.spettatori and time.time() < deadline:
+            time.sleep(0.05)
+        assert runner.spettatori == 0
+        time.sleep(0.3)
+        t0 = sim.t
+        time.sleep(1.0)
+        assert sim.t == t0
+    finally:
+        runner._stop = True
+        srv.shutdown()
+
+
+def test_main_stops_the_demo_without_viewers(monkeypatch):
+    import drivenow.server as server_mod
+    runners = []
+
+    class FakeServer:
+        def __init__(self, addr, handler):
+            pass
+
+        def serve_forever(self):
+            pass
+
+    monkeypatch.setattr(server_mod, "ThreadingHTTPServer", FakeServer)
+    monkeypatch.setattr(server_mod.Runner, "start", lambda self: runners.append(self))
+    server_mod.main([])
+    assert runners[-1].ferma_senza_spettatori is True
+    assert Runner(Simulation(demo_city(), SimConfig(seed=2))).ferma_senza_spettatori is False

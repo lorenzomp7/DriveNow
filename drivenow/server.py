@@ -50,7 +50,7 @@ class Runner:
     """Advances a world in (scaled) real time on a background thread."""
 
     def __init__(self, world, speed: float = 1.0, restart_every: float = 0.0, factory=None,
-                 heartbeat: float = 1.0) -> None:
+                 heartbeat: float = 1.0, ferma_senza_spettatori: bool = False) -> None:
         """``restart_every`` > 0 with ``factory(penetration)``: when the world's clock reaches it, the
         world is closed and a new one starts from the beginning with the same settings (a recorded
         scenario such as Hamburg covers one hour only)."""
@@ -62,6 +62,15 @@ class Runner:
         # s: longest time without a frame, even when the world does not move (speed 0).
         # The page greys the advice after 2 s without frames (punto 50).
         self.heartbeat = heartbeat
+        # Punto 78.4: with True the loop sleeps (no CPU) while no /api/stream is open and starts
+        # again at the first one. False (default): it always runs, as the tests expect.
+        self.ferma_senza_spettatori = ferma_senza_spettatori
+        self._spettatori = 0
+        self._spettatori_lock = threading.Lock()
+        self._acceso = threading.Event()
+        if not ferma_senza_spettatori:
+            self._acceso.set()
+        self._thread: Optional[threading.Thread] = None
         self.lock = threading.Lock()
         self.frame: Optional[str] = None
         self.field: Optional[str] = None
@@ -74,8 +83,22 @@ class Runner:
         # while the simulation holds ``lock`` for up to 200 steps, which on a tenth of a CPU takes seconds.
         self.fleet_lock = threading.Lock()
 
+    @property
+    def spettatori(self) -> int:
+        return self._spettatori
+
+    def spettatore(self, delta: int) -> None:
+        """A live stream opened (+1) or closed (-1)."""
+        with self._spettatori_lock:
+            self._spettatori = max(self._spettatori + delta, 0)
+            if self._spettatori > 0 or not self.ferma_senza_spettatori:
+                self._acceso.set()
+            else:
+                self._acceso.clear()
+
     def start(self) -> None:
-        threading.Thread(target=self._loop, daemon=True).start()
+        self._thread = threading.Thread(target=self._loop, daemon=True)
+        self._thread.start()
 
     def _loop(self) -> None:
         dt = getattr(self.world, "dt", None) or self.world.cfg.dt
@@ -84,6 +107,14 @@ class Runner:
         last_field = -10.0
         last_frame = -10.0
         while not self._stop:
+            if not self._acceso.is_set():
+                # nobody is watching: sleep, and on waking do not catch up the time that passed
+                self._acceso.wait(0.5)
+                if self._acceso.is_set():
+                    last = time.monotonic()
+                    budget = 0.0
+                    last_frame = -10.0
+                continue
             now = time.monotonic()
             budget += (now - last) * self.speed
             last = now
@@ -259,6 +290,7 @@ def make_handler(runner: Runner, admin_token: Optional[str] = None, allowed_orig
             self.end_headers()
             seen = -1
             sent_field = None
+            runner.spettatore(+1)
             try:
                 while True:
                     if runner.version != seen and runner.frame:
@@ -272,6 +304,8 @@ def make_handler(runner: Runner, admin_token: Optional[str] = None, allowed_orig
                     time.sleep(0.05)
             except (BrokenPipeError, ConnectionResetError):
                 return
+            finally:
+                runner.spettatore(-1)
 
     Handler.admin_token = admin_token
     Handler.allowed_origins = origins
@@ -344,7 +378,7 @@ def main(argv=None) -> None:
         return build_world(again)
 
     runner = Runner(build_world(args), speed=args.speed, restart_every=args.restart_every,
-                    factory=factory if args.restart_every > 0 else None)
+                    factory=factory if args.restart_every > 0 else None, ferma_senza_spettatori=True)
     runner.start()
     admin_token = os.environ.get("DRIVENOW_ADMIN_TOKEN", "").strip() or None
     allowed = tuple(o.strip().rstrip("/") for o in os.environ.get("DRIVENOW_ALLOWED_ORIGINS", "").split(",") if o.strip())
