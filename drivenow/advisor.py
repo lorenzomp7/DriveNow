@@ -39,19 +39,6 @@ WindowsFn = Callable[[str, Optional[str], float], Optional[Tuple[List[Tuple[floa
 STOPPED = 2.0  # m/s; slower than this counts as queued
 
 
-def _common_signal(a: tuple, b: tuple) -> tuple:
-    """The green two ways out share, keeping every optional item of the source tuple."""
-    get = lambda x, i, d: x[i] if len(x) > i else d
-    qs = [q for q in (get(a, 3, None), get(b, 3, None)) if q is not None]
-    sa, sb = get(a, 4, None), get(b, 4, None)
-    sure = None if sa is None and sb is None else \
-        intersect_windows(sa if sa is not None else a[0], sb if sb is not None else b[0])
-    out = (intersect_windows(a[0], b[0]), a[1], get(a, 2, True) and get(b, 2, True), min(qs) if qs else None, sure)
-    if len(a) > 5 or len(b) > 5:
-        out += (bool(get(a, 5, False)) or bool(get(b, 5, False)),)
-    return out
-
-
 @dataclass
 class NextControl:
     # 'signal' | 'unknown' (a light without data) | 'roundabout' | 'yield' | 'queue' | 'works'
