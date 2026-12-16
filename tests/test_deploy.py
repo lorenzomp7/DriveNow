@@ -136,6 +136,10 @@ def test_nota_privacy_e_script_dei_viaggi_sul_sito():
     assert "lorenzomainettipm@gmail.com" in nota
     for parola in ("pseudonimo", "300 m", "log", "aggregat"):
         assert parola in nota, parola
+    nota = " ".join(nota.split())
+    assert "i passaggi ai semafori dei primi e degli ultimi 300 m di ogni viaggio non vengono mai inviati" in nota
+    assert "la posizione per il consiglio parte anche da lì" in nota
+    assert "una libreria non ancora usata dalla pagina del guidatore (voce 75)" in nota
     index = (ROOT / "web" / "index.html").read_text(encoding="utf-8")
     assert 'href="privacy.html"' in index
     js = (ROOT / "web" / "privacy.js").read_text(encoding="utf-8")
