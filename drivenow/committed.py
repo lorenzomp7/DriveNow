@@ -18,11 +18,13 @@ seconds; windows are relative to ``now``, like every ``windows_fn`` of the Advis
 SUMO grid through a TraCI connection (two green phases, each followed by its yellow, as in
 the repository's grids) and is a ``windows_fn`` for the Advisor or LibSignalAdvisor.
 
-It reads the present state in one of two ways (``state_from``):
+It reads the present state in one of two ways (``state_from``). The default is
+``"colors"``: the phase index is never read unless ``"program"`` is asked for by name.
 
 * ``"program"``: phase index and elapsed time of the program in the network file. Right
-  when the agent drives that program with setPhase/setPhaseDuration (tools/ppo_bench.py).
-* ``"colors"``: only the colours shown (``getRedYellowGreenState``), observed with
+  only when the agent drives that program with setPhase/setPhaseDuration, as the PPO agent
+  of tools/ppo_bench.py does; it must be asked for explicitly.
+* ``"colors"`` (default): only the colours shown (``getRedYellowGreenState``), observed with
   ``observe(t)`` at every step. Needed with LibSignal, which installs its own program
   (``<id>_rl``, greens first and yellows after) and calls setPhase at every step, so the
   phase index and the elapsed time of the XML mean nothing. A change seen between two
@@ -183,7 +185,7 @@ class CommittedSignalSource:
     """
 
     def __init__(self, conn, net_path: str, timing: AgentTiming, mode: str = "committed",
-                 horizon: float = 180.0, record: bool = False, state_from: str = "program",
+                 horizon: float = 180.0, record: bool = False, state_from: str = "colors",
                  max_age: float = 0.5) -> None:
         if mode not in ("certain", "committed"):
             raise ValueError("mode is 'certain' or 'committed'")

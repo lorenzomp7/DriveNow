@@ -138,12 +138,13 @@ bridge = LibSignalAdvisor(world, timing=AgentTiming(min_green=5, max_green=30, y
   `data/sumo/`.
 
 Lo stesso `drivenow.committed.CommittedSignalSource(world.eng, rete, AgentTiming(...),
-mode="certain", state_from="colors")` si può passare come `windows_fn`. In generale, se la
+mode="certain")` si può passare come `windows_fn`. In generale, se la
 fonte delle finestre (`windows_fn`, `timing` o `learn_signals`) ha un metodo `observe(t)`,
 l'adapter lo chiama a ogni `step()`, prima dei consigli: una fonte che deve osservare i
-colori non va aggiornata a mano. Con `state_from="program"` (default, usato da
-`tools/ppo_bench.py`) legge invece fase e tempo trascorso del programma XML, giusto solo
-quando l'agente comanda proprio quel programma.
+colori non va aggiornata a mano. Il default è `state_from="colors"`: l'indice di fase non si legge mai. Con
+`state_from="program"` (da chiedere in modo esplicito, come fa `tools/ppo_bench.py`) la fonte
+legge invece fase e tempo trascorso del programma XML, giusto solo quando l'agente comanda
+proprio quel programma.
 
 ## Verifica ripetibile con LibSignal reale
 

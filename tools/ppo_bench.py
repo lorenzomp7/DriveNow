@@ -126,7 +126,8 @@ class AgentWorld(SumoWorld):
             tl.setProgram(a, "0")
             tl.setPhase(a, 0)
         self.source = CommittedSignalSource(self.conn, self.net_path, timing,
-                                            mode="certain" if advice == "none" else advice, record=True)
+                                            mode="certain" if advice == "none" else advice, record=True,
+                                            state_from="program")
         self.advisor.windows_fn = self.source
         self.false_green = 0.0
         self.switches = self.forced = self.refused = 0
