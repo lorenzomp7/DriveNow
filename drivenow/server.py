@@ -48,7 +48,7 @@ from .network import demo_city, load_sumo_net
 from .simulation import SimConfig, Simulation, static_network
 
 GUIDA_BODY_MAX = 1024     # bytes of a /api/guida request
-GUIDA_LETTURA_S = 2.0     # s to wait for the body that Content-Length announces
+GUIDA_LETTURA_S = 2.0     # s to read the whole body that Content-Length announces (total, not per read)
 WEB_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "web")
 
 
@@ -306,12 +306,22 @@ def make_handler(runner: Runner, admin_token: Optional[str] = None, allowed_orig
                 self.close_connection = True
                 return self._send(413, b"body too large", "text/plain")
             try:
-                self.connection.settimeout(GUIDA_LETTURA_S)   # a false Content-Length must not hold a thread
-                raw = self.rfile.read(n)
-                if len(raw) != n:
-                    raise ValueError("short body")
+                # One deadline for the WHOLE body: a client that sends a byte every so often (each read would
+                # re-arm a per-read timeout) is cut at GUIDA_LETTURA_S, whatever Content-Length says.
+                fine = time.monotonic() + GUIDA_LETTURA_S
+                raw = b""
+                while len(raw) < n:
+                    resto = fine - time.monotonic()
+                    if resto <= 0:
+                        raise ValueError("body too slow")
+                    self.connection.settimeout(resto)
+                    pezzo = self.rfile.read1(n - len(raw))
+                    if not pezzo:
+                        raise ValueError("short body")
+                    raw += pezzo
                 body = json.loads(raw)
             except (ValueError, TypeError, OSError):
+                self.close_connection = True
                 return self._send(400, b"bad request", "text/plain")
             code, answer = guida.rispondi(body)
             if answer is None:

@@ -246,6 +246,34 @@ def test_http_corpo_troppo_grande_413_senza_leggerlo_e_lunghezza_falsa_400(monke
         srv.shutdown()
 
 
+def test_http_client_lento_un_byte_alla_volta_ha_una_scadenza_totale(monkeypatch):
+    import socket
+    import time
+    import drivenow.server as server_mod
+    monkeypatch.setattr(server_mod, "GUIDA_LETTURA_S", 1.0)
+    sim, runner, srv, base = _server()
+    try:
+        host, port = base.replace("http://", "").split(":")
+        t0 = time.monotonic()
+        with socket.create_connection((host, int(port)), timeout=5) as s:
+            s.sendall(b"POST /api/guida HTTP/1.0\r\nContent-Length: 100\r\n\r\n")
+            data = b""
+            while not data and time.monotonic() - t0 < 4:
+                try:
+                    s.sendall(b" ")                    # un byte ogni 0,4 s: ogni lettura riarma un timeout per byte
+                except OSError:
+                    pass
+                s.settimeout(0.4)
+                try:
+                    data = s.recv(4096)
+                except socket.timeout:
+                    pass
+        assert data.split(b" ", 2)[1] == b"400"
+        assert time.monotonic() - t0 < 2.5             # scadenza totale (1 s), non 100 byte x 0,4 s
+    finally:
+        srv.shutdown()
+
+
 def _nodi(net):
     sig = [n.id for n in net.nodes.values() if n.kind == "signal"]
     other = next(n.id for n in net.nodes.values() if n.kind != "signal")
