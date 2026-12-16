@@ -351,7 +351,7 @@ import sys, time
 from drivenow.network import demo_city
 from drivenow.server import Runner
 from drivenow.simulation import SimConfig, Simulation
-runner = Runner(Simulation(demo_city(), SimConfig(seed=2)), speed=5, ferma_senza_spettatori=True)
+runner = Runner(Simulation(demo_city(), SimConfig(seed=2)), speed=100, ferma_senza_spettatori=True)
 runner.start()
 time.sleep(0.5)  # the loop notices that nobody is watching
 print("pronto", flush=True)
@@ -368,6 +368,7 @@ def _cpu_del_processo(pid):
 
 def test_demo_stands_still_without_viewers():
     # Punto 78.4: nobody watching, nothing to compute: the CPU of the whole demo process stays near zero.
+    # (speed 100: the same demo, not paused, would use about 0.4 s of CPU per second, so the check can fail)
     if not os.path.exists("/proc/self/stat"):
         pytest.skip("la CPU di un altro processo si legge da /proc: solo Linux")
     root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
