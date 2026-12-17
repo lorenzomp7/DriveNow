@@ -1,7 +1,8 @@
 # Demo di DriveNow sulla VM Oracle (Amburgo dal vivo con SUMO), separata da ogni altro progetto: container e indirizzo propri
 # (drivenow.<IP con i trattini>.sslip.io). Il Caddy della VM la raggiunge per nome sulla rete Docker
 # "web" (bootstrap.sh di GateVM; deploy con il cancello di GateVM, progetto «drivenow»).
-# Lo stato (simulazione, flotta) resta in memoria: niente volumi.
+# Lo stato (simulazione, flotta) resta in memoria. Solo l'archivio dei tempi dei semafori (voce 77, SQLite) sta sul volume
+# drivenow-data (/data), che sopravvive agli aggiornamenti del container. Su Render (piano Free, senza disco) non c'e' volume.
 services:
   drivenow:
     build:
@@ -17,6 +18,12 @@ services:
       DRIVENOW_ALLOWED_ORIGINS: https://lorenzomp7.github.io
       # guidatori contemporanei su /api/guida (ultimi 10 s); oltre, 429. Valore provvisorio: il finale e' meta' del livello sano misurato su GitHub Actions (workflow carico-guida.yml), vedi docs/prestazioni.md
       DRIVENOW_GUIDA_MAX: "50"
+      # archivio dei tempi dei semafori (drivenow/signal_store.py, docs/archivio.md): cartella del volume, fuso dei semafori,
+      # e il flusso ufficiale di Amburgo (nessuna chiave, nessun costo) che scrive nello stesso archivio
+      DRIVENOW_DATA_DIR: /data
+      DRIVENOW_TZ: Europe/Berlin
+      DRIVENOW_AMBURGO_LIVE: "1"
+    volumes: ["drivenow-data:/data"]
     # PID 1 è Python, che non gestisce SIGTERM: con init il container si ferma subito
     init: true
     # Python e SUMO: circa 160 MB nell'ora più piena (misurato)
@@ -27,3 +34,5 @@ services:
 networks:
   web:
     external: true
+volumes:
+  drivenow-data: {}

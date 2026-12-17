@@ -15,6 +15,8 @@ COPY data/hamburg/willy-brandt ./data/hamburg/willy-brandt
 # file leggibili dall'utente dell'app qualunque sia il loro modo sulla VM (cancello delle chiavi, repo GateVM)
 RUN chmod -R a+rX /app
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
+# cartella dei dati (archivio dei semafori): un volume nuovo prende proprietario e permessi da qui; senza, nobody non scrive
+RUN mkdir -p /data && chown nobody:nogroup /data
 USER nobody
 EXPOSE 8000
 HEALTHCHECK --interval=60s --timeout=5s --start-period=60s --retries=3 \

@@ -432,16 +432,51 @@ def main(argv=None) -> None:
     runner = Runner(build_world(args), speed=args.speed, restart_every=args.restart_every,
                     factory=factory if args.restart_every > 0 else None, ferma_senza_spettatori=True)
     runner.start()
+    # Archive of the lights' timings (voce 77): only with DRIVENOW_DATA_DIR (the volume of the VM); without it, or when it
+    # cannot be opened, every light stays unknown, as before. One owner process (a lock file).
+    archivio = None
+    fermo_live = threading.Event()
+    data_dir = os.environ.get("DRIVENOW_DATA_DIR", "").strip()
+    if data_dir:
+        from .signal_store import SignalStore
+        archivio = SignalStore.apri(data_dir)
+    guida = Guida(runner.world.net, archivio.tempi if archivio is not None else None, guida_max_da_env())
+    if archivio is not None:
+        from .probe import ProbeLearner
+        from .signal_store import consuma_coda
+        probe, net = ProbeLearner(), runner.world.net
+        archivio.avvia_thread(prima=lambda: consuma_coda(guida, archivio, probe, net))
+        if args.hamburg and os.environ.get("DRIVENOW_AMBURGO_LIVE", "").strip() == "1":
+            _avvia_amburgo(archivio, net, args.hamburg, fermo_live)
     admin_token = os.environ.get("DRIVENOW_ADMIN_TOKEN", "").strip() or None
     allowed = tuple(o.strip().rstrip("/") for o in os.environ.get("DRIVENOW_ALLOWED_ORIGINS", "").split(",") if o.strip())
     server = ThreadingHTTPServer((args.host, args.port),
-                                 make_handler(runner, admin_token=admin_token, allowed_origins=allowed))
+                                 make_handler(runner, admin_token=admin_token, allowed_origins=allowed, guida=guida))
     lock = "  settings: administrator only" if admin_token else ""
     print(f"DriveNow: http://{args.host}:{args.port}  ({runner.world.net.name}){lock}")
     try:
         server.serve_forever()
     except KeyboardInterrupt:
         pass
+    finally:
+        fermo_live.set()
+        if archivio is not None:
+            archivio.chiudi()
+
+
+def _avvia_amburgo(archivio, net, scenario: str, fermo) -> None:
+    """With DRIVENOW_AMBURGO_LIVE=1: Hamburg's official feed writes into the archive (no key, no cost)."""
+    from .hamburg.archivio import ScrittoreAmburgo, avvia_live, mappa_scenario
+    from .hamburg.world import scenario_dir
+    from .matching import Proiezione
+    mappa, cicli, topics = mappa_scenario(net, scenario_dir(scenario))
+    if net.geo:
+        proiezione = Proiezione(net.geo)
+        for semaforo in {s for s, _, _ in mappa.values()}:
+            nodo = net.nodes[semaforo]
+            lon, lat = proiezione.lonlat(nodo.x, nodo.y)
+            archivio.registra_semaforo(semaforo, lat, lon, net.name)
+        avvia_live(ScrittoreAmburgo(archivio, mappa, cicli), topics, fermo)
 
 
 if __name__ == "__main__":

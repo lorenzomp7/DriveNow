@@ -10,6 +10,8 @@
 # DRIVENOW_ADMIN_TOKEN: non si scrive su Render. Alla creazione Render ne genera uno a caso (generateValue), così velocità,
 # auto e traffico li cambia solo l'amministratore fin dal primo avvio; poi il workflow «Chiavi su Render»
 # (chiavi-render.yml) lo sostituisce con quello del secret di GitHub, lo stesso della VM.
+# Nessun DRIVENOW_DATA_DIR: il piano Free non ha disco, quindi niente archivio dei tempi dei semafori (voce 77): ogni
+# semaforo resta «non conosciuto». L'archivio c'e' solo sulla VM (volume drivenow-data).
 # Campi: https://render.com/docs/blueprint-spec
 services:
   - type: web

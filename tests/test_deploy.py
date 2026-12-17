@@ -191,3 +191,22 @@ def test_compose_tetto_dei_guidatori_e_cpu():
     assert comment.lstrip().startswith("#") and "spettator" in comment
     # il Dockerfile non cambia: guida.py sta in drivenow/, gia' copiata per intero
     assert "COPY drivenow ./drivenow" in DOCKERFILE
+
+
+def test_volume_dei_dati_per_l_archivio_dei_semafori():
+    # voce 77: l'archivio sta su un volume della VM; senza volume (Render Free) non c'e' archivio
+    assert re.search(r"^\s+volumes: \[\"?drivenow-data:/data\"?\]$", COMPOSE, re.M) or \
+        re.search(r"^\s+- drivenow-data:/data$", COMPOSE, re.M)
+    assert re.search(r"^volumes:\n\s+drivenow-data: \{\}$", COMPOSE, re.M)
+    assert re.search(r"^\s+DRIVENOW_DATA_DIR: /data$", COMPOSE, re.M)
+    assert re.search(r"^\s+DRIVENOW_TZ: Europe/Berlin$", COMPOSE, re.M)
+    assert re.search(r"^\s+DRIVENOW_AMBURGO_LIVE: \"1\"$", COMPOSE, re.M)
+    assert "niente volumi" not in COMPOSE
+    # la cartella esiste e appartiene a nobody prima di USER: un volume nuovo ne prende proprieta' e permessi
+    righe = DOCKERFILE.splitlines()
+    i = next(n for n, r in enumerate(righe) if re.match(r"^RUN mkdir -p /data && chown nobody:nogroup /data$", r))
+    assert i < next(n for n, r in enumerate(righe) if r.startswith("USER nobody"))
+    # Render non ha disco: nessun archivio
+    assert "DRIVENOW_DATA_DIR" not in (ROOT / "render.yaml").read_text(encoding="utf-8").replace("# ", "#").split("envVars:")[1]
+    # il codice dell'archivio e' in drivenow/, copiata per intero
+    assert (ROOT / "drivenow" / "signal_store.py").is_file() and "COPY drivenow ./drivenow" in DOCKERFILE
