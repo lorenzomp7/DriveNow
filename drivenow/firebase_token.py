@@ -163,4 +163,9 @@ class VerificaFirebase:
                 or corpo.get("iss") != "https://securetoken.google.com/" + self.progetto
                 or not isinstance(sub, str) or not 0 < len(sub) <= SUB_MAX):
             raise TokenNonValido()
+        # a token obtained after a sign-in: the anonymous sign-in (anyone, no credential) is not one
+        accesso = corpo.get("firebase")
+        provider = accesso.get("sign_in_provider") if isinstance(accesso, dict) else None
+        if not isinstance(provider, str) or not provider or provider == "anonymous":
+            raise TokenNonValido()
         return sub

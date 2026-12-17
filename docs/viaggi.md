@@ -54,7 +54,8 @@ Controlli (`firebase_token.py`): `alg` = RS256; `kid` tra le chiavi di Google; f
 con `pow(firma, e, n)` e confronto a tempo costante dell'**intera** codifica attesa (`00 01 FF..FF 00` + DigestInfo + hash,
 lunga quanto il modulo; la firma deve essere lunga quanto il modulo, modulo almeno 1024 bit); poi `iss` =
 `https://securetoken.google.com/<progetto>`, `aud` = `<progetto>`, `exp` nel futuro, `iat` e `auth_time` al più 60 s avanti,
-`sub` non vuoto e di al più 128 caratteri. Token oltre 4096 byte rifiutati.
+`sub` non vuoto e di al più 128 caratteri, e il claim `firebase.sign_in_provider` presente e diverso da `anonymous` (un token
+senza il claim, o ottenuto con l'accesso anonimo, dà 401). Token oltre 4096 byte rifiutati.
 
 Chiavi pubbliche: JWK Set di Google per i token Firebase,
 `https://www.googleapis.com/service_accounts/v1/jwk/securetoken@system.gserviceaccount.com`, scaricato con `urllib` (timeout
@@ -119,7 +120,12 @@ valori in memoria, aggiornati dal thread ogni minuto (lo spazio è la somma dei 
   un account falso costa poco se l'accesso è anonimo o aperto. Nessuna difesa oltre ai tetti.
 - **Firebase**: un token rubato vale circa un'ora; il progetto Firebase (separato da FreeWay) lo crea Lorenzo, e questa
   sessione non ha provato nessun token vero: la verifica è provata solo con chiavi finte. Il server non controlla se il
-  progetto accetta registrazioni anonime.
+  progetto accetta registrazioni anonime: nel **nuovo progetto Firebase l'accesso anonimo va tenuto spento** (il server rifiuta
+  comunque i token anonimi, ma restano valide le registrazioni aperte, ad esempio con email e password, se le si attiva).
+- **Limite al minuto per `sub`, nessun limite per IP**: chi crea molti account (o ne ha molti) ha 6 lotti al minuto per ciascuno.
+  Rischio dichiarato, senza difesa oltre ai tetti. La tabella del limite tiene al più `CHIAVI_MAX` = 10000 utenti attivi
+  nell'ultimo minuto: oltre il tetto un utente nuovo riceve 429 (attesa 60 s) finché qualcuno esce dalla finestra; chi è già
+  nella tabella non è toccato. Oltre quel tetto un attacco con molti account può quindi tenere fuori anche gli utenti veri.
 - **Verifica RSA scritta a mano**: confronto esatto dell'intera codifica, provato con firme alterate e riempimenti sbagliati,
   ma non è una libreria collaudata; chiavi pubbliche solo da Google via HTTPS (certificati di sistema del container).
 - **Chiavi di Google non scaricabili** (rete del container, Google fermo): 503 e nessun lotto; il telefono tiene i dati fino

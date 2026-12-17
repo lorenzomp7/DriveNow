@@ -127,3 +127,12 @@ def test_scaricamento_fallito_con_cache_vuota_non_disponibile():
 def test_senza_progetto_non_si_crea():
     with pytest.raises(ValueError):
         VerificaFirebase("", scarica=lambda: (b"", 1))
+
+
+def test_accesso_anonimo_o_claim_firebase_mancante_rifiutati():
+    v, _, _ = verificatore()
+    for firebase in ({"sign_in_provider": "anonymous"}, {"sign_in_provider": "anonymous", "identities": {}}, "anonymous",
+                     {}, {"sign_in_provider": ""}, {"sign_in_provider": 5}, None):
+        with pytest.raises(TokenNonValido):
+            v.verifica(J.token(ORA, firebase=firebase))
+    assert v.verifica(J.token(ORA, firebase={"sign_in_provider": "password"}))

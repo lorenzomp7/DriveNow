@@ -76,7 +76,8 @@ def token(ora: float, progetto: str = PROGETTO, kid: str = "k1", alg: str = "RS2
     """ID token Firebase finto firmato con la chiave giocattolo; ``payload`` sovrascrive i campi (None = campo assente)."""
     corpo = {"iss": "https://securetoken.google.com/" + progetto, "aud": progetto, "auth_time": int(ora) - 100,
              "iat": int(ora) - 100, "exp": int(ora) + 3500, "sub": sub, "user_id": sub,
-             "email": "persona.finta@esempio.invalid"}
+             "email": "persona.finta@esempio.invalid",
+             "firebase": {"sign_in_provider": "google.com", "identities": {}}}
     corpo.update(payload)
     corpo = {k: v for k, v in corpo.items() if v is not None}
     testa = {"alg": alg, "kid": kid, "typ": "JWT"}
