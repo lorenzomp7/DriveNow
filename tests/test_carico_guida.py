@@ -68,14 +68,18 @@ def test_piu_livelli_una_riga_per_livello_e_guida_max_suggerito():
 
 
 def test_stesso_seme_numeri_entro_10_percento():
-    a, _ = _righe(_gira("--guidatori", "5", "--durata", "3", "--seme", "11"))
-    b, _ = _righe(_gira("--guidatori", "5", "--durata", "3", "--seme", "11"))
+    """Conteggi identici (gli istanti di invio li decide il seme); p50 e p95 entro il 10 %, con una tolleranza minima
+    assoluta perche' sotto il millisecondo i tempi oscillano piu' del 10 %: 0,5 ms per il p50, 2 ms per il p95 (il p95 di
+    poche decine di richieste e' quasi il massimo e basta un altro processo sulla macchina, come il resto della suite,
+    per spostarlo di un paio di millisecondi)."""
+    a, _ = _righe(_gira("--guidatori", "8", "--durata", "4", "--seme", "11"))
+    b, _ = _righe(_gira("--guidatori", "8", "--durata", "4", "--seme", "11"))
     for k in ("richieste", "ok", "r429", "r4xx", "r5xx", "timeout"):
         assert a[0][k] == b[0][k], k
-    for k in ("p50_ms", "p95_ms"):
+    for k, minimo in (("p50_ms", 0.5), ("p95_ms", 2.0)):
         x, y = float(a[0][k]), float(b[0][k])
-        assert abs(x - y) <= max(0.1 * max(x, y), 0.5), (k, x, y)   # sotto il millisecondo vale la soglia di 0,5 ms
-    c, _ = _righe(_gira("--guidatori", "5", "--durata", "3", "--seme", "12"))
+        assert abs(x - y) <= max(0.1 * max(x, y), minimo), (k, x, y)
+    c, _ = _righe(_gira("--guidatori", "8", "--durata", "4", "--seme", "12"))
     assert c[0]["seme"] == "12"
 
 
