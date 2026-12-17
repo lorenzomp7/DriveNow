@@ -104,9 +104,8 @@ class Guida:
         if not isinstance(p, str) or not 0 < len(p) <= 64 or not isinstance(edge, str):
             return 400, None
         e = self.net.edges.get(edge)
-        if e is None or pos is None or v is None or not 0 <= v < 70:
+        if e is None or pos is None or v is None or not 0 <= v < 70 or not 0.0 <= pos <= e.length:
             return 400, None
-        pos = min(max(pos, 0.0), e.length)
         passaggi = body.get("passaggi", [])
         if not isinstance(passaggi, list) or len(passaggi) > PASSAGGI_MAX:
             return 400, None

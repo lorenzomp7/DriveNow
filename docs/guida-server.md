@@ -11,7 +11,7 @@ Risposta: `consiglio` (`kind`, `target` in km/h), `fascia` (`low`, `high` in km/
 
 | Caso | Risposta |
 |---|---|
-| strada sconosciuta, numeri mancanti o non finiti, `Content-Length` assente o falso, JSON non valido | 400 |
+| strada sconosciuta, `pos` fuori dalla strada (meno di 0 o oltre la sua lunghezza; 0 e la lunghezza sono ammessi), numeri mancanti o non finiti, `Content-Length` assente o falso, JSON non valido | 400 |
 | corpo non arrivato per intero entro 2 s dall'inizio della lettura (`GUIDA_LETTURA_S`, scadenza totale: un client lento che manda un byte alla volta è tagliato) | 400 |
 | corpo oltre 1024 byte (rifiutato senza leggerlo) | 413 |
 | due richieste dello stesso pseudonimo a meno di 0,8 s l'una dall'altra (un telefono che invia ogni secondo, anche con jitter, passa); guidatori attivi (ultimi 10 s) già `DRIVENOW_GUIDA_MAX` (default 50) | 429 |

@@ -88,10 +88,9 @@ def test_valori_ostili_sono_400_o_ignorati_mai_un_errore_del_server():
     code, _ = g.rispondi(_body(net, p="é" * 64, passaggi=[{"nodo": ["x"], "t": 1}, {"nodo": {"a": 1}, "t": "x"},
                                                           5, None, {"nodo": "n", "t": float("nan")}]))
     assert code == 200 and list(g.coda) == []
-    # una posizione enorme ma finita viene portata alla lunghezza della strada
-    e = _edge(net)
-    code, r = g.rispondi(_body(net, p="b", pos=1e300))
-    assert code == 200 and r["semaforo"]["distanza"] == 0.0
+    # una posizione enorme ma finita e' fuori dalla strada: 400 (voce 79)
+    code, _ = g.rispondi(_body(net, p="b", pos=1e300))
+    assert code == 400
 
 
 def test_http_corpi_ostili_rispondono_400_e_il_server_resta_vivo():

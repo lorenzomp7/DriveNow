@@ -443,3 +443,14 @@ def test_passaggi_in_coda_solo_dopo_il_consiglio():
     with pytest.raises(RuntimeError):
         g.rispondi(_body(net, passaggi=[{"nodo": nodo, "t": 990.0}]))
     assert len(g.coda) == 0
+
+
+def test_pos_fuori_dalla_strada_400_bordi_ammessi():
+    net = demo_city()
+    g = Guida(net, None, 50, now=lambda: 1000.0)
+    L = _edge(net).length
+    for i, pos in enumerate((-0.001, L + 0.001, 1e300, -1e300)):
+        assert g.rispondi(_body(net, p=f"x{i}", pos=pos))[0] == 400, pos
+    assert g.attivi == {}                          # un 400 non registra il guidatore
+    assert g.rispondi(_body(net, p="z0", pos=0.0))[0] == 200
+    assert g.rispondi(_body(net, p="z1", pos=L))[0] == 200
