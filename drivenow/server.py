@@ -510,7 +510,7 @@ def main(argv=None) -> None:
         from .trip_store import ProbeBloccato
         # one learner for the two threads that feed it (the passages of /api/guida and the trips), with a lock of its own
         probe, net = ProbeBloccato(ProbeLearner()), runner.world.net
-        archivio.avvia_thread(prima=lambda: consuma_coda(guida, archivio, probe, net))
+        archivio.avvia_thread(prima=lambda: consuma_coda(guida, probe))
         viaggi, elaboratore = _apri_viaggi(data_dir, archivio, net, probe)
         if args.hamburg and os.environ.get("DRIVENOW_AMBURGO_LIVE", "").strip() == "1":
             _avvia_amburgo(archivio, net, args.hamburg, fermo_live)

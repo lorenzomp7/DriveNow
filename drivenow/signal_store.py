@@ -58,7 +58,7 @@ TIPI = ("feriale", "sabato", "festivo")
 CICLO_MIN, CICLO_MAX = 30, 150
 CICLI_MIN_DEFAULT = 10
 ETA_MAX_GIORNI_DEFAULT = 30
-CAMPIONI_MIN_SECONDO = 1
+CAMPIONI_MIN_SECONDO_DEFAULT = 3    # observations of a second below which it is not a datum (both colours also needed, see finestre)
 P_SICURO, P_PROBABILE, INCERTO = 0.95, 0.5, (0.3, 0.7)    # as CyclePredictor.classed_windows
 ORIZZONTE = 120.0
 BACKUP_COPIE = 7
@@ -153,6 +153,7 @@ class SignalStore:
         self.conn, self._lock_fh, self.cartella = conn, lock_fh, cartella
         self.tz, self._festivi = tz, festivi
         self.cicli_min, self.eta_max_giorni = cicli_min, eta_max_giorni
+        self.campioni_min = CAMPIONI_MIN_SECONDO_DEFAULT
         self.now = now
         self._mem = threading.RLock()       # the copy in memory
         self._db = threading.Lock()         # the only connection
@@ -206,6 +207,7 @@ class SignalStore:
         store = cls(conn, lock_fh, cartella, tz, _festivi_da_env(environ.get("DRIVENOW_FESTIVI", "")),
                     _intero_da_env(environ, "DRIVENOW_SEMAFORI_CICLI_MIN", CICLI_MIN_DEFAULT),
                     _intero_da_env(environ, "DRIVENOW_SEMAFORI_ETA_MAX_GIORNI", ETA_MAX_GIORNI_DEFAULT), now)
+        store.campioni_min = _intero_da_env(environ, "DRIVENOW_SEMAFORI_CAMPIONI_MIN", CAMPIONI_MIN_SECONDO_DEFAULT)
         store._carica()
         return store
 
@@ -362,12 +364,16 @@ class SignalStore:
             ciclo = u["ciclo"]
             p = [0.0] * ciclo                    # a second without data is never green
             dati = False
+            tot_verdi = tot_rossi = 0
             for secondo, (verdi, rossi, _, g) in self._righe.get(k5 + (ciclo,), {}).items():
                 n = verdi + rossi
-                if giorno - g <= self.eta_max_giorni and n >= CAMPIONI_MIN_SECONDO:
+                if giorno - g <= self.eta_max_giorni and n >= self.campioni_min:
                     p[secondo] = verdi / n
                     dati = True
-        if not dati:
+                    tot_verdi += verdi
+                    tot_rossi += rossi
+        # only greens (or only reds) on a key cannot tell where the green ends: p would be 1.0 (or 0.0) by construction
+        if not dati or tot_verdi == 0 or tot_rossi == 0:
             return None
         s0 = int(sod) % ciclo
         lo, hi = INCERTO
@@ -515,31 +521,13 @@ class SignalStore:
             pass
 
 
-def consuma_coda(guida, store: Optional[SignalStore], probe, net) -> int:
+def consuma_coda(guida, probe) -> int:
     """Empty the queue of /api/guida (called by the ``archivio`` thread): every passage of a light feeds the learner of the
-    cars and, when the cycle of that approach is known, the archive as green seconds. Returns the entries consumed.
-
-    The cycle comes from the learner's confirmed timing or from the archive (same key); the phone's passages are only
-    greens, so without a cycle they stay with the learner alone."""
+    cars and nothing else. The archive of the lights receives only Hamburg and the authenticated trips: /api/guida is open to
+    everybody and its passages are greens only, so they could make any second «certain». Returns the entries consumed."""
     with guida.lock:
         voci = sorted(guida.coda, key=lambda v: v["secondo"])
         guida.coda.clear()
-    proiezione = None
-    if store is not None and getattr(net, "geo", None):
-        from .matching import Proiezione
-        proiezione = Proiezione(net.geo)
     for v in voci:
-        t, acc, sem = float(v["secondo"]), v["accesso"], v["semaforo"]
-        probe.attraversamento(acc, t)
-        if store is None:
-            continue
-        tm = probe.timing(acc, t)
-        ciclo = int(round(tm.cycle)) if tm is not None else store.ciclo_noto(sem, acc, "", t)
-        if ciclo is None or proiezione is None:
-            continue
-        if not store.semaforo_noto(sem):
-            nodo = net.nodes[sem]
-            lon, lat = proiezione.lonlat(nodo.x, nodo.y)
-            store.registra_semaforo(sem, lat, lon, getattr(net, "name", "") or "")
-        store.aggiungi(sem, acc, "", t, ciclo, "auto", verdi=int(v["conteggio"]))
+        probe.attraversamento(v["accesso"], float(v["secondo"]))
     return len(voci)

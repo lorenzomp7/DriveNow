@@ -85,7 +85,7 @@ class Guida:
         # pseudonym -> time of its last accepted request: the active drivers. Never the position, edge or
         # speed. Never more than ``guida_max`` entries; the expired ones (older than TTL) are dropped at every
         # access (request, status) and no cleaning thread exists. Not the fleet's database.
-        # Towards the archive of the lights (voce 77): only counts per light, approach and second,
+        # Towards the learner of the cars (not the archive of the lights): only counts per light, approach and second,
         # {"semaforo", "accesso", "secondo", "conteggio"}; no pseudonym or position. Born empty, never above
         # ``guida_max``: beyond that the oldest aggregates are lost (deque ``maxlen``). The ``archivio`` thread empties it
         # every 10 s (``signal_store.consuma_coda``).

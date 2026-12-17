@@ -82,6 +82,7 @@ Soglie, lette all'avvio (valori non validi → default):
 |---|---|
 | `DRIVENOW_SEMAFORI_CICLI_MIN` | 10 cicli |
 | `DRIVENOW_SEMAFORI_ETA_MAX_GIORNI` | 30 giorni |
+| `DRIVENOW_SEMAFORI_CAMPIONI_MIN` | 3 osservazioni per secondo |
 
 Con 30 giorni la fascia «festivo» resta spesso «non conosciuta» (pochi festivi al mese): è voluto, meglio nessun consiglio
 di uno falso.
@@ -95,8 +96,13 @@ rovinato, **non** dalla perdita della VM o del volume.
 ## Rischi rimasti
 
 - La copia di sicurezza è sullo stesso volume: se si perde la VM si perde anche lei.
-- `/api/guida` è aperta a tutti: chi manda passaggi inventati può gonfiare i `verdi` di un secondo (tetto di 10 passaggi per
-  richiesta, e i `rossi` abbassano `p`). Il rimedio vero sono i dati autenticati dei viaggi (voce 85, `docs/viaggi.md`).
+- `/api/guida` è aperta a tutti: per questo i suoi passaggi **non** entrano nell'archivio dei semafori, ma solo nel
+  `ProbeLearner` (la coda resta, la svuota `consuma_coda`). Prima arrivavano come soli `verdi` sulla chiave
+  (semaforo, accesso, verso `""`), su cui nessuno scriveva `rossi`: `p` valeva 1,0 e un secondo rosso poteva diventare «certo».
+  La 77 punto 3 dice Amburgo → archivio, la 85 dice viaggi → archivio: nessuna delle due dice passaggi della guida → archivio;
+  è un cambiamento dichiarato. Difesa in più in `finestre`: un secondo è «certo» solo se la chiave ha osservazioni di entrambi
+  i colori e il secondo ha almeno 3 osservazioni (`DRIVENOW_SEMAFORI_CAMPIONI_MIN`); con soli verdi (o soli rossi) la
+  previsione è «non conosciuta». I dati autenticati dei viaggi sono in `docs/viaggi.md`.
 - Privacy: l'ora al secondo di un passaggio con la sua strada d'arrivo è più precisa del minuto di prima; resta senza
   pseudonimo, in coda al più 10 s e nel database solo come conteggio per secondo del ciclo, senza data.
 - Il ritardo di rete (al più 1,5 s) sposta il secondo del ciclo dei passaggi dei telefoni.

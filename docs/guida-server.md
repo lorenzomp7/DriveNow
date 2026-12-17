@@ -46,7 +46,7 @@ La coda verso l'archivio dei semafori tiene solo aggregati `{semaforo, accesso, 
 `semaforo.accesso` e il telefono la rimanda con il passaggio), `secondo` è il secondo sull'orologio del server. Sono scartati i
 nodi che non sono semafori, i passaggi senza `accesso` e quelli con un `accesso` che non porta a quel nodo. Oltre `GUIDA_MAX`
 aggregati la coda perde i più vecchi (`deque` con `maxlen`). Con `DRIVENOW_DATA_DIR` il thread `archivio` la svuota ogni 10 s
-(`signal_store.consuma_coda`) e la porta nell'archivio dei tempi ([archivio.md](archivio.md)); senza archivio la coda si
+(`signal_store.consuma_coda`) e la porta al solo `ProbeLearner`, non all'archivio dei tempi ([archivio.md](archivio.md)); senza archivio la coda si
 svuota solo con il riavvio.
 
 `GET /api/status`: `{"guidatori", "celle" (0: le celle non ci sono ancora), "risposta_ms": {"p50", "p95", "n"}}`;

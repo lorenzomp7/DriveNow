@@ -304,18 +304,18 @@ def test_coda_guida_consumata(tmp_path):
     store = apri(tmp_path)
     probe = ProbeLearner()
     # senza un ciclo noto per quell'accesso il passaggio resta solo al ProbeLearner (nessuna riga in archivio)
-    assert consuma_coda(g, store, probe, net) == 1
+    assert consuma_coda(g, probe) == 1
     assert len(g.coda) == 0 and probe.green[e.id] == [t[0] - 20]
     assert not store._righe
-    # con un ciclo noto (da Amburgo) i verdi entrano per il secondo del ciclo
+    # anche con un ciclo noto (da Amburgo) i passaggi della guida vanno solo al ProbeLearner, mai all'archivio
     assert store.registra_semaforo(nodo, 53.5, 10.0, "w")
     store.aggiungi(nodo, e.id, "uscita", t[0] - 3000, 60, "amburgo", rossi=1)
     t[0] += 2
     assert g.rispondi({**corpo, "p": "pseudonimo-segreto-2", "passaggi": [{"nodo": nodo, "accesso": e.id, "t": t[0] - 20}]})[0] == 200
-    assert consuma_coda(g, store, probe, net) == 1
+    assert consuma_coda(g, probe) == 1
     fascia, tipo, _, sod = store.classifica(t[0] - 20)
-    riga = store._righe[(nodo, e.id, "", fascia, tipo, 60)][int(sod) % 60]
-    assert riga[0] == 1
+    assert (nodo, e.id, "", fascia, tipo, 60) not in store._righe
+    assert probe.green[e.id] == [t[0] - 22, t[0] - 20] or sorted(probe.green[e.id]) == [t[0] - 22, t[0] - 20]
     store.scrivi()
     # nessun pseudonimo nell'archivio (file .db e -wal), ne' prima ne' dopo la chiusura
     for _ in range(2):
@@ -435,3 +435,32 @@ def test_mappa_scenario_e_thread_live_con_feed_finto():
     thread.join(timeout=10)
     assert visti == [(77, datetime.datetime(2026, 3, 3, 6, tzinfo=datetime.timezone.utc).timestamp(), 3.0)]
     assert len(aperture) == 2 and aperture[0] == topics
+
+
+def test_solo_verdi_non_danno_mai_un_secondo_sicuro(tmp_path):
+    """Un attaccante (o dei telefoni onesti) scrive solo verdi: senza rossi p=1.0 sarebbe «certain». Nessuna finestra."""
+    store = nuovo(tmp_path)
+    for n in range(store.cicli_min + 5):
+        t0 = MARTEDI + 60 * n
+        for s in range(60):
+            store.aggiungi(SEM, ACC, "", t0 + s, 60, "auto", verdi=5)
+    assert store.finestre(ACC, "", MARTEDI + 60 * 20) is None
+    store.chiudi()
+
+
+def test_dieci_passaggi_sparsi_non_producono_finestre(tmp_path):
+    store = nuovo(tmp_path)
+    for n in range(10):
+        store.aggiungi(SEM, ACC, "", MARTEDI + 60 * n + 7 * n, 60, "auto", verdi=1)
+    assert store.finestre(ACC, "", MARTEDI + 700) is None
+    store.chiudi()
+
+
+def test_un_secondo_con_meno_di_tre_campioni_non_e_sicuro(tmp_path):
+    store = nuovo(tmp_path)
+    ciclo_di_60(store, store.cicli_min + 2)
+    r = store.finestre(ACC, "", MARTEDI + 60 * (store.cicli_min + 2))
+    assert r is not None and r[0]
+    store.campioni_min = 10 ** 6
+    assert store.finestre(ACC, "", MARTEDI + 60 * (store.cicli_min + 2)) is None
+    store.chiudi()
