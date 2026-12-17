@@ -398,7 +398,7 @@ def test_http_api_status():
         _post(base, _body(sim.net))
         s = json.load(urllib.request.urlopen(base + "/api/status"))
         assert s["guidatori"] == 1 and s["celle"] == 0 and s["risposta_ms"]["n"] == 1
-        assert set(s) == {"guidatori", "celle", "risposta_ms"}
+        assert set(s) == {"guidatori", "celle", "risposta_ms", "viaggi"} and s["viaggi"] is None   # viaggi: archivio spento
     finally:
         srv.shutdown()
 

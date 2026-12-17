@@ -22,10 +22,13 @@ Endpoints:
                       header X-Admin-Token equal to it change them, the others get 401
 The page can also be served from another site (GitHub Pages): DRIVENOW_ALLOWED_ORIGINS lists the
 origins, comma separated, allowed to read the API and the stream and to send the settings (CORS).
-  GET  /api/status    {"guidatori": active drivers, "celle": 0, "risposta_ms": {"p50", "p95", "n"}}
+  GET  /api/status    {"guidatori": active drivers, "celle": 0, "risposta_ms": {"p50", "p95", "n"},
+                       "viaggi": {"lotti_ricevuti", "lotti_in_coda", "punti_in_archivio", "spazio_mb"} or null}
   POST /api/guida     {"p": "pseudonym", "edge": "...", "pos": 12.5, "v": 8.3} or, from a phone,
                       {"p", "lat", "lon", "v", "dir", "prec", "stato"?}: advice for a real driver
                       (guida.py, matching.py), answered at once; the position is not kept in the fleet
+  POST /api/viaggi    a gzip batch of points of a piece of a trip, only with a Firebase ID token obtained after sign-in
+                      (header Authorization: Bearer; checked and never kept): trip_store.py, docs/viaggi.md
   POST /api/report    {"car": "pseudonym", "edge": "...", "pos": 12.5, "v": 8.3}: a phone's
                       position into the fleet database (fleet.py); GET /api/fleet counts it
 """
@@ -47,6 +50,7 @@ from .fleet import FleetDB
 from .guida import Guida, guida_max_da_env
 from .network import demo_city, load_sumo_net
 from .simulation import SimConfig, Simulation, static_network
+from .trip_store import LETTURA_S, LOTTO_MAX_BYTE, LottoTroppoGrande, Ricezione, decomprimi
 
 GUIDA_BODY_MAX = 1024     # bytes of a /api/guida request
 GUIDA_LETTURA_S = 2.0     # s to read the whole body that Content-Length announces (total, not per read)
@@ -190,9 +194,11 @@ class Runner:
                 w.cfg.demand = min(max(float(settings["demand"]), 0.0), 900.0)
 
 
-def make_handler(runner: Runner, admin_token: Optional[str] = None, allowed_origins=(), guida: Optional[Guida] = None):
+def make_handler(runner: Runner, admin_token: Optional[str] = None, allowed_origins=(), guida: Optional[Guida] = None,
+                 viaggi: Optional[Ricezione] = None):
     """``admin_token``: if set, only requests carrying it in X-Admin-Token change the settings.
-    ``allowed_origins``: other sites (e.g. https://lorenzomp7.github.io) whose pages may use the API."""
+    ``allowed_origins``: other sites (e.g. https://lorenzomp7.github.io) whose pages may use the API.
+    ``viaggi``: the reception of the phones' trips (voce 85); without it ``/api/viaggi`` answers 503."""
     origins = tuple(allowed_origins)
     # advice for real drivers (guida.py): its own advisor and lock, never the demo's
     guida = guida or Guida(runner.world.net, None, guida_max_da_env())
@@ -215,11 +221,13 @@ def make_handler(runner: Runner, admin_token: Optional[str] = None, allowed_orig
             if origin and origin in origins:
                 self.send_header("Access-Control-Allow-Origin", origin)
 
-        def _send(self, code: int, body: bytes, ctype: str) -> None:
+        def _send(self, code: int, body: bytes, ctype: str, extra=None) -> None:
             self.send_response(code)
             self.send_header("Content-Type", ctype)
             self.send_header("Content-Length", str(len(body)))
             self.send_header("Cache-Control", "no-store")
+            for k, v in (extra or {}).items():
+                self.send_header(k, v)
             self._cors()
             self.end_headers()
             self.wfile.write(body)
@@ -230,7 +238,7 @@ def make_handler(runner: Runner, admin_token: Optional[str] = None, allowed_orig
             self._cors()
             if self.headers.get("Origin") in origins:
                 self.send_header("Access-Control-Allow-Methods", "GET, POST")
-                self.send_header("Access-Control-Allow-Headers", "Content-Type, X-Admin-Token")
+                self.send_header("Access-Control-Allow-Headers", "Content-Type, X-Admin-Token, Authorization")
                 self.send_header("Access-Control-Max-Age", "600")
             self.send_header("Content-Length", "0")
             self.end_headers()
@@ -245,7 +253,9 @@ def make_handler(runner: Runner, admin_token: Optional[str] = None, allowed_orig
                 return self._send(200, json.dumps({"locked": admin_token is not None}).encode(),
                                   "application/json")
             if path == "/api/status":
-                return self._send(200, json.dumps(guida.stato()).encode(), "application/json")
+                stato = dict(guida.stato())
+                stato["viaggi"] = viaggi.stato() if viaggi is not None else None      # numbers in memory, no database read
+                return self._send(200, json.dumps(stato).encode(), "application/json")
             if path == "/api/fleet":
                 with runner.fleet_lock:
                     occ = runner.fleet.occupancy(time.time())
@@ -268,6 +278,8 @@ def make_handler(runner: Runner, admin_token: Optional[str] = None, allowed_orig
                 return self._report()
             if self.path == "/api/guida":
                 return self._guida()
+            if self.path == "/api/viaggi":
+                return self._viaggi()
             if self.path != "/api/settings":
                 return self._send(404, b"not found", "text/plain")
             if admin_token is not None:
@@ -333,6 +345,57 @@ def make_handler(runner: Runner, admin_token: Optional[str] = None, allowed_orig
             except ValueError:               # a non-finite number must never go out as invalid JSON
                 return self._send(500, b"internal error", "text/plain")
             self._send(code, data, "application/json")
+
+        def _viaggi(self) -> None:
+            """A batch of a trip (voce 85). The cheapest checks come first and the body is read only when it is needed. The
+            token is checked and dropped: it is never stored, logged or kept in a variable beyond this call."""
+            self.close_connection = True              # a body that was not read must not be taken for the next request
+            if viaggi is None or not viaggi.configurato():
+                return self._send(503, b"non configurato", "text/plain")
+            try:
+                n = int(self.headers.get("Content-Length", ""))
+            except ValueError:
+                n = -1
+            if n <= 0:
+                return self._send(400, b"bad request", "text/plain")
+            if n > LOTTO_MAX_BYTE:
+                return self._send(413, b"body too large", "text/plain")
+            auth = self.headers.get("Authorization", "")
+            if not auth.startswith("Bearer ") or len(auth) <= 7:
+                return self._send(401, b"unauthorized", "text/plain", {"WWW-Authenticate": "Bearer"})
+            codice, sub = viaggi.autorizza(auth[7:].strip())
+            if codice == 401:
+                return self._send(401, b"unauthorized", "text/plain", {"WWW-Authenticate": "Bearer"})
+            if codice != 200:
+                return self._send(503, b"keys not available", "text/plain", {"Retry-After": "60"})
+            attesa = viaggi.limite.consenti(sub)
+            del sub
+            if attesa is not None:
+                return self._send(429, b"too many requests", "text/plain", {"Retry-After": str(attesa)})
+            if self.headers.get("Content-Encoding", "").strip().lower() != "gzip":
+                return self._send(400, b"bad request", "text/plain")
+            try:
+                fine = time.monotonic() + LETTURA_S         # one deadline for the whole body
+                raw = b""
+                while len(raw) < n:
+                    resto = fine - time.monotonic()
+                    if resto <= 0:
+                        raise ValueError("body too slow")
+                    self.connection.settimeout(resto)
+                    pezzo = self.rfile.read1(n - len(raw))
+                    if not pezzo:
+                        raise ValueError("short body")
+                    raw += pezzo
+                corpo = json.loads(decomprimi(raw))
+            except LottoTroppoGrande:
+                return self._send(413, b"body too large", "text/plain")
+            except (ValueError, TypeError, OSError):
+                return self._send(400, b"bad request", "text/plain")
+            code, risposta = viaggi.ricevi(corpo)
+            if risposta is None:
+                extra = {"Retry-After": "60"} if code == 503 else None
+                return self._send(code, b"bad request" if code == 400 else b"try later", "text/plain", extra)
+            self._send(code, json.dumps(risposta).encode(), "application/json")
 
         def _stream(self) -> None:
             self.send_response(200)
@@ -434,7 +497,7 @@ def main(argv=None) -> None:
     runner.start()
     # Archive of the lights' timings (voce 77): only with DRIVENOW_DATA_DIR (the volume of the VM); without it, or when it
     # cannot be opened, every light stays unknown, as before. One owner process (a lock file).
-    archivio = None
+    archivio = viaggi = elaboratore = None
     fermo_live = threading.Event()
     data_dir = os.environ.get("DRIVENOW_DATA_DIR", "").strip()
     if data_dir:
@@ -444,14 +507,18 @@ def main(argv=None) -> None:
     if archivio is not None:
         from .probe import ProbeLearner
         from .signal_store import consuma_coda
-        probe, net = ProbeLearner(), runner.world.net
+        from .trip_store import ProbeBloccato
+        # one learner for the two threads that feed it (the passages of /api/guida and the trips), with a lock of its own
+        probe, net = ProbeBloccato(ProbeLearner()), runner.world.net
         archivio.avvia_thread(prima=lambda: consuma_coda(guida, archivio, probe, net))
+        viaggi, elaboratore = _apri_viaggi(data_dir, archivio, net, probe)
         if args.hamburg and os.environ.get("DRIVENOW_AMBURGO_LIVE", "").strip() == "1":
             _avvia_amburgo(archivio, net, args.hamburg, fermo_live)
     admin_token = os.environ.get("DRIVENOW_ADMIN_TOKEN", "").strip() or None
     allowed = tuple(o.strip().rstrip("/") for o in os.environ.get("DRIVENOW_ALLOWED_ORIGINS", "").split(",") if o.strip())
     server = ThreadingHTTPServer((args.host, args.port),
-                                 make_handler(runner, admin_token=admin_token, allowed_origins=allowed, guida=guida))
+                                 make_handler(runner, admin_token=admin_token, allowed_origins=allowed, guida=guida,
+                                              viaggi=viaggi))
     lock = "  settings: administrator only" if admin_token else ""
     print(f"DriveNow: http://{args.host}:{args.port}  ({runner.world.net.name}){lock}")
     try:
@@ -460,8 +527,28 @@ def main(argv=None) -> None:
         pass
     finally:
         fermo_live.set()
+        if elaboratore is not None:
+            elaboratore.ferma()
+            elaboratore.archivio.chiudi()
         if archivio is not None:
             archivio.chiudi()
+
+
+def _apri_viaggi(data_dir: str, archivio, net, probe):
+    """(reception, processor) of the phones' trips (voce 85), or (None, None): they need the archive of the lights and
+    ``DRIVENOW_FIREBASE_PROJECT`` (the id of the Firebase project that signs the phones in; public, not a secret). Without
+    them ``/api/viaggi`` answers 503 "non configurato" and nothing is accepted."""
+    progetto = os.environ.get("DRIVENOW_FIREBASE_PROJECT", "").strip()
+    if not progetto:
+        return None, None
+    from .firebase_token import VerificaFirebase
+    from .trip_store import ArchivioViaggi, Elaboratore, Ricezione
+    arch = ArchivioViaggi.apri(data_dir, archivio.tz)
+    if arch is None:
+        return None, None
+    elaboratore = Elaboratore(arch, net, archivio, probe)
+    elaboratore.avvia_thread()
+    return Ricezione(arch, VerificaFirebase(progetto)), elaboratore
 
 
 def _avvia_amburgo(archivio, net, scenario: str, fermo) -> None:
