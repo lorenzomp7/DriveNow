@@ -71,7 +71,9 @@ def test_stesso_seme_numeri_entro_10_percento():
     """Conteggi identici (gli istanti di invio li decide il seme); p50 e p95 entro il 10 %, con una tolleranza minima
     assoluta perche' sotto il millisecondo i tempi oscillano piu' del 10 %: 0,5 ms per il p50, 2 ms per il p95 (il p95 di
     poche decine di richieste e' quasi il massimo e basta un altro processo sulla macchina, come il resto della suite,
-    per spostarlo di un paio di millisecondi)."""
+    per spostarlo di un paio di millisecondi). Quindi un p95 sotto ~3 ms ha di fatto una tolleranza assoluta di 2 ms
+    (il 10 % di 3 ms sarebbe 0,3 ms): il controllo ripetibile sul serio sono i CONTEGGI esatti, i tempi sono solo un
+    controllo di ordine di grandezza."""
     a, _ = _righe(_gira("--guidatori", "8", "--durata", "4", "--seme", "11"))
     b, _ = _righe(_gira("--guidatori", "8", "--durata", "4", "--seme", "11"))
     for k in ("richieste", "ok", "r429", "r4xx", "r5xx", "timeout"):
@@ -85,7 +87,7 @@ def test_stesso_seme_numeri_entro_10_percento():
 
 def test_workflow_carico_guida_senza_segreti_e_a_mano():
     w = (ROOT / ".github" / "workflows" / "carico-guida.yml").read_text(encoding="utf-8")
-    assert "workflow_dispatch:" in w and "pull_request:" in w
+    assert "workflow_dispatch:" in w and "pull_request:" not in w   # solo a mano: nessuna esecuzione a ogni PR
     for percorso in ("drivenow/guida.py", "drivenow/matching.py", "tools/carico_guida.py"):
         assert percorso in w, percorso
     assert "python tools/carico_guida.py" in w and "--una-cpu" in w

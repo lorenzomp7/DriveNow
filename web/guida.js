@@ -198,7 +198,7 @@
       if (viaggio !== v) return;
       const prec = rispostaPrec;
       risposta = j; rispostaOra = Date.now(); rispostaPrec = j;
-      statoFiltro = j.stato || null;
+      if (j.stato) statoFiltro = j.stato;   // dopo una risposta «incerta» si rimanda l'ultimo stato buono (il server lo scarta dopo 5 s)
       const nodo = passaggio(prec, j);
       if (nodo) passaggioPendente = nodo;
     }).catch(() => {

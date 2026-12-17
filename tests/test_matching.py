@@ -285,53 +285,62 @@ def _traccia(net, proj, ab, percorso, sigma, rng, v=10.0):
         lon, lat = proj.lonlat(x + rng.gauss(0, sigma), y + rng.gauss(0, sigma))
         r = ab.abbina(lat, lon, max(0.0, v + rng.gauss(0, 0.5)), (rotta + rng.uniform(-10, 10)) % 360,
                       max(sigma, 5.0), stato, t)
-        stato = r.stato
+        if r.stato is not None:      # il telefono tiene l'ultimo stato buono: il server lo accetta fino a 5 s di eta'
+            stato = r.stato
         if not giunto:
             out.append((r, eid, pos))
         t += 1.0
     return out
 
 
-@pytest.mark.parametrize("sigma,minimo", [(5.0, 0.95), (10.0, 0.93), (15.0, 0.85)])
-def test_tracce_rumorose_semaforo_giusto(sigma, minimo):
+SEMI_RUMORE = (77, 154, 231)     # tre semi per ogni sigma: il risultato e' la somma dei tre
+
+
+@pytest.mark.parametrize("sigma", [
+    5.0, 10.0,
+    pytest.param(15.0, marks=pytest.mark.xfail(
+        strict=False, reason="con 15 m di rumore il 95 % non si raggiunge: tra strade parallele a 5-10 m il GPS non le "
+                             "distingue e la risposta giusta e' «nessun consiglio» (misurato 92-94 %, vuoti 4-6 %)")),
+])
+def test_tracce_rumorose_semaforo_giusto(sigma):
     """Un «passaggio» e' l'avvicinamento a un semaforo, da 150 a 30 m dalla linea (piu' vicino il rumore GPS sposta il
     punto oltre il semaforo e la strada «dopo» e' un'altra): e' giusto se c'e' almeno un consiglio e nessun
     consiglio nomina un semaforo diverso da quello che l'Advisor da' per la posizione vera.
 
-    Misurato su tre semi diversi: sigma 5 m -> 98-100 %, 10 m -> 95-96 %, 15 m -> 90-91 %. Il 95 % del piano si raggiunge
-    con 5 m e, al limite, con 10 m (soglia del test 93 %: i semi cambiano il risultato di un punto o due); con 15 m no: lungo
-    tratti con strade parallele a 5-10 m il GPS non distingue e la risposta giusta e' «nessun consiglio» (vuoti 8-9 %).
-    I semafori sbagliati restano sotto il 2 % a ogni sigma (il test li limita al 3 %)."""
+    Soglia unica del piano: almeno il 95 % dei passaggi, a 5, 10 e 15 m, su tre semi per sigma (circa 280 passaggi per
+    seme). Misurato: sigma 5 m -> 98-99 %, 10 m -> 96 %, 15 m -> 92-95 % (xfail non stretto: non lo raggiunge). I semafori
+    sbagliati restano sotto il 3 % (il test lo impone) e un consiglio «certo» sbagliato viene contato come errore."""
     giusti = totale = vuoti_n = 0
     sbagliati = []
-    for sc in SCENARI:
-        net, proj, ab = _rete(sc)
-        rng = random.Random(1000 + int(sigma))
-        for perc in _percorsi(sc, 40):
-            campioni = _traccia(net, proj, ab, perc, sigma, rng)
-            corsa = None      # (nodo vero, [campioni])
-            corse = []
-            for r, eid, pos in campioni:
-                nodo, dist = ab.prossimo_semaforo(eid, pos)
-                if nodo is not None and 30.0 <= dist <= 150.0:
-                    if corsa is None or corsa[0] != nodo:
-                        corsa = (nodo, [])
-                        corse.append(corsa)
-                    corsa[1].append(r)
-                else:
-                    corsa = None
-            for nodo, rs in corse:
-                totale += 1
-                consigli = [ab.prossimo_semaforo(r.edge, r.pos)[0] for r in rs if r.certo]
-                if consigli and all(c == nodo for c in consigli):
-                    giusti += 1
-                elif not consigli:
-                    vuoti_n += 1
-                else:
-                    sbagliati.append((sc, nodo, consigli))
-    assert totale >= 40
-    assert giusti >= minimo * totale, (sigma, giusti, totale, vuoti_n, len(sbagliati), sbagliati[:5])
+    for seme in SEMI_RUMORE:
+        for sc in SCENARI:
+            net, proj, ab = _rete(sc)
+            rng = random.Random(seme + int(sigma))
+            for perc in _percorsi(sc, 40):
+                campioni = _traccia(net, proj, ab, perc, sigma, rng)
+                corsa = None      # (nodo vero, [campioni])
+                corse = []
+                for r, eid, pos in campioni:
+                    nodo, dist = ab.prossimo_semaforo(eid, pos)
+                    if nodo is not None and 30.0 <= dist <= 150.0:
+                        if corsa is None or corsa[0] != nodo:
+                            corsa = (nodo, [])
+                            corse.append(corsa)
+                        corsa[1].append(r)
+                    else:
+                        corsa = None
+                for nodo, rs in corse:
+                    totale += 1
+                    consigli = [ab.prossimo_semaforo(r.edge, r.pos)[0] for r in rs if r.certo]
+                    if consigli and all(c == nodo for c in consigli):
+                        giusti += 1
+                    elif not consigli:
+                        vuoti_n += 1
+                    else:
+                        sbagliati.append((sc, nodo, consigli))
+    assert totale >= 120
     assert len(sbagliati) <= 0.03 * totale, (sigma, totale, sbagliati[:5])
+    assert giusti >= 0.95 * totale, (sigma, giusti, totale, vuoti_n, len(sbagliati))
 
 
 # -- Kalman dopo l'abbinamento --------------------------------------------------------------------

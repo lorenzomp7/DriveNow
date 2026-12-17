@@ -30,7 +30,8 @@ PRECISIONE_MAX = 30.0    # m: a worse GPS accuracy is uncertain
 RAGGIO_MIN, RAGGIO_MAX = 20.0, 50.0   # m: search radius = clamp(3 * accuracy, ...)
 DIREZIONE_MAX = 60.0     # degrees: candidates more crooked than this are dropped (only when moving and heading known)
 V_DIREZIONE = 2.0        # m/s: below this the GPS heading is not used
-MARGINE = 4.0            # cost: candidates within best + MARGINE are plausible
+MARGINE = 3.0            # cost: candidates within best + MARGINE are plausible
+PENALITA_STRADA = 8.0    # cost: an edge the previous state cannot lead to (continuity)
 SIGMA_KALMAN_MAX = 20.0  # m: a filter less sure than this is uncertain
 STATO_ETA_MAX = 5.0      # s: an older filter state is ignored
 STATO_FUTURO = 0.05      # s: a state stamped later than now is a forgery (the server's own stamp is rounded to 1 ms)
@@ -42,6 +43,7 @@ SIGMA_V = 1.0            # m/s: error of the GPS speed
 ACCEL = 1.5              # m/s^2: unseen change of speed (as the simulated phone)
 CELLA = 50.0             # m: side of a cell of the segment index
 PASSI_MAX = 2            # edges the car may have crossed since the previous state
+TOLLERANZA_ATTESA = 20.0   # m: a reachable edge is the expected one only if the filter puts the car this close to it
 MARGINE_STRADA = 50.0    # m: slack when checking that a candidate edge is reachable from the previous state
 
 # WGS84
@@ -177,11 +179,28 @@ class Abbinatore:
                 break
         return out
 
+    def _proietta(self, eid: str, x: float, y: float) -> tuple:
+        """(distance, position along the edge, heading) of the point on the nearest part of one edge."""
+        e = self.net.edges[eid]
+        segs = self.net._segments(eid)
+        geo_len = segs[-1][2] + segs[-1][3] if segs else 0.0
+        scala = e.length / geo_len if geo_len > 0 else 0.0
+        best = (float("inf"), 0.0, 0.0)
+        for (ax, ay), (bx, by), acc, L in segs:
+            if L <= 0:
+                continue
+            f = min(max(((x - ax) * (bx - ax) + (y - ay) * (by - ay)) / (L * L), 0.0), 1.0)
+            d = math.hypot(x - (ax + f * (bx - ax)), y - (ay + f * (by - ay)))
+            if d < best[0]:
+                best = (d, (acc + f * L) * scala, math.degrees(math.atan2(bx - ax, by - ay)) % 360.0)
+        return best
+
     # -- candidates ------------------------------------------------------------------------------
 
     def candidati(self, x: float, y: float, prec: float, v: Optional[float], dir: Optional[float],
                   continuita: Optional[Callable[[str], bool]] = None,
-                  raggio: Optional[float] = None) -> List[Candidato]:
+                  raggio: Optional[float] = None,
+                  attesa: Optional[Dict[str, Tuple[float, float]]] = None) -> List[Candidato]:
         """The edges within the search radius of (x, y), best first. ``continuita(edge)`` says whether an edge
         follows from the previous state (None: there is no previous state, no continuity term)."""
         if raggio is None:
@@ -209,15 +228,28 @@ class Abbinatore:
                     if cur is None or d < cur[0]:
                         migliori[eid] = (d, (acc + f * L) * scala, rotta)
         out = []
-        for eid, (d, pos, rotta) in migliori.items():
-            costo = (d / sigma) ** 2
+        # edges the previous state leads to: judged where the filter says the car is (the place on that edge at the
+        # predicted distance), not where the noisy point happens to project. Across the road the point must fit within
+        # the accuracy; along it the doubt is the accuracy plus the filter's own.
+        for eid, (loc, var) in (attesa or {}).items():
+            qx, qy, h = self.net.point_at(eid, loc)
+            ex, ey = x - qx, y - qy
+            lungo = ex * math.cos(h) + ey * math.sin(h)
+            traverso = -ex * math.sin(h) + ey * math.cos(h)
+            d = math.hypot(ex, ey)
+            proiez = migliori.get(eid) or self._proietta(eid, x, y)
+            migliori[eid] = (d, proiez[1], math.degrees(-h + math.pi / 2) % 360,
+                             (traverso / sigma) ** 2 + lungo ** 2 / (sigma ** 2 + var))
+        for eid, dati in migliori.items():
+            d, pos, rotta = dati[:3]
+            costo = dati[3] if len(dati) > 3 else (d / sigma) ** 2
             if usa_dir:
                 delta = _delta(dir, rotta)
                 if delta > DIREZIONE_MAX:
                     continue
                 costo += (delta / 30.0) ** 2
             if continuita is not None and not continuita(eid):
-                costo += MARGINE
+                costo += PENALITA_STRADA
             out.append(Candidato(eid, pos, d, rotta, costo))
         out.sort(key=lambda c: (c.costo, c.edge))
         return out
@@ -257,10 +289,14 @@ class Abbinatore:
         for _ in range(PASSI_MAX):
             nuovo = []
             for eid, fine in fronte:
+                x0, y0 = self.net.edges[eid].shape[-1]
                 for n in self.net.edges[eid].next_edges:
                     if fine <= limite and n not in out:
-                        out[n] = fine
-                        nuovo.append((n, fine + self.net.edges[n].length))
+                        # the junction between two edges has no edge of its own: the car crosses it all the same
+                        x1, y1 = self.net.edges[n].shape[0]
+                        inizio = fine + math.hypot(x1 - x0, y1 - y0)
+                        out[n] = inizio
+                        nuovo.append((n, inizio + self.net.edges[n].length))
             fronte = nuovo
         return out
 
@@ -279,8 +315,18 @@ class Abbinatore:
             e0 = stato["edge"]
             dt = max(0.0, t - prev.t)
             raggiungibili = self._raggiungibili(e0, prev.s, max(prev.v, v or 0.0) * dt + MARGINE_STRADA)
+        attesa = None
+        if prev is not None:
+            s_pred, _, P_pred = kalman_predici(prev, t, ACCEL)
+            attesa = {}
+            for eid, off in raggiungibili.items():
+                L = self.net.edges[eid].length
+                loc = (prev.s if eid == e0 else -off) + (s_pred - prev.s)   # where the filter puts the car on this edge
+                if -TOLLERANZA_ATTESA <= loc <= L + TOLLERANZA_ATTESA:
+                    attesa[eid] = (min(max(loc, 0.0), L), P_pred[0][0])
         cands = self.candidati(x, y, prec, v, dir,
-                               None if raggiungibili is None else (lambda eid: eid in raggiungibili))
+                               None if attesa is None else (lambda eid: eid in attesa),
+                               attesa=attesa)
         if not cands:
             return _incerto("nessuna_strada")
         migliore = cands[0]
