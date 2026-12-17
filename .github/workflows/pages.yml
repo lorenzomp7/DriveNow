@@ -44,6 +44,8 @@ jobs:
           v="${GITHUB_SHA::12}"
           sed -i "s#src=\"config.js\"#src=\"config.js?v=$v\"#; s#src=\"app.js\"#src=\"app.js?v=$v\"#; s#href=\"style.css\"#href=\"style.css?v=$v\"#" _site/index.html
           grep -q "config.js?v=$v" _site/index.html && grep -q "app.js?v=$v" _site/index.html
+          sed -i "s#src=\"config.js\"#src=\"config.js?v=$v\"#; s#src=\"privacy.js\"#src=\"privacy.js?v=$v\"#; s#src=\"guida.js\"#src=\"guida.js?v=$v\"#" _site/guida.html
+          grep -q "config.js?v=$v" _site/guida.html && grep -q "privacy.js?v=$v" _site/guida.html && grep -q "guida.js?v=$v" _site/guida.html
       - uses: actions/upload-pages-artifact@v3
         with:
           path: _site

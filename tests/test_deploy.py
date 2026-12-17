@@ -172,6 +172,17 @@ def test_pagina_guida_struttura_e_link():
     assert {"web/guida.html", "web/guida.js", "web/guida.webmanifest", "web/logo.svg"} <= set(cp)
 
 
+def test_pagina_guida_su_pages_con_cache_busting():
+    pages = (ROOT / ".github" / "workflows" / "pages.yml").read_text(encoding="utf-8")
+    sed = re.search(r'^\s+sed -i (".+") _site/guida\.html$', pages, re.M)
+    assert sed, "pages.yml deve riscrivere _site/guida.html con ?v="
+    for f in ("config.js", "privacy.js", "guida.js"):
+        assert 's#src=\\"%s\\"#src=\\"%s?v=$v\\"#' % (f, f) in sed.group(1), f
+        assert 'grep -q "%s?v=$v" _site/guida.html' % f in pages, f
+    guida = (ROOT / "web" / "guida.html").read_text(encoding="utf-8")
+    assert guida.index('src="config.js"') < guida.index('src="privacy.js"') < guida.index('src="guida.js"')
+
+
 def test_compose_tetto_dei_guidatori_e_cpu():
     # voce 78: il tetto dei guidatori contemporanei si regola dall'ambiente; la simulazione si ferma senza spettatori
     assert re.search(r"^\s+DRIVENOW_GUIDA_MAX: \"?\d+\"?$", COMPOSE, re.M)
