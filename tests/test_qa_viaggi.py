@@ -240,3 +240,10 @@ def test_deploy_dockerfile_compose_workflow():
     assert "DRIVENOW_FIREBASE_PROJECT" in wf
     for f in ("signal_store.py", "trip_store.py", "firebase_token.py"):
         assert (ROOT / "drivenow" / f).exists()
+
+
+def test_json_annidato_a_fondo_400_non_una_connessione_interrotta(mondo):
+    fondo = b"[" * 200000 + b"]" * 200000                      # sotto i 2 MB, ma oltre il limite di ricorsione
+    assert invia(mondo, raw=gzip.compress(fondo))[0] == 400
+    assert invia(mondo, raw=gzip.compress(b'{"a":' * 100000 + b"1" + b"}" * 100000))[0] == 400
+    assert lotti_nel_db(mondo) == 0

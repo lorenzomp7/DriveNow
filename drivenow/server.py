@@ -389,7 +389,7 @@ def make_handler(runner: Runner, admin_token: Optional[str] = None, allowed_orig
                 corpo = json.loads(decomprimi(raw))
             except LottoTroppoGrande:
                 return self._send(413, b"body too large", "text/plain")
-            except (ValueError, TypeError, OSError):
+            except (ValueError, TypeError, OSError, RecursionError):
                 return self._send(400, b"bad request", "text/plain")
             code, risposta = viaggi.ricevi(corpo)
             if risposta is None:
