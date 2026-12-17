@@ -117,3 +117,30 @@ def test_compose_tetto_dei_guidatori_provvisorio_finche_manca_la_misura_su_actio
     commento = compose.split("DRIVENOW_GUIDA_MAX")[0].rstrip().splitlines()[-1]
     assert "provvisori" in commento and "docs/prestazioni.md" in commento and "carico-guida.yml" in commento
     assert "CELLE_MAX_MB" not in compose                         # voce 76 non fatta: non si inventa un tetto
+
+
+def _modulo():
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("carico_guida_sotto_test", TOOL)
+    m = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = m
+    spec.loader.exec_module(m)
+    return m
+
+
+def test_prossimo_stato_come_la_pagina_guida():
+    prossimo = _modulo().prossimo_stato
+    S, T = {"edge": "a", "t": 1.0}, {"edge": "b", "t": 2.0}
+    assert prossimo(200, {"stato": None, "abbinamento": "incerto"}, S) == S      # dopo «incerto» lo stato buono resta
+    assert prossimo(200, {"stato": T}, S) == T
+    assert prossimo(429, None, S) is None
+    assert prossimo(None, None, S) is None                                       # timeout o rete
+
+
+def test_suggerito_conta_anche_i_429():
+    suggerito = _modulo().suggerito
+    sano = {"guidatori": 400, "p95_ms": "4.6", "r5xx": 0, "timeout": 0, "r429": 0}
+    con429 = {"guidatori": 800, "p95_ms": "12", "r5xx": 0, "timeout": 0, "r429": 3}
+    assert suggerito([sano, con429]) == 400
+    assert suggerito([con429]) == 0
+    assert suggerito([sano, {**sano, "guidatori": 800, "p95_ms": "100.0"}]) == 400

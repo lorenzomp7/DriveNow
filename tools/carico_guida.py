@@ -133,9 +133,17 @@ def guidatore(i, base, tutti, net, proj, durata, seme, inizio, risultati, sigla_
             codice = None                       # timeout, connessione rifiutata o risposta rotta
         ms = (time.perf_counter() - t0) * 1000
         mio.append((codice, ms))
-        stato = risposta.get("stato") if risposta else None
+        stato = prossimo_stato(codice, risposta, stato)
     with sigla_lock:
         risultati.extend(mio)
+
+
+def prossimo_stato(codice, risposta, stato):
+    """Lo stato da rimandare, come la pagina Guida: su 200 con uno stato nuovo quello; su 200 senza (abbinamento
+    «incerto») si tiene quello di prima; su ogni altro esito (429, errore, timeout) si azzera."""
+    if codice == 200 and risposta is not None:
+        return risposta.get("stato") or stato
+    return None
 
 
 def percentile(ordinati, q):
