@@ -30,6 +30,7 @@ the README). Without levels every timing given is a confirmed one.
 
 from __future__ import annotations
 
+import bisect
 import math
 from collections import defaultdict
 from dataclasses import dataclass
@@ -102,11 +103,20 @@ class ProbeLearner:
     def forget(self, vid: object) -> None:
         self._waiting.pop(vid, None)
 
+    def attraversamento(self, edge: str, t: float) -> None:
+        """A car crossed the stop line of ``edge`` at ``t`` (a passage sent by a phone: no car state to follow)."""
+        self._add(self.green[edge], t, 1.0)
+
     def _add(self, series: List[float], t: float, min_gap: float) -> None:
-        if series and t - series[-1] < min_gap:
-            return  # one report per light and second (or per green, for green starts)
-        series.append(t)
-        while series and series[0] < t - self.window:
+        # in order (the usual case) the new time goes last; a late one is inserted in its place, so that reports
+        # arriving out of order are not lost. One report per light and second (or per green, for green starts):
+        # the gap is checked on both neighbours.
+        i = bisect.bisect_right(series, t)
+        if (i > 0 and t - series[i - 1] < min_gap) or (i < len(series) and series[i] - t < min_gap):
+            return
+        series.insert(i, t)
+        cut = series[-1] - self.window
+        while series and series[0] < cut:
             series.pop(0)
 
     # -- model --------------------------------------------------------------------

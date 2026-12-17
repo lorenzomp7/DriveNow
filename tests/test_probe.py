@@ -141,3 +141,23 @@ def test_many_cars_standing_in_the_forecast_green_drop_it():
     _stand_in_green(p, tm, end, reds)   # half of the recent stops
     p.timing("A", end)
     assert len(p.drops) == 1
+
+
+def test_add_ordinato_report_in_disordine_come_quelli_in_ordine():
+    # lotti arrivati in ritardo (passaggi di altri guidatori) non vengono buttati: stesse serie dell'ordine giusto
+    rng = random.Random(5)
+    tempi = [100.0 + 30.0 * i + rng.uniform(0, 3) for i in range(40)]
+    ordinato, disordine = ProbeLearner(), ProbeLearner()
+    for t in tempi:
+        ordinato.attraversamento("e", t)
+    mescolati = tempi[:]
+    rng.shuffle(mescolati)
+    for t in mescolati:
+        disordine.attraversamento("e", t)
+    assert disordine.green["e"] == ordinato.green["e"] == sorted(disordine.green["e"])
+    assert len(ordinato.green["e"]) > 30
+    # un solo rapporto per secondo anche tra vicini
+    p = ProbeLearner()
+    for t in (100.0, 100.4, 99.7, 101.5):
+        p.attraversamento("e", t)
+    assert p.green["e"] == [100.0, 101.5]         # 100.4 e 99.7 sono a meno di 1 s da 100.0: scartati
