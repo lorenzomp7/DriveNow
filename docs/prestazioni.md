@@ -11,14 +11,29 @@ il livello più alto con p95 < 100 ms e nessun 5xx né timeout.
 
 | data | commit | macchina | cpu | guidatori | durata | p50 ms | p95 ms | max ms | errori |
 |---|---|---|---|---|---|---|---|---|---|
-| 2026-12-17 | c4844a7 | locale, non Actions: sandbox Linux 6.18, Xeon 2,1 GHz (2 CPU), Python 3.13 | 1 | 25 | 30 s | 1,43 | 2,18 | 4,71 | 0 |
-| 2026-12-17 | c4844a7 | locale, non Actions: sandbox Linux 6.18, Xeon 2,1 GHz (2 CPU), Python 3.13 | 1 | 50 | 30 s | 1,37 | 2,61 | 5,43 | 0 |
-| 2026-12-17 | c4844a7 | locale, non Actions: sandbox Linux 6.18, Xeon 2,1 GHz (2 CPU), Python 3.13 | 1 | 100 | 30 s | 1,21 | 2,45 | 11,07 | 0 |
-| 2026-12-17 | c4844a7 | locale, non Actions: sandbox Linux 6.18, Xeon 2,1 GHz (2 CPU), Python 3.13 | 1 | 200 | 30 s | 1,16 | 2,79 | 10,43 | 0 |
-| 2026-12-17 | c4844a7 | locale, non Actions: sandbox Linux 6.18, Xeon 2,1 GHz (2 CPU), Python 3.13 | 1 | 400 | 10 s | 1,10 | 3,16 | 19,52 | 0 |
-| 2026-12-17 | c4844a7 | locale, non Actions: sandbox Linux 6.18, Xeon 2,1 GHz (2 CPU), Python 3.13 | 1 | 800 | 10 s | 2,10 | 7,75 | 1033,52 | 37 × 429, 5 timeout |
+| 2026-12-17 | cf9e6d8 | locale, non Actions: sandbox Linux 6.18, Xeon 2,1 GHz (2 CPU), Python 3.13 | 1 | 25 | 30 s | 1,56 | 2,38 | 7,21 | 0 |
+| 2026-12-17 | cf9e6d8 | locale, non Actions: sandbox Linux 6.18, Xeon 2,1 GHz (2 CPU), Python 3.13 | 1 | 50 | 30 s | 1,37 | 2,37 | 5,35 | 0 |
+| 2026-12-17 | cf9e6d8 | locale, non Actions: sandbox Linux 6.18, Xeon 2,1 GHz (2 CPU), Python 3.13 | 1 | 100 | 30 s | 1,18 | 2,25 | 5,68 | 0 |
+| 2026-12-17 | cf9e6d8 | locale, non Actions: sandbox Linux 6.18, Xeon 2,1 GHz (2 CPU), Python 3.13 | 1 | 200 | 30 s | 1,21 | 2,86 | 9,98 | 0 |
+| 2026-12-17 | cf9e6d8 | locale, non Actions: sandbox Linux 6.18, Xeon 2,1 GHz (2 CPU), Python 3.13 | 1 | 400 | 10 s | 1,43 | 4,62 | 14,92 | 0 |
+| 2026-12-17 | cf9e6d8 | locale, non Actions: sandbox Linux 6.18, Xeon 2,1 GHz (2 CPU), Python 3.13 | 1 | 800 | 10 s | 2,92 | 12,29 | 1045,20 | 104 × 429, 10 timeout |
 
-Locale: p95 sotto 10 ms fino a 800 guidatori, ma con 800 compaiono i primi timeout: il livello sano più alto è 400.
+Locale: fino a 400 guidatori p95 sotto 5 ms e nessun errore; il livello sano più alto è 400 (`guida_max_suggerito=400`).
+
+Come leggere i numeri:
+
+- **I 429 a 800 guidatori non sono un errore del programma.** Lo strumento alza il tetto `GUIDA_MAX` sopra il numero di
+  guidatori simulati (così il tetto non falsa la misura) e invia a 1,00–1,15 s: i 429 sono quindi il limite di frequenza per
+  pseudonimo (0,8 s), che scatta quando il core è saturo: una risposta in ritardo (fino al timeout di 1 s) fa arrivare la
+  richiesta successiva troppo vicina alla precedente, e il server la rifiuta apposta con 429 invece di lavorarla. Il numero
+  esatto (37 nella misura precedente, 104 in questa) cambia da una misura all'altra; sono il segnale che 800 è oltre il
+  livello sano (400), non un malfunzionamento. In produzione il tetto di guidatori attivi è `DRIVENOW_GUIDA_MAX` (50,
+  provvisorio): oltre quel numero il server risponde 429 per scelta.
+- **Generatore e server girano nello stesso processo**, sullo stesso core (`--una-cpu`): il generatore di carico ruba tempo al
+  server, quindi i tempi sono prudenti per eccesso. Su un server vero, con il carico su un'altra macchina, andrebbero meglio;
+  ma i timeout a 800 (10 su 7469) vengono in parte dal generatore stesso.
+- La colonna «commit» è il commit su cui sono state eseguite le misure (stampato dallo strumento): `cf9e6d8`, con l'abbinamento
+  attuale. Cambia il codice di `guida.py` o `matching.py`: va rifatta la misura.
 
 ## Valore di `DRIVENOW_GUIDA_MAX`
 

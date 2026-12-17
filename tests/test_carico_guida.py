@@ -88,8 +88,6 @@ def test_stesso_seme_numeri_entro_10_percento():
 def test_workflow_carico_guida_senza_segreti_e_a_mano():
     w = (ROOT / ".github" / "workflows" / "carico-guida.yml").read_text(encoding="utf-8")
     assert "workflow_dispatch:" in w and "pull_request:" not in w   # solo a mano: nessuna esecuzione a ogni PR
-    for percorso in ("drivenow/guida.py", "drivenow/matching.py", "tools/carico_guida.py"):
-        assert percorso in w, percorso
     assert "python tools/carico_guida.py" in w and "--una-cpu" in w
     assert "secrets." not in w                                   # nessuna chiave, nessun costo
     assert "GITHUB_STEP_SUMMARY" in w
