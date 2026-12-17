@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import math
 import random
+import re
 import xml.etree.ElementTree as ET
 from collections import deque
 from dataclasses import dataclass, field
@@ -68,6 +69,9 @@ class Network:
         self.nodes = nodes
         self.edges = edges
         self.name = name
+        # Where the metres are on the globe (``load_sumo_net`` of a UTM network): {"offset": (dx, dy), "zona": 32,
+        # "nord": True}, with x_net = UTM easting + dx. None when the network has no coordinates (demo_city).
+        self.geo: Optional[dict] = None
         self.in_edges: Dict[str, List[str]] = {n: [] for n in nodes}
         self.out_edges: Dict[str, List[str]] = {n: [] for n in nodes}
         for e in edges.values():
@@ -417,7 +421,25 @@ def load_sumo_net(path: str, fallback_cycle: float = 40.0) -> Network:
             node.group_of = {e.id: direction_group(e) for e in approaches}
             node.plan_source = "drivenow"
 
-    return Network(nodes, edges, name=path.rsplit("/", 1)[-1])
+    net = Network(nodes, edges, name=path.rsplit("/", 1)[-1])
+    net.geo = _read_geo(root)
+    return net
+
+
+def _read_geo(root) -> Optional[dict]:
+    """The ``<location>`` of a SUMO net as {"offset", "zona", "nord"} when it is a UTM projection, else None."""
+    loc = root.find("location")
+    if loc is None:
+        return None
+    proj = loc.attrib.get("projParameter", "")
+    m = re.search(r"\+proj=utm\b.*?\+zone=(\d+)", proj) or re.search(r"\+zone=(\d+).*?\+proj=utm\b", proj)
+    try:
+        dx, dy = (float(v) for v in loc.attrib["netOffset"].split(","))
+    except (KeyError, ValueError):
+        return None
+    if m is None or not 1 <= int(m.group(1)) <= 60:
+        return None
+    return {"offset": (dx, dy), "zona": int(m.group(1)), "nord": "+south" not in proj}
 
 
 def sumo_link_states(net_path: str, node_id: str, plan: SignalPlan, group_of: Dict[str, str]) -> List[Tuple[float, str]]:
