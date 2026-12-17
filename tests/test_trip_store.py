@@ -273,3 +273,17 @@ def test_limite_al_minuto_per_token():
     for u in "abc":                                              # tetto alle chiavi tenute
         lim.consenti(u)
     assert lim.consenti("nuovo") == 60
+
+
+def test_lotto_con_punti_vecchi_si_cancella_dalla_data_dei_punti_non_da_quella_di_arrivo(mondo):
+    arch, el, sem, probe, ora, _ = mondo
+    t0 = ora[0]
+    assert arch.accetta(V1, [(t0 - 29 * GIORNO + i, 53.0, 10.0, 5.0, 90.0, 5.0) for i in range(3)], 1.0) == "ok"
+    arch.chiudi_lotto(1, 1, [("strada-x", "6-9", "feriale", 100.0, 10.0, 5)])
+    prima = arch.conn.execute("SELECT * FROM traffico").fetchall()
+    ora[0] = t0 + GIORNO - 10                       # i punti hanno 29 giorni e 1 giorno meno 10 s: ancora dentro i 30
+    assert arch.pulisci() == 0
+    ora[0] = t0 + GIORNO + 10                       # i punti hanno 30 giorni e 10 s: via un giorno dopo, non 30
+    assert arch.pulisci() == 1
+    assert arch.conn.execute("SELECT count(*) FROM punti").fetchone()[0] == 0
+    assert arch.conn.execute("SELECT * FROM traffico").fetchall() == prima

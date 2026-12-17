@@ -300,13 +300,13 @@ class ArchivioViaggi:
     # -- the daily job ----------------------------------------------------------------------------------
 
     def pulisci(self) -> int:
-        """Delete the batches received more than 30 days ago (the points go with them) and give the space back;
-        returns the batches deleted. The age is the server's time of reception, not the phone's."""
+        """Delete the batches received, or whose last point lies, more than 30 days ago (the points go with them) and give the space back;
+        returns the batches deleted. The reception time is the server's; the points' time is the phone's, corrected (so raw points live 30 days at most)."""
         limite = self.now() - GIORNI_GREZZI * 86400.0
         with self._db:
             try:
                 with self.conn:
-                    n = self.conn.execute("DELETE FROM lotti WHERE ricevuto < ?", (limite,)).rowcount
+                    n = self.conn.execute("DELETE FROM lotti WHERE ricevuto < ? OR t_fine < ?", (limite, limite)).rowcount
                 self.conn.execute("PRAGMA incremental_vacuum")
                 self.conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
             except sqlite3.Error:
