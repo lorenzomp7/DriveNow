@@ -4,12 +4,19 @@
 //
 //   const viaggio = DriveNowPrivacy.nuovoViaggio(DriveNowPrivacy.inviaAlServer);
 //   viaggio.campione({edge, pos, v, metri, passaggio: "nodo-del-semaforo-appena-passato", t});  // ogni secondo
+//   viaggio.campione({lat, lon, v, dir, prec, stato, metri, passaggio, t});    // dal telefono (pagina Guida)
 //   viaggio.fine();   // i passaggi non ancora maturi vengono buttati
 //
 // ``metri`` sono i metri fatti dalla partenza del viaggio; ``t`` l'ora del passaggio in secondi (default: ora).
 (function (root) {
   const TAGLIO_M = 300;      // m: ritardo dei passaggi e metri iniziali scartati
   const PASSAGGI_MAX = 10;   // il server ne accetta al massimo 10 per richiesta
+  const CORPO_MAX = 1024;    // byte: oltre, il server risponde 413
+  const CAMPI = ["edge", "pos", "v", "lat", "lon", "dir", "prec", "stato"];
+
+  function byte(corpo) {
+    return new TextEncoder().encode(JSON.stringify(corpo)).length;
+  }
 
   function nuovoPseudonimo() {
     const b = new Uint8Array(16);
@@ -25,15 +32,26 @@
       if (c.passaggio && c.metri >= TAGLIO_M) {
         attesa.push({ nodo: c.passaggio, t: c.t !== undefined ? c.t : Date.now() / 1000, metri: c.metri });
       }
-      const pronti = attesa.filter((a) => c.metri - a.metri >= TAGLIO_M).slice(0, PASSAGGI_MAX);
+      let pronti = attesa.filter((a) => c.metri - a.metri >= TAGLIO_M).slice(0, PASSAGGI_MAX);
+      const corpo = { p: viaggio.pseudonimo };
+      if (c.lat === undefined) {
+        Object.assign(corpo, { edge: c.edge, pos: c.pos, v: c.v });
+      } else {
+        for (const k of CAMPI) if (c[k] !== undefined) corpo[k] = c[k];
+      }
+      // il corpo non supera mai CORPO_MAX byte: i passaggi in eccesso restano in attesa per la richiesta dopo
+      const lista = (n) => pronti.slice(0, n).map((a) => ({ nodo: a.nodo, t: a.t }));
+      let n = pronti.length;
+      while (n > 0 && byte(Object.assign({}, corpo, { passaggi: lista(n) })) > CORPO_MAX) n--;
+      pronti = pronti.slice(0, n);
       attesa = attesa.filter((a) => !pronti.includes(a));
-      const corpo = { p: viaggio.pseudonimo, edge: c.edge, pos: c.pos, v: c.v };
-      if (pronti.length) corpo.passaggi = pronti.map((a) => ({ nodo: a.nodo, t: a.t }));
+      if (n) corpo.passaggi = lista(n);
       const esito = invia(corpo);
-      // se il server non ha accettato la richiesta, i passaggi non sono partiti: tornano in attesa
+      // se il server non ha accettato la richiesta per un guasto passeggero (rete, 429, 5xx) i passaggi
+      // non sono partiti: tornano in attesa. Su 400 o 413 la richiesta non verrebbe mai accettata: non si ripete.
       const riporta = () => { if (!viaggio.finito) attesa = pronti.concat(attesa); };
       if (pronti.length && esito && typeof esito.then === "function") {
-        esito.then((r) => { if (r && r.ok === false) riporta(); }, riporta);
+        esito.then((r) => { if (r && r.ok === false && (r.status === 429 || r.status >= 500)) riporta(); }, riporta);
       }
       return esito;
     };

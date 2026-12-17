@@ -101,3 +101,66 @@ def test_se_la_richiesta_fallisce_i_passaggi_tornano_in_attesa():
       })();""")
     A = [{"nodo": "A", "t": 1}]
     assert r == [None, A, A, None]
+
+
+def _esito_dopo_il_rifiuto(esito_js):
+    """Un passaggio matura, il server risponde con ``esito_js``; poi si vede se ricompare."""
+    return _node("""
+      const inviati = [];
+      let esito = %s;
+      const v = P.nuovoViaggio((b) => { inviati.push(b); return Promise.resolve(esito); });
+      (async () => {
+        v.campione({edge: "e", pos: 400, v: 5, metri: 400, passaggio: "A", t: 1});
+        v.campione({edge: "e", pos: 700, v: 5, metri: 700});
+        await new Promise((r) => setTimeout(r, 10));
+        esito = {ok: true, status: 200};
+        v.campione({edge: "e", pos: 710, v: 5, metri: 710});
+        await new Promise((r) => setTimeout(r, 10));
+        console.log(JSON.stringify(inviati.map((b) => b.passaggi || null)));
+      })();""" % esito_js)
+
+
+def test_413_non_rimette_in_attesa_i_passaggi():
+    assert _esito_dopo_il_rifiuto('{ok: false, status: 413}') == [None, [{"nodo": "A", "t": 1}], None]
+
+
+def test_400_non_rimette_in_attesa_i_passaggi():
+    assert _esito_dopo_il_rifiuto('{ok: false, status: 400}') == [None, [{"nodo": "A", "t": 1}], None]
+
+
+def test_5xx_rimette_in_attesa_i_passaggi():
+    A = [{"nodo": "A", "t": 1}]
+    assert _esito_dopo_il_rifiuto('{ok: false, status: 503}') == [None, A, A]
+
+
+def test_corpo_mai_oltre_1024_byte_con_nodi_lunghi():
+    r = _node("""
+      const inviati = [];
+      const v = P.nuovoViaggio((b) => { inviati.push(b); return Promise.resolve({ok: true, status: 200}); });
+      const nodo = (i) => "cluster_" + String(1505478589 + i) + "_" + "x".repeat(57 - 8 - 10 - 1 - 2) + "#" + (i % 10);
+      const stato = {edge: "-1196332065", s: 41.2, v: 12.1, P: [9.1, 0.8, 0.4], t: 1700000012.3};
+      const enc = new TextEncoder();
+      (async () => {
+        for (let i = 0; i < 15; i++) v.campione({edge: "e".repeat(90), pos: 41.2, lat: 53.5, lon: 9.9, v: 5, dir: 80, prec: 8, stato, metri: 400, passaggio: nodo(i), t: 1700000000.123 + i});
+        for (let m = 700; m < 760; m++) {
+          v.campione({edge: "e".repeat(90), pos: 41.2, lat: 53.5, lon: 9.9, v: 5, dir: 80, prec: 8, stato, metri: m});
+          await new Promise((r) => setTimeout(r, 0));
+        }
+        const dim = inviati.map((b) => enc.encode(JSON.stringify(b)).length);
+        const nodi = inviati.flatMap((b) => (b.passaggi || []).map((x) => x.nodo));
+        console.log(JSON.stringify({max: Math.max(...dim), nodi, attesi: Array.from({length: 15}, (_, i) => nodo(i)),
+                                    lung: nodo(0).length}));
+      })();""")
+    assert r["lung"] == 57
+    assert r["max"] <= 1024
+    assert r["nodi"] == r["attesi"]            # tutti, in ordine, nessuno duplicato
+
+
+def test_campione_copia_i_campi_gps_nel_corpo():
+    r = _node("""
+      const inviati = [];
+      const v = P.nuovoViaggio((b) => inviati.push(b));
+      v.campione({lat: 53.5491, lon: 9.9902, v: 12.4, dir: 84, prec: 8, stato: {edge: "e"}, metri: 5});
+      console.log(JSON.stringify(inviati[0]));""")
+    assert set(r) == {"p", "lat", "lon", "v", "dir", "prec", "stato"}
+    assert r["lat"] == 53.5491 and r["stato"] == {"edge": "e"}
