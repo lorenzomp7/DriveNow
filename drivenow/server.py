@@ -328,7 +328,11 @@ def make_handler(runner: Runner, admin_token: Optional[str] = None, allowed_orig
             code, answer = guida.rispondi(body)
             if answer is None:
                 return self._send(code, b"too many requests" if code == 429 else b"bad request", "text/plain")
-            self._send(code, json.dumps(answer).encode(), "application/json")
+            try:
+                data = json.dumps(answer, allow_nan=False).encode()
+            except ValueError:               # a non-finite number must never go out as invalid JSON
+                return self._send(500, b"internal error", "text/plain")
+            self._send(code, data, "application/json")
 
         def _stream(self) -> None:
             self.send_response(200)

@@ -436,3 +436,60 @@ def test_filtro_troppo_incerto_e_incerto():
     # prec 25 m: dopo la ripartenza sqrt(P00) = 25 > 20 -> incerto
     r = ab.abbina(lat, lon, 10.0, _bussola(net, e.id, 30.0), 25.0, None, 1000.0)
     assert r.certo is False and r.motivo == "filtro" and r.stato is None
+
+
+# -- stato manomesso dal client (giro 1 di correzioni) ---------------------------------------------------------
+
+def _stato_ostile_casi(e, t):
+    base = {"edge": e.id, "s": 20.0, "v": 10.0, "P": [4.0, 0.0, 0.5], "t": t - 1.0}
+    out = [{**base, "s": 3, "v": 0, "P": [1e308, 1e200, 1e200]},
+           {**base, "v": 1e308, "P": [0, 0, 0]},
+           {**base, "P": [0, 0, 0]}, {**base, "P": [1e-9, 0, 1e-9]}, {**base, "P": [1e5, 0, 1]}, {**base, "P": [4, 0, 1e6]},
+           {**base, "v": 70.0}, {**base, "v": 1e9}, {**base, "v": -0.5},
+           {**base, "s": 1e300}, {**base, "s": -50.0}, {**base, "s": e.length + 50.0},
+           {**base, "t": t + 100.0}, {**base, "t": t - 1e9}, {**base, "t": 1e308},
+           {**base, "P": [4.0, 1e308, 0.5]}, {**base, "P": [1e154, 0, 1e154]}]
+    return out
+
+
+def test_stato_manomesso_riparte_da_capo_e_la_risposta_e_finita():
+    net, proj, ab = _rete("willy-brandt")
+    e, _ = _due_edge_collegati(net)
+    lon, lat = _lonlat(net, proj, e.id, 30.0)
+    dir_ = _bussola(net, e.id, 30.0)
+    t = 1000.0
+    for st in _stato_ostile_casi(e, t):
+        assert ab._stato_valido(st, t) is None, st
+        r = ab.abbina(lat, lon, 10.0, dir_, 6.0, st, t)
+        assert r.certo and abs(r.pos - 30.0) < 1.0, st             # il GPS conta: nessun stato falso lo scavalca
+        assert r.stato["P"][0] == pytest.approx(36.0, abs=0.5), st  # ripartito da capo
+        for x in (r.pos, r.v, r.stato["s"], r.stato["v"], *r.stato["P"], r.stato["t"]):
+            assert math.isfinite(x), st
+        json.dumps(r.stato, allow_nan=False)
+
+
+def test_stato_buono_resta_valido():
+    net, proj, ab = _rete("willy-brandt")
+    e, _ = _due_edge_collegati(net)
+    assert ab._stato_valido({"edge": e.id, "s": 0.0, "v": 0.0, "P": [4.0, 0.0, 0.5], "t": 1000.0}, 1000.0)
+    assert ab._stato_valido({"edge": e.id, "s": e.length, "v": 69.9, "P": [400.0, 10.0, 25.0], "t": 996.0}, 1000.0)
+
+
+def test_fuzz_stato_non_produce_mai_non_finiti_ne_ignora_il_gps():
+    net, proj, ab = _rete("willy-brandt")
+    e, _ = _due_edge_collegati(net)
+    lon, lat = _lonlat(net, proj, e.id, 40.0)
+    dir_ = _bussola(net, e.id, 40.0)
+    rng = random.Random(99)
+    valori = [0, 1, -1, 3.5, 1e-300, 1e300, 1e308, -1e308, 1e154, 70, 69.99, 1e5, 4.0, 0.5, e.length, 1000.0, 999.5, 995.0]
+
+    def pick():
+        return rng.choice(valori) if rng.random() < 0.7 else rng.uniform(-100, 2000)
+    for _ in range(3000):
+        st = {"edge": rng.choice([e.id, e.id, "x"]), "s": pick(), "v": pick(), "P": [pick(), pick(), pick()], "t": pick()}
+        r = ab.abbina(lat, lon, rng.choice([None, 10.0, 0.0]), dir_, 6.0, st, 1000.0)
+        if r.certo:
+            for x in (r.pos, r.v, r.stato["s"], r.stato["v"], *r.stato["P"], r.stato["t"]):
+                assert math.isfinite(x), st
+            assert abs(r.pos - 40.0) < 15.0, st                      # il filtro non porta lontano dal GPS
+            json.dumps(r.stato, allow_nan=False)

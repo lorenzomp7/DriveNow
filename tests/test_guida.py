@@ -640,3 +640,38 @@ def test_tempi_di_risposta_p95_sotto_100_ms_forma_b_su_willy_brandt():
     ms.sort()
     assert ms[int(0.95 * len(ms))] < 100, (ms[len(ms) // 2], ms[int(0.95 * len(ms))])
     assert guida.stato()["risposta_ms"]["n"] == 200
+
+
+def test_stato_manomesso_via_guida_200_finito_e_json_senza_nan():
+    import math
+    net, proj, e, pos, dir_ = _approccio_wb()
+    g = Guida(net, None, 100, now=lambda: 1000.0)
+    base = {"edge": e.id, "s": 3, "v": 0, "P": [4.0, 0.0, 0.5], "t": 999.0}
+    casi = [{**base, "P": [1e308, 1e200, 1e200]}, {**base, "v": 1e308, "P": [0, 0, 0]}, {**base, "s": 1e300},
+            {**base, "t": 1e308}, {**base, "v": 1e308}]
+    for i, st in enumerate(casi):
+        code, r = g.rispondi(_gps_body(net, proj, e, pos, p=f"m{i}", stato=st))
+        assert code == 200 and r["abbinamento"] == "certo", st
+        json.dumps(r, allow_nan=False)
+        assert abs(r["stato"]["s"] - pos) < 15.0 and math.isfinite(r["stato"]["P"][0]), st
+
+
+def test_http_la_risposta_non_contiene_nan(monkeypatch):
+    """Se mai un numero non finito arrivasse alla risposta, il server non manda JSON non valido."""
+    net, proj, e, pos, dir_ = _approccio_wb()
+    guida = Guida(net, None, 50)
+    sim, runner, srv, base = _server(guida)
+    try:
+        code, r = _post(base, _gps_body(net, proj, e, pos, stato={"edge": e.id, "s": 3, "v": 0, "P": [1e308, 1e200, 1e200], "t": guida.now()}))
+        assert code == 200 and r["abbinamento"] == "certo"
+        original = guida.rispondi
+        monkeypatch.setattr(guida, "rispondi", lambda b: (200, {"x": float("nan")}))
+        req = urllib.request.Request(base + "/api/guida", data=b"{}", method="POST")
+        try:
+            urllib.request.urlopen(req, timeout=5)
+            raise AssertionError("risposta con NaN consegnata")
+        except urllib.error.HTTPError as err:
+            assert err.code == 500
+        monkeypatch.setattr(guida, "rispondi", original)
+    finally:
+        srv.shutdown()

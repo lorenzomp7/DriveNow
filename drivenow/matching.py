@@ -33,6 +33,10 @@ V_DIREZIONE = 2.0        # m/s: below this the GPS heading is not used
 MARGINE = 4.0            # cost: candidates within best + MARGINE are plausible
 SIGMA_KALMAN_MAX = 20.0  # m: a filter less sure than this is uncertain
 STATO_ETA_MAX = 5.0      # s: an older filter state is ignored
+STATO_FUTURO = 0.05      # s: a state stamped later than now is a forgery (the server's own stamp is rounded to 1 ms)
+V_MAX = 70.0             # m/s: as the request's own speed limit
+P00_MIN, P00_MAX = 0.01, 1e4   # m^2: variance of the position a filter state may carry
+P11_MIN, P11_MAX = 1e-3, 1e3   # (m/s)^2: variance of the speed
 SIGMA_MIN = 5.0          # m: smallest accuracy trusted
 SIGMA_V = 1.0            # m/s: error of the GPS speed
 ACCEL = 1.5              # m/s^2: unseen change of speed (as the simulated phone)
@@ -232,12 +236,16 @@ class Abbinatore:
             return None
         if not (isinstance(P, (list, tuple)) and len(P) == 3 and all(_finito(p) for p in P)):
             return None
-        if not -1.0 <= t - ts <= STATO_ETA_MAX:
+        # a state is the server's own earlier answer: anything outside what the filter can produce is a forgery or a
+        # bug, and the filter restarts from the GPS (never a 400, never a number that overrides the GPS)
+        if not -STATO_FUTURO <= t - ts <= STATO_ETA_MAX:
+            return None
+        if not 0.0 <= v < V_MAX or not 0.0 <= s <= self.net.edges[e].length:
             return None
         p00, p01, p11 = P
-        if p00 < 0 or p11 < 0 or p00 * p11 - p01 * p01 < -1e-2 * max(1.0, p00 * p11):
+        if not (P00_MIN <= p00 <= P00_MAX and P11_MIN <= p11 <= P11_MAX):
             return None
-        if not -1.0 <= s <= self.net.edges[e].length + 1.0 or v < 0:
+        if p01 * p01 > p00 * p11 * (1 + 1e-2):
             return None
         return KalmanStato(float(ts), float(s), float(v), [[float(p00), float(p01)], [float(p01), float(p11)]])
 
@@ -292,8 +300,10 @@ class Abbinatore:
             st = kalman_inizia(t, migliore.pos, v0, sigma_pos, SIGMA_V if v is not None else 5.0)
         if math.sqrt(max(st.P[0][0], 0.0)) > SIGMA_KALMAN_MAX:
             return _incerto("filtro")
+        if not all(math.isfinite(x) for x in (st.s, st.v, st.P[0][0], st.P[0][1], st.P[1][1])):
+            return _incerto("filtro")
         s = min(max(st.s, 0.0), edge.length)
-        vf = max(0.0, st.v)
+        vf = min(max(0.0, st.v), V_MAX)
         nuovo = {"edge": edge.id, "s": round(s, 2), "v": round(vf, 2),
                  "P": [round(st.P[0][0], 3), round(st.P[0][1], 3), round(st.P[1][1], 3)], "t": round(t, 3)}
         return Abbinamento(True, edge.id, s, vf, nuovo, "ok")
