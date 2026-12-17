@@ -176,20 +176,6 @@ def test_traffico_per_tratto_fascia_e_tipo_di_giorno_da_tracce_note(mondo):
     assert arch.conn.execute("SELECT n FROM traffico WHERE fascia='6-9' AND tipo_giorno='feriale'").fetchone() == (2,)
 
 
-def test_lotti_di_prova_non_toccano_traffico_ne_osservazioni(mondo):
-    arch, el, sem, probe, *_ = mondo
-    A, _ = _strada()
-    sem.registra_semaforo(A.to_node, 53.55, 10.0, "prova")
-    for s in range(60):
-        sem.aggiungi(A.to_node, A.id, "", MARTEDI_7_30 - 3600 + s, 60, "auto", verdi=1)
-    prima = {k: {s: list(r) for s, r in d.items()} for k, d in sem._righe.items()}
-    assert manda(arch, el, "T-" + "e" * 32, con_fermata(MARTEDI_7_30)) == 1
-    assert arch.conn.execute("SELECT prova, elaborato FROM lotti").fetchone() == (1, 1)
-    assert arch.conn.execute("SELECT count(*) FROM traffico").fetchone() == (0,)
-    assert {k: {s: list(r) for s, r in d.items()} for k, d in sem._righe.items()} == prima
-    assert not probe._probe.onsets
-
-
 def test_riavvio_con_un_lotto_da_elaborare(tmp_path):
     net, _ = _rete()
     sem = SignalStore.apri(tmp_path, environ={"DRIVENOW_TZ": "Europe/Berlin"})
@@ -233,8 +219,7 @@ def test_validazione_del_lotto_e_ora_invio():
     pt = lambda t: [t, 53.0, 10.0, 5.0, 90.0, 5.0]
     ok = {"v": 1, "id": V1, "punti": [pt(ora - 10), pt(ora - 9)]}
     assert valida_lotto(ok, ora)[0] == V1
-    assert valida_lotto({**ok, "id": "T-" + V1}, ora)
-    cattivi = [{**ok, "v": 2}, {**ok, "id": "xyz"}, {**ok, "id": V1.upper()}, {**ok, "punti": []},
+    cattivi = [{**ok, "v": 2}, {**ok, "id": "xyz"}, {**ok, "id": "T-" + V1}, {**ok, "id": V1.upper()}, {**ok, "punti": []},
                {**ok, "punti": [pt(ora), pt(ora)]}, {**ok, "punti": [pt(ora), pt(ora - 1)]},
                {**ok, "punti": [pt(ora - 31 * GIORNO)]}, {**ok, "punti": [pt(ora + 301)]},
                {**ok, "punti": [[ora, 91.0, 10.0, 5.0, 90.0, 5.0]]}, {**ok, "punti": [[ora, 53.0, 10.0, 5.0, 90.0, 0]]},

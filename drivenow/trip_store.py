@@ -12,8 +12,7 @@ deletes the batches received more than 30 days ago (the points go with them). Ea
    band and kind of day of the lights' archive. The average speed is ``somma_m / somma_s`` (m/s). It stays for ever.
 
 Privacy: the server keeps neither the token nor the Firebase user (``sub``): the only identifier in the database is the random id
-of the piece. The rate limit per token lives in memory (a keyed hash of ``sub``, 60 s). Batches with an id starting with "T-"
-(tests) are processed but never reach ``traffico`` nor the archive of the lights. No position, id or token goes to the log.
+of the piece. The rate limit per token lives in memory (a keyed hash of ``sub``, 60 s). No position, id or token goes to the log.
 The daily copy of ``traffico`` (``backup/viaggi-ricavati-AAAAMMGG.db``, last 7) holds no raw point.
 """
 
@@ -52,7 +51,7 @@ INTERVALLO_MIN = 0.8                # s: points closer than this are skipped (as
 BUCO_MAX = 3.0                      # s: a longer silence breaks the run of a trip
 PERCORSO_MIN_M, PERCORSO_MIN_S = 10.0, 3.0
 FUTURO_S = 300.0
-ID_VIAGGIO = re.compile(r"(T-)?[0-9a-f]{32}")
+ID_VIAGGIO = re.compile(r"[0-9a-f]{32}")
 
 TRAFFICO = """
 CREATE TABLE IF NOT EXISTS traffico (
@@ -75,7 +74,6 @@ CREATE TABLE IF NOT EXISTS lotti (
   t_inizio REAL NOT NULL, t_fine REAL NOT NULL, n INTEGER NOT NULL,
   ricevuto REAL NOT NULL,
   elaborato INTEGER NOT NULL DEFAULT 0,
-  prova INTEGER NOT NULL DEFAULT 0,
   UNIQUE (viaggio, t_telefono)
 );
 CREATE TABLE IF NOT EXISTS punti (
@@ -241,8 +239,8 @@ class ArchivioViaggi:
             try:
                 with self.conn:
                     cur = self.conn.execute(
-                        "INSERT INTO lotti (viaggio, t_telefono, t_inizio, t_fine, n, ricevuto, prova) VALUES (?,?,?,?,?,?,?)",
-                        (viaggio, t_telefono, punti[0][0], punti[-1][0], len(punti), ora, int(viaggio.startswith("T-"))))
+                        "INSERT INTO lotti (viaggio, t_telefono, t_inizio, t_fine, n, ricevuto) VALUES (?,?,?,?,?,?)",
+                        (viaggio, t_telefono, punti[0][0], punti[-1][0], len(punti), ora))
                     lotto = cur.lastrowid
                     self.conn.executemany("INSERT INTO punti (lotto, t, lat, lon, v, dir, prec) VALUES (?,?,?,?,?,?,?)",
                                           [(lotto,) + p for p in punti])
@@ -270,13 +268,13 @@ class ArchivioViaggi:
         return n
 
     def leggi(self, lotto: int):
-        """(id, test batch, elaborato, points [(t, lat, lon, v, dir, prec)]) or None if the batch is gone."""
+        """(id, elaborato, points [(t, lat, lon, v, dir, prec)]) or None if the batch is gone."""
         with self._db:
-            r = self.conn.execute("SELECT viaggio, prova, elaborato FROM lotti WHERE lotto=?", (lotto,)).fetchone()
+            r = self.conn.execute("SELECT viaggio, elaborato FROM lotti WHERE lotto=?", (lotto,)).fetchone()
             if r is None:
                 return None
             punti = self.conn.execute("SELECT t, lat, lon, v, dir, prec FROM punti WHERE lotto=? ORDER BY t", (lotto,)).fetchall()
-        return r[0], bool(r[1]), r[2], punti
+        return r[0], r[1], punti
 
     def chiudi_lotto(self, lotto: int, stato: int, traffico: List[tuple] = ()) -> None:
         """``elaborato`` = 1 (done) or 2 (discarded) and the passages for ``traffico``
@@ -532,15 +530,13 @@ class Elaboratore:
     def elabora(self, lotto: int) -> bool:
         """Process one batch; False if it was gone or already done. An error discards the batch (``elaborato`` = 2)."""
         letto = self.archivio.leggi(lotto)
-        if letto is None or letto[2] != 0:
+        if letto is None or letto[1] != 0:
             return False
-        viaggio, prova, _, punti = letto
+        viaggio, _, punti = letto
         try:
             tracce = self._abbina(punti)
-            traffico: List[tuple] = []
-            if not prova:
-                self._nell_archivio(self._eventi(tracce, viaggio), punti[-1][0])
-                traffico = self._traffico(tracce)
+            self._nell_archivio(self._eventi(tracce, viaggio), punti[-1][0])
+            traffico = self._traffico(tracce)
             self.archivio.chiudi_lotto(lotto, 1, traffico)
         except Exception:                           # one batch must not stop the thread
             _log("lotto scartato per un errore")

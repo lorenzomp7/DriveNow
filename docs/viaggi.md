@@ -13,7 +13,7 @@ Content-Type: application/json
 Content-Encoding: gzip
 
 gzip( {"v": 1,
-       "id": "<32 cifre esadecimali>" | "T-<32 cifre esadecimali>",   // identificativo casuale del pezzo di viaggio
+       "id": "<32 cifre esadecimali>",   // identificativo casuale del pezzo di viaggio
        "ora_invio": <s Unix, orologio del telefono all'invio>,        // facoltativo
        "punti": [[t, lat, lon, v, dir, prec], ...]} )
 ```
@@ -21,7 +21,7 @@ gzip( {"v": 1,
 `t` in secondi Unix dell'orologio del telefono, strettamente crescente; `v` in m/s o `null`; `dir` 0-360 o `null`; `prec`
 in metri, maggiore di 0. Un lotto è un pezzo di viaggio con un solo `id` (nuovo ogni 30 minuti; inizio e fine del viaggio li
 taglia il telefono). Con `ora_invio` il server sposta i `t` sul proprio orologio (`t + (ora del server - ora_invio)`, come per
-i passaggi di `/api/guida`); senza, si fida dell'orologio del telefono. Un `id` con prefisso `T-` è un lotto di prova.
+i passaggi di `/api/guida`); senza, si fida dell'orologio del telefono.
 
 Tetti (costanti di `trip_store.py`): 256 KB compressi, 2 MB dopo la decompressione (contro le «bombe» gzip), 3600 punti,
 6 lotti al minuto per token, corpo letto entro 10 s. Un solo punto sbagliato rifiuta tutto il lotto: mai dati parziali.
@@ -77,7 +77,7 @@ apre e `/api/status` dà `"viaggi": null`.
 
 | tabella | contenuto | durata |
 |---|---|---|
-| `lotti` | `id` del pezzo, primo `t` del telefono (per i duplicati), `t_inizio`, `t_fine`, `n`, `ricevuto` (ora del server), `elaborato` (0 da fare, 1 fatto, 2 scartato), `prova` | 30 giorni dalla ricezione |
+| `lotti` | `id` del pezzo, primo `t` del telefono (per i duplicati), `t_inizio`, `t_fine`, `n`, `ricevuto` (ora del server), `elaborato` (0 da fare, 1 fatto, 2 scartato) | 30 giorni dalla ricezione |
 | `punti` | `t` (orologio del server), `lat`, `lon`, `v`, `dir`, `prec` | come il suo lotto (cancellati in cascata) |
 | `traffico` | per strada × fascia × tipo di giorno: `n` passaggi, `somma_m`, `somma_s` | per sempre |
 
@@ -104,7 +104,6 @@ recuperano anche quelli rimasti fuori. Un errore su un lotto lo scarta (`elabora
    lunghezza percorsa e il tempo impiegato. La velocità media è `somma_m / somma_s`: **lunghezza diviso tempo di
    percorrenza**, non la media delle velocità al secondo (due passaggi a 10 e 14 m/s sulla stessa strada danno 11,7 m/s, non 12).
    Fascia e tipo di giorno sono quelli di 77 (ora locale dei semafori) all'inizio del tratto.
-4. I lotti `T-` sono elaborati ma non entrano in `traffico`, nell'archivio dei semafori né nel `ProbeLearner`.
 
 `/api/status` aggiunge `"viaggi": {"lotti_ricevuti" (dall'avvio), "lotti_in_coda", "punti_in_archivio", "spazio_mb"}` (o `null`):
 valori in memoria, aggiornati dal thread ogni minuto (lo spazio è la somma dei file della cartella dati, copie comprese).
