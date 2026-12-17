@@ -100,6 +100,9 @@ recuperano anche quelli rimasti fuori. Un errore su un lotto lo scarta (`elabora
    all'archivio di 77 (fonte `auto`): fermo → `rossi`, ripartenza → `verdi` e `partenze` un secondo di reazione prima,
    attraversamento → `verdi`. Il ciclo è quello confermato dal `ProbeLearner` o già in archivio per quell'accesso, fascia e
    tipo di giorno; senza ciclo gli eventi restano al solo `ProbeLearner`.
+   In pratica l'archivio dei semafori riceve le osservazioni dei viaggi **solo se il ciclo di quell'accesso è già noto** (da
+   Amburgo, dall'archivio o confermato dal `ProbeLearner`): su un deploy nuovo con soli telefoni, senza Amburgo, non c'è
+   nessun ciclo da cui partire e tutto resta al solo `ProbeLearner` (che riparte vuoto a ogni riavvio).
 3. **Traffico**: per ogni tratto di viaggio sulla stessa strada (almeno 10 m e 3 s, senza buchi oltre 3 s) si somma la
    lunghezza percorsa e il tempo impiegato. La velocità media è `somma_m / somma_s`: **lunghezza diviso tempo di
    percorrenza**, non la media delle velocità al secondo (due passaggi a 10 e 14 m/s sulla stessa strada danno 11,7 m/s, non 12).
