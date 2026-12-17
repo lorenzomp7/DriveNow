@@ -1,0 +1,9 @@
+{
+  "name": "DriveNow · Guida",
+  "short_name": "DriveNow",
+  "start_url": "guida.html",
+  "display": "standalone",
+  "background_color": "#0d1117",
+  "theme_color": "#0d1117",
+  "icons": [{"src": "logo.svg", "sizes": "any", "type": "image/svg+xml"}]
+}

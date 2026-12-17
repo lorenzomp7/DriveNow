@@ -1,0 +1,103 @@
+<!doctype html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>DriveNow · Guida</title>
+<meta name="theme-color" content="#0d1117">
+<link rel="icon" type="image/svg+xml" href="logo.svg">
+<link rel="manifest" href="guida.webmanifest">
+<style>
+  :root { --bg: #0d1117; --panel: #151b23; --card: #1b222c; --line: #2a3340; --text: #e6edf3; --muted: #8b98a8;
+          --accent: #38bdf8; --go: #22c55e; --slow: #f59e0b; --stop: #ef4444; color-scheme: dark; }
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  html, body { margin: 0; min-height: 100%; background: var(--bg); color: var(--text);
+               font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  body { display: flex; flex-direction: column; min-height: 100vh; }
+  button { font: inherit; color: inherit; }
+  a { color: var(--accent); }
+  .top { display: flex; align-items: center; gap: 12px; padding: 10px 16px; border-bottom: 1px solid var(--line);
+         background: var(--panel); }
+  .top img { width: 30px; height: 30px; }
+  h1 { font-size: 17px; margin: 0; }
+  .sub { margin: 0; font-size: 12px; color: var(--muted); }
+  #stato { margin-left: auto; font-size: 12px; color: var(--muted); }
+  /* L'avviso e' sempre in vista: non si chiude e non dipende dallo stato. */
+  .avviso { margin: 12px 16px 0; padding: 10px 12px; border: 1px solid var(--slow); border-radius: 10px;
+            background: #2a2110; color: #fcd34d; font-size: 14px; line-height: 1.4; }
+  main { flex: 1; display: flex; flex-direction: column; gap: 12px; padding: 12px 16px 24px; max-width: 34rem; width: 100%;
+         margin: 0 auto; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 14px; }
+  .card h2 { margin: 0 0 8px; font-size: 13px; text-transform: uppercase; letter-spacing: .8px; color: var(--muted); }
+  .card p { margin: 0 0 8px; font-size: 14px; line-height: 1.45; color: #c9d4df; }
+  .big { width: 100%; min-height: 56px; border-radius: 12px; border: 1px solid var(--accent); background: #0c3a52;
+         font-size: 18px; font-weight: 650; cursor: pointer; }
+  .big.fine { border-color: var(--line); background: var(--card); }
+  #messaggio { font-size: 15px; font-weight: 650; color: var(--muted); min-height: 1.4em; }
+  [data-tipo="consiglio"] #messaggio { color: var(--go); }
+  [data-tipo="sconosciuto"] #messaggio { color: var(--slow); }
+  #velocita { font-size: clamp(72px, 28vw, 140px); font-weight: 750; line-height: 1; font-variant-numeric: tabular-nums; }
+  #velocita + .unita { font-size: 18px; color: var(--muted); margin-left: 6px; }
+  .facts { margin: 12px 0 0; display: grid; gap: 8px; }
+  .facts div { display: flex; justify-content: space-between; gap: 10px; font-size: 18px; border-top: 1px solid var(--line);
+               padding-top: 8px; }
+  .facts dt { color: var(--muted); }
+  .facts dd { margin: 0; text-align: right; font-variant-numeric: tabular-nums; }
+  .hint { font-size: 12px; color: var(--muted); }
+  #nota { min-height: 1.2em; }
+</style>
+</head>
+<body>
+<header class="top">
+  <img src="logo.svg" alt="" width="30" height="30">
+  <div>
+    <h1>DriveNow</h1>
+    <p class="sub">Guida: la velocità giusta per non frenare</p>
+  </div>
+  <span id="stato" role="status">Fermo</span>
+</header>
+
+<p class="avviso" id="avviso">Non toccare il telefono mentre guidi: usalo sul supporto o fallo tenere a un passeggero.</p>
+
+<main>
+  <section class="card" id="consenso">
+    <h2>Prima di partire</h2>
+    <p>Per darti il consiglio la pagina invia al server la tua posizione, la velocità e la direzione, circa una volta al
+       secondo. Il server le usa per rispondere e non le conserva; nessun account, e il pseudonimo cambia a ogni viaggio.
+       Dettagli nella <a href="privacy.html">nota sulla privacy</a>.</p>
+  </section>
+
+  <section class="card" id="negata" hidden>
+    <h2>Posizione non consentita</h2>
+    <p>Senza la posizione non posso darti il consiglio, e non invio nulla al server. Per riattivarla:</p>
+    <p><strong>Chrome su Android:</strong> tocca il lucchetto accanto all'indirizzo, poi Autorizzazioni, Posizione, Consenti;
+       oppure Impostazioni, Impostazioni sito, Posizione.</p>
+    <p><strong>Safari su iPhone:</strong> Impostazioni, Privacy e sicurezza, Localizzazione, Siti web di Safari, scegli
+       questo sito e imposta «Durante l'uso». Poi ricarica la pagina.</p>
+  </section>
+
+  <button class="big" id="inizia" type="button">Inizia il viaggio</button>
+
+  <section class="card" id="pannello" data-tipo="nessuno" aria-live="off" hidden>
+    <h2>Velocità consigliata</h2>
+    <div id="messaggio">Nessun consiglio</div>
+    <div><span id="velocita">—</span><span class="unita">km/h</span></div>
+    <dl class="facts">
+      <div><dt>Fascia (km/h)</dt><dd id="fascia">—</dd></div>
+      <div><dt>Prossimo</dt><dd id="semaforo">—</dd></div>
+      <div><dt>Distanza</dt><dd id="distanza">—</dd></div>
+      <div><dt>Arrivo al semaforo</dt><dd id="secondi">—</dd></div>
+    </dl>
+  </section>
+
+  <button class="big fine" id="fine" type="button" hidden>Fine</button>
+
+  <p class="hint" id="nota" role="status"></p>
+  <p class="hint"><a href="index.html">Mappa</a> · <a href="privacy.html">Privacy</a></p>
+</main>
+<script src="config.js"></script>
+<script src="privacy.js"></script>
+<script src="guida.js"></script>
+</body>
+</html>

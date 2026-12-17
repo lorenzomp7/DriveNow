@@ -62,10 +62,17 @@
     return viaggio;
   }
 
-  function inviaAlServer(corpo) {
+  // ``ms``: dopo tanto la richiesta e' annullata (la pagina Guida non aspetta oltre 1,5 s)
+  function inviaAlServer(corpo, ms) {
     const base = (root.DRIVENOW_API || "").replace(/\/$/, "");
-    return fetch(base + "/api/guida", { method: "POST", headers: { "Content-Type": "application/json" },
-                                         body: JSON.stringify(corpo) });
+    const opzioni = { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(corpo) };
+    if (ms > 0 && typeof AbortController !== "undefined") {
+      const ac = new AbortController();
+      const timer = setTimeout(() => ac.abort(), ms);
+      opzioni.signal = ac.signal;
+      return fetch(base + "/api/guida", opzioni).finally(() => clearTimeout(timer));
+    }
+    return fetch(base + "/api/guida", opzioni);
   }
 
   root.DriveNowPrivacy = { TAGLIO_M, nuovoPseudonimo, nuovoViaggio, inviaAlServer };

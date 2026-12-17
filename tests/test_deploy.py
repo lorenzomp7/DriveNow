@@ -139,7 +139,9 @@ def test_nota_privacy_e_script_dei_viaggi_sul_sito():
     nota = " ".join(nota.split())
     assert "i passaggi ai semafori dei primi e degli ultimi 300 m di ogni viaggio non vengono mai inviati" in nota
     assert "la posizione per il consiglio parte anche da lì" in nota
-    assert "una libreria non ancora usata dalla pagina del guidatore (voce 75)" in nota
+    assert "non ancora usata" not in nota                      # la pagina del guidatore la usa (voce 75)
+    assert "coordinate GPS" in nota and "guida.html" in nota
+    assert "non tiene lo stato del filtro" in nota
     index = (ROOT / "web" / "index.html").read_text(encoding="utf-8")
     assert 'href="privacy.html"' in index
     js = (ROOT / "web" / "privacy.js").read_text(encoding="utf-8")
@@ -149,6 +151,25 @@ def test_nota_privacy_e_script_dei_viaggi_sul_sito():
     assert {"web/privacy.html", "web/privacy.js"} <= set(cp)
     # il server li serve anche dalla VM: web/ e' copiata per intero
     assert "COPY web ./web" in DOCKERFILE
+
+
+def test_pagina_guida_struttura_e_link():
+    guida = (ROOT / "web" / "guida.html").read_text(encoding="utf-8")
+    assert "<title>DriveNow · Guida</title>" in guida
+    assert '<link rel="manifest" href="guida.webmanifest">' in guida
+    assert guida.index('src="config.js"') < guida.index('src="privacy.js"') < guida.index('src="guida.js"')
+    assert "Non toccare il telefono mentre guidi" in guida
+    manifest = json.loads((ROOT / "web" / "guida.webmanifest").read_text(encoding="utf-8"))
+    assert manifest["name"] == "DriveNow · Guida" and manifest["short_name"] == "DriveNow"
+    assert manifest["start_url"] == "guida.html" and manifest["display"] == "standalone"
+    assert manifest["background_color"] == manifest["theme_color"] == "#0d1117"
+    assert manifest["icons"] == [{"src": "logo.svg", "sizes": "any", "type": "image/svg+xml"}]
+    assert (ROOT / "web" / "logo.svg").read_text(encoding="utf-8").lstrip().startswith("<svg")
+    assert 'href="guida.html"' in (ROOT / "web" / "index.html").read_text(encoding="utf-8")
+    assert 'href="guida.html"' in (ROOT / "web" / "privacy.html").read_text(encoding="utf-8")
+    pages = (ROOT / ".github" / "workflows" / "pages.yml").read_text(encoding="utf-8")
+    cp = re.search(r"^\s+cp (.+) _site/$", pages, re.M).group(1).split()
+    assert {"web/guida.html", "web/guida.js", "web/guida.webmanifest", "web/logo.svg"} <= set(cp)
 
 
 def test_compose_tetto_dei_guidatori_e_cpu():

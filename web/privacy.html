@@ -15,7 +15,7 @@
 <body>
 <main>
 <h1>Privacy</h1>
-<p><a href="index.html">&larr; Torna alla mappa</a></p>
+<p><a href="index.html">&larr; Torna alla mappa</a> · <a href="guida.html">Guida</a></p>
 <p>La posizione di chi guida è un dato personale. DriveNow ne usa il meno possibile: nessun account, nessun
 nome, nessuna traccia del viaggio.</p>
 
@@ -23,14 +23,16 @@ nome, nessuna traccia del viaggio.</p>
 <ul>
   <li>Un <strong>pseudonimo</strong> casuale, creato nel browser e cambiato a ogni viaggio: due viaggi dello stesso
       telefono non si collegano fra loro.</li>
-  <li>La strada, il punto sulla strada e la velocità, una volta al secondo, per avere il consiglio. Il server li
-      usa per rispondere e non li conserva: non li scrive su disco, non li tiene in memoria e non li unisce ai dati
-      della flotta. Di ogni pseudonimo ricorda soltanto l'istante dell'ultima richiesta, per almeno 10
-      secondi, per applicare i limiti; viene cancellato alla richiesta successiva dopo quei 10 secondi.</li>
+  <li>Dalla pagina <a href="guida.html">Guida</a>: le <strong>coordinate GPS</strong>, la velocità, la direzione e la
+      precisione del GPS, circa una volta al secondo, per avere il consiglio. Il server le usa per trovare la strada e
+      rispondere e non le conserva: non le scrive su disco, non le tiene in memoria e non le unisce ai dati della
+      flotta. Il filtro che ne stabilizza la posizione ha uno stato (strada, punto, velocità): il server non tiene lo
+      stato del filtro, lo rimanda al telefono insieme alla risposta e il telefono lo rimanda alla richiesta dopo. Di
+      ogni pseudonimo ricorda soltanto l'istante dell'ultima richiesta, per almeno 10 secondi, per applicare i limiti;
+      viene cancellato alla richiesta successiva dopo quei 10 secondi.</li>
   <li>I passaggi ai semafori arrivano con 300 m di ritardo: i passaggi ai semafori dei primi e degli ultimi 300 m
       di ogni viaggio non vengono mai inviati; la posizione per il consiglio parte anche da lì.</li>
-  <li><code>privacy.js</code> è una libreria non ancora usata dalla pagina del guidatore (voce 75): queste regole
-      sono scritte e provate nella libreria, ma oggi la pagina non le applica.</li>
+  <li>Pseudonimo e ritardo dei passaggi li applica <code>privacy.js</code>, che la pagina Guida usa per ogni invio.</li>
 </ul>
 
 <h2>Che cosa viene conservato</h2>
