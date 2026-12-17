@@ -1,7 +1,7 @@
 # Demo di DriveNow sulla VM Oracle (Amburgo dal vivo con SUMO), separata da ogni altro progetto: container e indirizzo propri
 # (drivenow.<IP con i trattini>.sslip.io). Il Caddy della VM la raggiunge per nome sulla rete Docker
 # "web" (bootstrap.sh di GateVM; deploy con il cancello di GateVM, progetto «drivenow»).
-# Lo stato (simulazione, flotta) resta in memoria. Solo l'archivio dei tempi dei semafori (voce 77, SQLite) sta sul volume
+# Lo stato (simulazione, flotta) resta in memoria. Solo gli archivi SQLite (tempi dei semafori, voce 77: semafori.db; viaggi, voce 85: viaggi.db) stanno sul volume
 # drivenow-data (/data), che sopravvive agli aggiornamenti del container. Su Render (piano Free, senza disco) non c'e' volume.
 services:
   drivenow:

@@ -464,3 +464,15 @@ def test_un_secondo_con_meno_di_tre_campioni_non_e_sicuro(tmp_path):
     store.campioni_min = 10 ** 6
     assert store.finestre(ACC, "", MARTEDI + 60 * (store.cicli_min + 2)) is None
     store.chiudi()
+
+
+def test_campioni_min_default_e_variabile_d_ambiente(tmp_path):
+    a = SignalStore.apri(tmp_path / "a", environ={})
+    assert a.campioni_min == 3
+    a.chiudi()
+    b = SignalStore.apri(tmp_path / "b", environ={"DRIVENOW_SEMAFORI_CAMPIONI_MIN": "5"})
+    assert b.campioni_min == 5
+    b.chiudi()
+    c = SignalStore.apri(tmp_path / "c", environ={"DRIVENOW_SEMAFORI_CAMPIONI_MIN": "0"})
+    assert c.campioni_min == 3
+    c.chiudi()

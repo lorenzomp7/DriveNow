@@ -56,11 +56,10 @@ celle della voce 76 non sono ancora fatte; la 76 la sostituirà.
   demo (`HamburgWorld`) non cambia: usa sempre la registrazione del 14/09/2023.
 - **Dalle auto** (`/api/guida`): il telefono manda i passaggi `{nodo, accesso, t}`; il server li tiene in coda con
   `{semaforo, accesso, secondo, conteggio}` (secondo sull'orologio del server, vedi `ora_invio` in
-  [guida-server.md](guida-server.md)), e il thread `archivio` svuota la coda ogni 10 s: ogni passaggio va a `ProbeLearner`
-  e, se il ciclo di quell'accesso è noto (timing confermato di `ProbeLearner`, o ciclo già in archivio per quella chiave),
-  conta come `verdi`. **Limite**: i passaggi dal telefono sono solo verdi e non danno ripartenze, quindi senza un ciclo già
-  noto (per esempio da Amburgo) restano al solo `ProbeLearner`. Le fermate e le ripartenze vere arriveranno con i viaggi
-  (voce 85).
+  [guida-server.md](guida-server.md)), e il thread `archivio` svuota la coda ogni 10 s: ogni passaggio va **solo** a
+  `ProbeLearner`, mai all'archivio. Motivo: i passaggi dal telefono sono solo verdi e `/api/guida` è aperta a tutti, quindi
+  scriverli nell'archivio permetterebbe di far risultare «certo» un secondo rosso. L'archivio riceve solo Amburgo e i
+  viaggi autenticati (voce 85).
 - **Età**: se una riga è più vecchia di `eta_max` giorni, i suoi conteggi ripartono da zero prima di sommare; se l'ultima
   osservazione di una chiave è più vecchia, `cicli` riparte da 0; se il ciclo cambia di 2 s o più le righe del vecchio ciclo
   si cancellano e `cicli` riparte. `cicli` conta i cicli distinti visti, solo quando l'indice del ciclo cresce: un evento
@@ -71,7 +70,8 @@ celle della voce 76 non sono ancora fatte; la 76 la sostituirà.
 `SignalStore.finestre(accesso, verso, t, orizzonte)` (usata dalla Guida come `windows_fn`, via `tempi`): la chiave
 (accesso, verso), poi (accesso, ''), per fascia e tipo di giorno di `t`. **«Non conosciuto»** (nessuna finestra, quindi
 affidabilità «nessuna») se manca la chiave, se `cicli` < `cicli_min`, se l'ultima osservazione è più vecchia di `eta_max`,
-o se nessun secondo ha dati. Per ogni secondo del ciclo `p = verdi / (verdi + rossi)` con righe non più vecchie di `eta_max`;
+o se nessun secondo ha dati. Un secondo conta solo se la sua chiave ha osservazioni di entrambi i colori (verdi e rossi) e almeno
+`campioni_min` campioni (default 3, `DRIVENOW_SEMAFORI_CAMPIONI_MIN`). Per ogni secondo del ciclo `p = verdi / (verdi + rossi)` con righe non più vecchie di `eta_max`;
 un secondo senza dati vale 0 (mai verde). Le finestre sono come quelle di `CyclePredictor.classed_windows`: «certa» da
 p ≥ 0,95, «probabile» da p ≥ 0,5, mai dentro 0,3-0,7; le parti probabili danno affidabilità «bassa». La fascia e il tipo
 di giorno sono quelli di `t` per tutto l'orizzonte (120 s).

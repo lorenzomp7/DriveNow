@@ -60,8 +60,8 @@ la lettura del corpo e l'attesa del lock.
   processo): non è fatto.
 - Pseudonimi scelti dal client: chi ne inventa 50 nuovi ogni 10 s può saturare il tetto `GUIDA_MAX` e far dare 429
   a tutti gli altri guidatori.
-- Chiunque può gonfiare i conteggi della coda con fino a 10 passaggi uguali per richiesta, e quindi i `verdi` di un
-  secondo nell'archivio dei tempi (voce 77): i conteggi non sono verificabili. Il rimedio sono i viaggi autenticati (voce 85).
+- Chiunque può gonfiare i conteggi della coda con fino a 10 passaggi uguali per richiesta: gonfia solo il `ProbeLearner`
+  (i passaggi della guida non entrano nell'archivio dei tempi, voce 77). I conteggi non sono verificabili.
 - Il secondo di un passaggio ha l'errore della rete (al più 1,5 s) anche con `ora_invio`.
 
 La demo (`python -m drivenow.server`) ferma la simulazione quando nessuna diretta (`/api/stream`) è aperta e la
