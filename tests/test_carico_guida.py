@@ -88,3 +88,28 @@ def test_workflow_carico_guida_senza_segreti_e_a_mano():
     assert "secrets." not in w                                   # nessuna chiave, nessun costo
     assert "GITHUB_STEP_SUMMARY" in w
     assert re.search(r"^permissions:\s*\n\s+contents: read$", w, re.M)
+
+
+def test_prestazioni_md_ha_data_e_commit():
+    md = (ROOT / "docs" / "prestazioni.md").read_text(encoding="utf-8")
+    intestazione = next(r for r in md.splitlines() if r.startswith("|") and "p95" in r)
+    colonne = [c.strip().lower() for c in intestazione.strip("|").split("|")]
+    for nome in ("data", "commit", "macchina", "cpu", "guidatori", "p50", "p95", "max", "errori"):
+        assert any(c.startswith(nome) for c in colonne), nome
+    righe = [r for r in md.splitlines() if re.match(r"\|\s*\d{4}-\d{2}-\d{2}\s*\|", r)]
+    assert righe
+    for r in righe:
+        celle = [c.strip() for c in r.strip("|").split("|")]
+        assert len(celle) == len(colonne), r
+        assert re.fullmatch(r"[0-9a-f]{7,}", celle[1]), r
+    # la misura locale non si spaccia per quella di GitHub Actions
+    assert "locale, non Actions" in md
+    assert "CELLE_MAX_MB" in md and "voce 76" in md
+
+
+def test_compose_tetto_dei_guidatori_provvisorio_finche_manca_la_misura_su_actions():
+    compose = (ROOT / "deploy" / "compose.yml").read_text(encoding="utf-8")
+    assert re.search(r'^\s+DRIVENOW_GUIDA_MAX: "50"$', compose, re.M)
+    commento = compose.split("DRIVENOW_GUIDA_MAX")[0].rstrip().splitlines()[-1]
+    assert "provvisori" in commento and "docs/prestazioni.md" in commento and "carico-guida.yml" in commento
+    assert "CELLE_MAX_MB" not in compose                         # voce 76 non fatta: non si inventa un tetto

@@ -66,3 +66,6 @@ VM Oracle; il test `test_tempi_di_risposta_p95_sotto_100_ms` ripete la misura e 
 - n = 200 richieste con 200 pseudonimi diversi, una dopo l'altra, `GUIDA_MAX` = 200: p50 = 0,96 ms, p95 = 1,46 ms,
   massimo 8,62 ms (tempo visto dal client, connessione compresa). Una sola serie, su una sola macchina.
 - Non coprono le richieste contemporanee, la rete vera né una cella con dati veri.
+
+La prova di carico con più guidatori contemporanei (`tools/carico_guida.py`, workflow `carico-guida.yml`) e il tetto `DRIVENOW_GUIDA_MAX`
+sono in [prestazioni.md](prestazioni.md).
