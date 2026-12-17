@@ -37,7 +37,7 @@ def test_senza_tempi_il_semaforo_e_sconosciuto_mai_verde():
     assert r["affidabilita"] == "nessuna"
     assert r["consiglio"]["kind"] not in ("go", "slow", "stop")
     assert r["consiglio"]["target"] is None
-    assert r["semaforo"] == {"nodo": _edge(net).to_node, "distanza": 100.0}
+    assert r["semaforo"] == {"nodo": _edge(net).to_node, "distanza": 100.0, "accesso": _edge(net).id}
     assert r["secondi"] is None
     assert r["fascia"] == {"low": None, "high": None}        # nemmeno il limite di velocita' come tetto
     assert set(r) == {"consiglio", "fascia", "semaforo", "secondi", "affidabilita"}
@@ -279,6 +279,11 @@ def test_http_client_lento_un_byte_alla_volta_ha_una_scadenza_totale(monkeypatch
         srv.shutdown()
 
 
+def _acc(net, nodo):
+    """Una strada che arriva al nodo."""
+    return next(e.id for e in net.edges.values() if e.to_node == nodo)
+
+
 def _nodi(net):
     sig = [n.id for n in net.nodes.values() if n.kind == "signal"]
     other = next(n.id for n in net.nodes.values() if n.kind != "signal")
@@ -291,29 +296,36 @@ def test_la_coda_nasce_vuota_e_tiene_solo_aggregati_per_semaforo():
     t = [1000.0]
     g = Guida(net, None, 50, now=lambda: t[0])
     assert len(g.coda) == 0
-    passaggi = [{"nodo": sig[0], "t": 950.0}, {"nodo": sig[0], "t": 959.9}, {"nodo": sig[1], "t": 955.0},
-                {"nodo": sig[0], "t": 899.0}]      # un altro intervallo di 60 s
+    A0, A1 = _acc(net, sig[0]), _acc(net, sig[1])
+    passaggi = [{"nodo": sig[0], "accesso": A0, "t": 950.0}, {"nodo": sig[0], "accesso": A0, "t": 950.4},
+                {"nodo": sig[1], "accesso": A1, "t": 955.0}, {"nodo": sig[0], "accesso": A0, "t": 899.0}]
     assert g.rispondi(_body(net, passaggi=passaggi))[0] == 200
-    assert sorted((a["semaforo"], a["intervallo"], a["conteggio"]) for a in g.coda) == sorted([
-        (sig[0], 900, 2), (sig[1], 900, 1), (sig[0], 840, 1)])
+    assert sorted((a["semaforo"], a["accesso"], a["secondo"], a["conteggio"]) for a in g.coda) == sorted([
+        (sig[0], A0, 950, 2), (sig[1], A1, 955, 1), (sig[0], A0, 899, 1)])
     for a in g.coda:
-        assert set(a) == {"semaforo", "intervallo", "conteggio"}
-    # niente pseudonimo, posizione o strada nella coda
-    assert "a1" not in repr(list(g.coda)) and _edge(net).id not in repr(list(g.coda))
+        assert set(a) == {"semaforo", "accesso", "secondo", "conteggio"}
+    # niente pseudonimo ne' posizione nella coda (l'accesso e' la strada che arriva al semaforo, non dove sta l'auto)
+    assert "a1" not in repr(list(g.coda)) and "pos" not in repr(list(g.coda))
 
 
 def test_la_coda_scarta_nodi_non_semaforo_tempi_assurdi_e_voci_malformate():
     net = demo_city()
     sig, other = _nodi(net)
     g = Guida(net, None, 50, now=lambda: 1000.0)
-    brutti = [{"nodo": other, "t": 990.0}, {"nodo": "nessuno", "t": 990.0}, {"nodo": sig[0], "t": 5000.0},
-              {"nodo": sig[0], "t": 1.0}, {"nodo": sig[0], "t": float("nan")}, {"nodo": sig[0]}, "x", 7,
-              {"nodo": 3, "t": 990.0}, {"nodo": sig[0], "t": "990"}]
-    assert g.rispondi(_body(net, passaggi=brutti))[0] == 200
+    A0 = _acc(net, sig[0])
+    brutti = [{"nodo": other, "accesso": _acc(net, other), "t": 990.0}, {"nodo": "nessuno", "accesso": A0, "t": 990.0},
+              {"nodo": sig[0], "accesso": A0, "t": 5000.0}, {"nodo": sig[0], "accesso": A0, "t": 1.0},
+              {"nodo": sig[0], "accesso": A0, "t": float("nan")}, {"nodo": sig[0], "accesso": A0}, "x", 7,
+              {"nodo": 3, "accesso": A0, "t": 990.0}, {"nodo": sig[0], "accesso": A0, "t": "990"},
+              {"nodo": sig[0], "t": 990.0},                                       # senza accesso
+              {"nodo": sig[0], "accesso": 5, "t": 990.0}, {"nodo": sig[0], "accesso": "nessuna", "t": 990.0},
+              {"nodo": sig[0], "accesso": _acc(net, other), "t": 990.0}]         # una strada che non arriva a quel nodo
+    assert g.rispondi(_body(net, passaggi=brutti[:10]))[0] == 200
+    assert g.rispondi(_body(net, p="a2", passaggi=brutti[10:]))[0] == 200
     assert len(g.coda) == 0
     # passaggi che non e' una lista, o troppi: richiesta sbagliata
     assert g.rispondi(_body(net, p="b", passaggi="x"))[0] == 400
-    assert g.rispondi(_body(net, p="c", passaggi=[{"nodo": sig[0], "t": 990.0}] * 11))[0] == 400
+    assert g.rispondi(_body(net, p="c", passaggi=[{"nodo": sig[0], "accesso": A0, "t": 990.0}] * 11))[0] == 400
     assert len(g.coda) == 0
 
 
@@ -322,15 +334,16 @@ def test_orologio_del_telefono_avanti_corretto_con_ora_invio():
     sig, _ = _nodi(net)
     g = Guida(net, None, 50, now=lambda: 1000.0)
     # il telefono e' avanti di 120 s: il passaggio di 30 s fa e' per lui a 1090, l'invio a 1120
-    passaggio = [{"nodo": sig[0], "t": 1090.0}]
+    A0 = _acc(net, sig[0])
+    passaggio = [{"nodo": sig[0], "accesso": A0, "t": 1090.0}]
     assert g.rispondi(_body(net, p="senza", passaggi=passaggio))[0] == 200
     assert len(g.coda) == 0                                      # senza ora_invio: scartato come prima
     assert g.rispondi(_body(net, p="con", passaggi=passaggio, ora_invio=1120.0))[0] == 200
-    assert [(a["semaforo"], a["intervallo"]) for a in g.coda] == [(sig[0], 960)]       # 1000 - 30 = 970 -> 960
+    assert [(a["semaforo"], a["secondo"]) for a in g.coda] == [(sig[0], 970)]          # 1000 - 30
     # un ora_invio non numerico vale come assente; un passaggio ancora fuori tempo dopo la correzione e' scartato
     g2 = Guida(net, None, 50, now=lambda: 1000.0)
     assert g2.rispondi(_body(net, p="x", passaggi=passaggio, ora_invio="1120"))[0] == 200
-    assert g2.rispondi(_body(net, p="y", passaggi=[{"nodo": sig[0], "t": 100.0}], ora_invio=1120.0))[0] == 200
+    assert g2.rispondi(_body(net, p="y", passaggi=[{"nodo": sig[0], "accesso": A0, "t": 100.0}], ora_invio=1120.0))[0] == 200
     assert len(g2.coda) == 0
 
 
@@ -338,7 +351,7 @@ def test_una_richiesta_rifiutata_non_mette_nulla_in_coda():
     net = demo_city()
     sig, _ = _nodi(net)
     g = Guida(net, None, 50, now=lambda: 1000.0)
-    p = [{"nodo": sig[0], "t": 990.0}]
+    p = [{"nodo": sig[0], "accesso": _acc(net, sig[0]), "t": 990.0}]
     assert g.rispondi(_body(net, passaggi=p))[0] == 200
     assert g.rispondi(_body(net, passaggi=p))[0] == 429       # stesso pseudonimo, troppo presto
     assert g.rispondi(_body(net, edge="no-such-edge", p="b", passaggi=p))[0] == 400
@@ -352,10 +365,10 @@ def test_la_coda_ha_un_tetto():
     g = Guida(net, None, 4, now=lambda: t[0])
     for i in range(30):
         t[0] += 61.0
-        g.rispondi(_body(net, p="a", passaggi=[{"nodo": sig[0], "t": t[0] - 1}]))
+        g.rispondi(_body(net, p="a", passaggi=[{"nodo": sig[0], "accesso": _acc(net, sig[0]), "t": t[0] - 1}]))
     assert len(g.coda) == 4
     assert g.coda.maxlen == 4
-    assert [a["intervallo"] for a in g.coda] == sorted(a["intervallo"] for a in g.coda)
+    assert [a["secondo"] for a in g.coda] == sorted(a["secondo"] for a in g.coda)
 
 
 def test_stato_guidatori_celle_e_tempi_di_risposta():
@@ -463,7 +476,7 @@ def test_passaggi_in_coda_solo_dopo_il_consiglio():
 
     g._consiglio = rotto
     with pytest.raises(RuntimeError):
-        g.rispondi(_body(net, passaggi=[{"nodo": nodo, "t": 990.0}]))
+        g.rispondi(_body(net, passaggi=[{"nodo": nodo, "accesso": _acc(net, nodo), "t": 990.0}]))
     assert len(g.coda) == 0
 
 
@@ -613,7 +626,7 @@ def test_http_lat_lon_e_passaggi_in_coda_anche_se_incerto():
     guida = Guida(net, None, 50)
     sim, runner, srv, base = _server(guida)
     try:
-        code, r = _post(base, _gps_body(net, proj, e, pos, prec=31.0, passaggi=[{"nodo": nodo, "t": guida.now() - 5}]))
+        code, r = _post(base, _gps_body(net, proj, e, pos, prec=31.0, passaggi=[{"nodo": nodo, "accesso": e.id, "t": guida.now() - 5}]))
         assert code == 200 and r["abbinamento"] == "incerto" and r["stato"] is None
         assert len(guida.coda) == 1 and guida.coda[0]["semaforo"] == nodo
         code, r = _post(base, _gps_body(net, proj, e, pos, p="a2"))

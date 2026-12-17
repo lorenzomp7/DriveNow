@@ -3,7 +3,7 @@
 // e quelli degli ultimi 300 m (non maturano mai prima della fine). La posizione per il consiglio parte comunque.
 //
 //   const viaggio = DriveNowPrivacy.nuovoViaggio(DriveNowPrivacy.inviaAlServer);
-//   viaggio.campione({edge, pos, v, metri, passaggio: "nodo-del-semaforo-appena-passato", t});  // ogni secondo
+//   viaggio.campione({edge, pos, v, metri, passaggio: {nodo, accesso}, t});  // ogni secondo
 //   viaggio.campione({lat, lon, v, dir, prec, stato, metri, passaggio, t});    // dal telefono (pagina Guida)
 //   viaggio.fine();   // i passaggi non ancora maturi vengono buttati
 //
@@ -30,7 +30,9 @@
     viaggio.campione = function (c) {
       if (viaggio.finito) return;
       if (c.passaggio && c.metri >= TAGLIO_M) {
-        attesa.push({ nodo: c.passaggio, t: c.t !== undefined ? c.t : Date.now() / 1000, metri: c.metri });
+        // il passaggio e' {nodo, accesso} (la strada che arriva al semaforo) o, come prima, il solo nodo
+        const p = typeof c.passaggio === "string" ? { nodo: c.passaggio } : c.passaggio;
+        attesa.push({ nodo: p.nodo, accesso: p.accesso, t: c.t !== undefined ? c.t : Date.now() / 1000, metri: c.metri });
       }
       let pronti = attesa.filter((a) => c.metri - a.metri >= TAGLIO_M).slice(0, PASSAGGI_MAX);
       const corpo = { p: viaggio.pseudonimo };
@@ -41,7 +43,7 @@
       }
       // il corpo non supera mai CORPO_MAX byte: i passaggi in eccesso restano in attesa per la richiesta dopo
       // con i passaggi parte anche l'ora del telefono all'invio: il server corregge l'orologio sbagliato
-      const lista = (n) => pronti.slice(0, n).map((a) => ({ nodo: a.nodo, t: a.t }));
+      const lista = (n) => pronti.slice(0, n).map((a) => ({ nodo: a.nodo, accesso: a.accesso, t: a.t }));
       const con = (n) => Object.assign({}, corpo, { passaggi: lista(n), ora_invio: Date.now() / 1000 });
       let n = pronti.length;
       while (n > 0 && byte(con(n)) > CORPO_MAX) n--;

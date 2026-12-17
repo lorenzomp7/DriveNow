@@ -37,7 +37,6 @@ TTL = 10.0         # s: a driver counts as active (only the instant of its last 
 INTERVALLO_MIN = 0.8   # s: least time between two requests of a pseudonym (a phone sending every 1.0 s with jitter passes)
 CAMPIONI_MAX = 200  # answer times kept for /api/status (apart from GUIDA_MAX)
 PASSAGGI_MAX = 10  # passages a request may carry
-BUCKET = 60        # s: aggregation interval of the passages sent towards the archive
 PASSAGGIO_ETA = 600.0  # s: older passages (or in the future) are not counted
 
 
@@ -86,9 +85,10 @@ class Guida:
         # pseudonym -> time of its last accepted request: the active drivers. Never the position, edge or
         # speed. Never more than ``guida_max`` entries; the expired ones (older than TTL) are dropped at every
         # access (request, status) and no cleaning thread exists. Not the fleet's database.
-        # Towards the archive of the lights (voce 77): only counts per light and minute, {"semaforo",
-        # "intervallo", "conteggio"}; no pseudonym, position or edge. Born empty, never above ``guida_max``: beyond
-        # that the oldest aggregates are lost (deque ``maxlen``).
+        # Towards the archive of the lights (voce 77): only counts per light, approach and second,
+        # {"semaforo", "accesso", "secondo", "conteggio"}; no pseudonym or position. Born empty, never above
+        # ``guida_max``: beyond that the oldest aggregates are lost (deque ``maxlen``). The ``archivio`` thread empties it
+        # every 10 s (``signal_store.consuma_coda``).
         self.coda: deque = deque(maxlen=guida_max)
         # s of the advice computation only (not body reading, not the lock wait): for /api/status
         self.durate: deque = deque(maxlen=CAMPIONI_MAX)
@@ -186,7 +186,8 @@ class Guida:
                     "risposta_ms": {"p50": ms(0.50), "p95": ms(0.95), "n": n}}
 
     def _in_coda(self, passaggi, t: float, ora_invio: Optional[float] = None) -> None:
-        """Count the passages at lights (``{"nodo", "t"}``); anything else is dropped.
+        """Count the passages at lights (``{"nodo", "accesso", "t"}``, ``accesso`` the road that reaches the light); anything
+        else is dropped. A queue entry is ``{"semaforo", "accesso", "secondo" (server clock), "conteggio"}``.
 
         ``t`` of a passage is the phone's clock. With ``ora_invio`` (the phone's clock at the moment of sending) the
         passage is moved to the server's clock: ``ts + (t - ora_invio)``; what remains is the network delay (at
@@ -195,20 +196,21 @@ class Guida:
         for x in passaggi:
             if not isinstance(x, dict):
                 continue
-            nodo, ts = x.get("nodo"), _numero(x.get("t"))
+            nodo, accesso, ts = x.get("nodo"), x.get("accesso"), _numero(x.get("t"))
             node = self.net.nodes.get(nodo) if isinstance(nodo, str) else None
-            if node is None or node.kind != "signal" or ts is None:
-                continue
+            strada = self.net.edges.get(accesso) if isinstance(accesso, str) else None
+            if node is None or node.kind != "signal" or ts is None or strada is None or strada.to_node != nodo:
+                continue                     # not a light, or an approach that does not reach it: dropped
             ts += correzione
             if not t - PASSAGGIO_ETA <= ts <= t + 1.0:
                 continue
-            intervallo = int(ts // BUCKET) * BUCKET
+            secondo = int(ts)
             for a in self.coda:
-                if a["semaforo"] == nodo and a["intervallo"] == intervallo:
+                if a["semaforo"] == nodo and a["accesso"] == accesso and a["secondo"] == secondo:
                     a["conteggio"] += 1
                     break
             else:
-                self.coda.append({"semaforo": nodo, "intervallo": intervallo, "conteggio": 1})
+                self.coda.append({"semaforo": nodo, "accesso": accesso, "secondo": secondo, "conteggio": 1})
 
     def _consiglio(self, edge: str, pos: float, v: float, t: float) -> Dict:
         adv, first = self.advisor.advise([edge], 0, pos, v, t, {})
@@ -221,6 +223,9 @@ class Guida:
         semaforo = None
         if first is not None and first.kind in ("signal", "unknown"):
             semaforo = {"nodo": first.node, "distanza": round(first.distance, 1)}
+            # the road that reaches the light (the route is this edge alone): the phone sends it back with the passage
+            if first.node == self.net.edges[edge].to_node:
+                semaforo["accesso"] = edge
         return {"consiglio": {"kind": kind, "target": target},
                 "fascia": fascia,
                 "semaforo": semaforo,

@@ -62,12 +62,13 @@
              secondi: finito(r.secondi) ? Math.round(r.secondi) + " s" : "semaforo non conosciuto" };
   }
 
-  // Il nodo del semaforo appena passato, se la risposta nuova non lo mostra piu' e la precedente lo dava a meno di 30 m.
+  // Il semaforo appena passato ({nodo, accesso}: la strada che ci arriva), se la risposta nuova non lo mostra piu' e la
+  // precedente lo dava a meno di 30 m.
   function passaggio(prec, nuova) {
     if (!prec || !nuova || prec.abbinamento !== "certo" || nuova.abbinamento !== "certo") return null;
     const a = prec.semaforo, b = nuova.semaforo;
     if (!a || a.distanza > PASSAGGIO_M) return null;
-    return !b || b.nodo !== a.nodo ? a.nodo : null;
+    return !b || b.nodo !== a.nodo ? { nodo: a.nodo, accesso: a.accesso } : null;
   }
 
   // Quando mandare la prossima richiesta: "invia", "attendi" (non ora) — mai due in volo, al massimo una al secondo,
@@ -199,8 +200,8 @@
       const prec = rispostaPrec;
       risposta = j; rispostaOra = Date.now(); rispostaPrec = j;
       if (j.stato) statoFiltro = j.stato;   // dopo una risposta «incerta» si rimanda l'ultimo stato buono (il server lo scarta dopo 5 s)
-      const nodo = passaggio(prec, j);
-      if (nodo) passaggioPendente = nodo;
+      const passato = passaggio(prec, j);
+      if (passato) passaggioPendente = passato;
     }).catch(() => {
       if (viaggio !== v) return;
       risposta = null; rispostaPrec = null; statoFiltro = null;

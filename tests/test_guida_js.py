@@ -89,7 +89,7 @@ def test_pannello_con_consiglio_semaforo_sconosciuto_e_nessun_semaforo():
 
 def test_passaggio_dal_cambio_di_semaforo():
     r = _node("""
-      const R = (nodo, d, ok = true) => ({abbinamento: ok ? "certo" : "incerto", semaforo: nodo ? {nodo, distanza: d} : null});
+      const R = (nodo, d, ok = true) => ({abbinamento: ok ? "certo" : "incerto", semaforo: nodo ? {nodo, distanza: d, accesso: "via-" + nodo} : null});
       console.log(JSON.stringify([
         G.passaggio(R("A", 20), R("B", 150)),      // passato A (a 20 m), ora si vede B
         G.passaggio(R("A", 20), R(null)),          // passato A, davanti non c'e' piu' nulla
@@ -99,7 +99,8 @@ def test_passaggio_dal_cambio_di_semaforo():
         G.passaggio(R("A", 20, false), R("B", 9)), // risposta precedente incerta
         G.passaggio(null, R("B", 9)),
         G.passaggio(R(null), R("B", 9))]));""")
-    assert r == ["A", "A", None, None, None, None, None, None]
+    A = {"nodo": "A", "accesso": "via-A"}          # il nodo e la strada che ci arriva (serve all'archivio dei tempi)
+    assert r == [A, A, None, None, None, None, None, None]
 
 
 def test_decisione_di_invio_ogni_uno_o_due_secondi():

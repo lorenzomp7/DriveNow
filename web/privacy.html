@@ -37,9 +37,11 @@ nome, nessuna traccia del viaggio.</p>
 
 <h2>Che cosa viene conservato</h2>
 <ul>
-  <li>Dei passaggi ai semafori restano solo <strong>conteggi aggregati</strong> per semaforo e per minuto, senza
-      pseudonimo, posizione o strada. Oggi stanno in una coda in memoria del server; un archivio vero non c'è
-      ancora.</li>
+  <li>Dei passaggi ai semafori restano solo <strong>conteggi aggregati</strong> per semaforo, per strada d'arrivo e per
+      secondo, senza pseudonimo né posizione. Stanno al più 10 secondi in una coda in memoria del server; poi
+      entrano, come semplice conteggio per secondo del ciclo del semaforo, fascia oraria e tipo di giorno (feriale,
+      sabato, festivo) e <em>senza data</em>, nell'archivio dei tempi dei semafori, che sta sul server della demo (non
+      c'è sul servizio di riserva).</li>
   <li>I <strong>log</strong> del server non contengono coordinate né il corpo delle richieste.</li>
   <li>La mappa dimostrativa non invia la tua posizione.</li>
 </ul>

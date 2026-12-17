@@ -182,3 +182,14 @@ def test_ora_invio_solo_con_i_passaggi_e_corpo_sotto_1024_byte():
     assert all("ora_invio" not in b for b in senza)
     assert all(isinstance(b["ora_invio"], float) and abs(b["ora_invio"] - r["dopo"]) < 5 for b in con)
     assert max(r["byte"]) <= 1024
+
+
+def test_il_passaggio_porta_anche_l_accesso():
+    r = _node("""
+      const inviati = [];
+      const v = P.nuovoViaggio((b) => inviati.push(b));
+      v.campione({edge: "e", pos: 400, v: 5, metri: 400, passaggio: {nodo: "A", accesso: "via-A"}, t: 1});
+      v.campione({edge: "e", pos: 450, v: 5, metri: 450, passaggio: "B", t: 2});      // solo il nodo: resta com'era
+      v.campione({edge: "e", pos: 800, v: 5, metri: 800});
+      console.log(JSON.stringify(inviati.map((b) => b.passaggi || null)));""")
+    assert r[-1] == [{"nodo": "A", "accesso": "via-A", "t": 1}, {"nodo": "B", "t": 2}]
