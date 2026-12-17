@@ -494,7 +494,11 @@ class Elaboratore:
                 continue
             t, edge, pos, v = p
             if prima is not None and prima[1] != edge and t - prima[0] <= BUCO_MAX and self._semaforo_di(prima[1]):
-                passo(t, prima[1], 0.0, v, True)       # the road that ended in a light: the line is crossed
+                # the road that ended in a light: the line is crossed, at the instant interpolated between the two points
+                resto = self.net.edges[prima[1]].length - prima[2]
+                totale = resto + pos
+                tl = prima[0] + (t - prima[0]) * resto / totale if totale > 0 and resto >= 0 else t
+                passo(tl, prima[1], 0.0, v, True)
             L = self.net.edges[edge].length
             passo(t, edge, L - pos if self._semaforo_di(edge) else 1e9, v, False)
             prima = p

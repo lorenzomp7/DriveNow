@@ -287,3 +287,13 @@ def test_lotto_con_punti_vecchi_si_cancella_dalla_data_dei_punti_non_da_quella_d
     assert arch.pulisci() == 1
     assert arch.conn.execute("SELECT count(*) FROM punti").fetchone()[0] == 0
     assert arch.conn.execute("SELECT * FROM traffico").fetchall() == prima
+
+
+def test_attraversamento_interpolato_tra_i_due_punti(mondo):
+    arch, el, sem, probe, ora, _ = mondo
+    A, B = _strada()
+    t0 = MARTEDI_7_30
+    # 10 m prima della linea, poi 20 m sulla strada dopo, 3 s piu' tardi: la linea (a 10 m su 30) e' passata a t0 + 1 s
+    eventi = el._eventi([(t0, A.id, A.length - 10.0, 10.0), (t0 + 3.0, B.id, 20.0, 10.0)], "v")
+    verdi = [e for e in eventi if e[0] == "verde"]
+    assert len(verdi) == 1 and verdi[0][1] == A.id and verdi[0][2] == pytest.approx(t0 + 1.0, rel=0, abs=1e-6)
