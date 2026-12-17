@@ -6,8 +6,8 @@ Willy-Brandt-Straße. Il server è quello vero (`make_handler`, abbinamento e Ka
 generatore di carico, fissato a un core (`--una-cpu`, come `cpus: 1` del container sulla VM). I tempi sono quelli visti dal
 client, connessione compresa, e includono il lavoro del generatore: sono prudenti.
 
-Comando: `python tools/carico_guida.py --guidatori 25,50,100,200 --durata 30 --seme 1 --una-cpu`. Ultima riga: `guida_max_suggerito=N`,
-il livello più alto con p95 < 100 ms e nessun 5xx né timeout.
+Comando: `python tools/carico_guida.py --guidatori 25,50,100,200 --durata 30 --seme 1 --una-cpu`. Le righe 400 e 800 hanno durata 10 s: comando non registrato, con ogni probabilità `--guidatori 400,800 --durata 10 --seme 1 --una-cpu` (non confermato). Ultima riga: `guida_max_suggerito=N`,
+il livello più alto con p95 < 100 ms e nessun 5xx, timeout né 429 (qui un 429 vuol dire «core saturo», vedi sotto).
 
 | data | commit | macchina | cpu | guidatori | durata | p50 ms | p95 ms | max ms | errori |
 |---|---|---|---|---|---|---|---|---|---|
@@ -24,7 +24,7 @@ Come leggere i numeri:
 
 - **I 429 a 800 guidatori non sono un errore del programma.** Lo strumento alza il tetto `GUIDA_MAX` sopra il numero di
   guidatori simulati (così il tetto non falsa la misura) e invia a 1,00–1,15 s: i 429 sono quindi il limite di frequenza per
-  pseudonimo (0,8 s), che scatta quando il core è saturo: una risposta in ritardo (fino al timeout di 1 s) fa arrivare la
+  pseudonimo (0,8 s), che scatta quando il core è saturo: una risposta in ritardo (fino al timeout di 2 s, `TIMEOUT_S` in `tools/carico_guida.py`) fa arrivare la
   richiesta successiva troppo vicina alla precedente, e il server la rifiuta apposta con 429 invece di lavorarla. Il numero
   esatto (37 nella misura precedente, 104 in questa) cambia da una misura all'altra; sono il segnale che 800 è oltre il
   livello sano (400), non un malfunzionamento. In produzione il tetto di guidatori attivi è `DRIVENOW_GUIDA_MAX` (50,
@@ -37,7 +37,7 @@ Come leggere i numeri:
 
 ## Valore di `DRIVENOW_GUIDA_MAX`
 
-Regola scelta (Lorenzo): **metà del livello massimo sano** (p95 < 100 ms e zero 5xx), misurato su un runner di GitHub Actions
+Regola scelta (Lorenzo): **metà del livello massimo sano** (p95 < 100 ms, zero 5xx, zero timeout e zero 429), misurato su un runner di GitHub Actions
 fissato a un core (workflow `carico-guida.yml`, lanciato a mano). **Non c'è ancora nessuna misura su Actions**: le righe qui
 sopra sono locali, non Actions, e non servono a scegliere il tetto. Finché il workflow non ha girato, `deploy/compose.yml`
 tiene il valore provvisorio 50. Il valore finale è la metà del `guida_max_suggerito` del primo run (se tutti i livelli
