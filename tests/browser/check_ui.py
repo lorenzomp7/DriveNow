@@ -1,4 +1,5 @@
 """Browser smoke checks against a real demo server; no AI/API key required."""
+import json
 import re
 import os
 import sys
@@ -649,6 +650,403 @@ def check_privacy():
         _stop(runner, server)
 
 
+# ---------------------------------------------------------------------------------------------------------------
+# Voce 75: la pagina Guida (web/guida.html). La geolocalizzazione, il Wake Lock e la rete di fetch sono finti nella
+# pagina (add_init_script), l'orologio e' quello di page.clock: un «secondo» di viaggio costa un run_for(1000), non
+# un secondo vero. Il server e' quello vero, sulla rete Willy-Brandt (con coordinate) e un orologio finto.
+
+GUIDA_INIT = """
+(() => {
+  const watchers = new Map(); let nextId = 0;
+  window.__geo = { watches: 0, cleared: 0, opts: null };
+  window.__wake = { requests: 0, released: 0, refuse: false };
+  window.__req = []; window.__resp = [];
+  Object.defineProperty(navigator, 'geolocation', { configurable: true, value: {
+    watchPosition(ok, err, opts) { nextId += 1; watchers.set(nextId, { ok, err }); window.__geo.watches += 1;
+                                   window.__geo.opts = opts; return nextId; },
+    clearWatch(id) { watchers.delete(id); window.__geo.cleared += 1; },
+    getCurrentPosition() {} } });
+  window.__push = (lat, lon, acc, speed, heading) => {
+    const p = { coords: { latitude: lat, longitude: lon, accuracy: acc, speed, heading }, timestamp: Date.now() };
+    for (const w of watchers.values()) w.ok(p);
+  };
+  window.__fail = (code) => { for (const w of watchers.values()) w.err({ code, message: 'finto' }); };
+  Object.defineProperty(navigator, 'wakeLock', { configurable: true, value: {
+    request: async () => { if (window.__wake.refuse) throw new Error('refused'); window.__wake.requests += 1;
+                           return { release: async () => { window.__wake.released += 1; } }; } } });
+  const f = window.fetch.bind(window);
+  window.fetch = (u, o) => {
+    if (String(u).includes('/api/guida')) {
+      window.__req.push({ t: Date.now(), body: JSON.parse(o.body) });
+      const p = f(u, o);
+      p.then((r) => r.clone().json().then((j) => window.__resp.push({ status: r.status, json: j }),
+                                         () => window.__resp.push({ status: r.status, json: null })),
+             () => window.__resp.push({ status: 0, json: null }));
+      return p;
+    }
+    return f(u, o);
+  };
+})();
+"""
+
+WB_NET = Path(__file__).resolve().parents[2] / 'data' / 'hamburg' / 'willy-brandt'
+
+
+def _wb():
+    import xml.etree.ElementTree as ET
+    from drivenow.network import load_sumo_net
+    from drivenow.matching import Abbinatore, Proiezione
+    net = load_sumo_net(str(WB_NET / 'corridor.net.xml'))
+    return net, Proiezione(net.geo), Abbinatore(net), ET
+
+
+def _percorso_willy_brandt(net, ET):
+    """Il percorso di routes.rou.xml con il tratto piu' lungo sulla Willy-Brandt-Strasse: lista di edge che parte da li'."""
+    best = None
+    for veh in ET.parse(str(WB_NET / 'routes.rou.xml')).getroot().iter('vehicle'):
+        edges = veh.find('route').attrib['edges'].split()
+        if any(e not in net.edges for e in edges):
+            continue
+        cur, start = 0.0, 0
+        for i, e in enumerate(edges):
+            if 'Willy-Brandt' in net.edges[e].name:
+                cur += net.edges[e].length
+                if cur == net.edges[e].length:
+                    start = i
+                if best is None or cur > best[0]:
+                    best = (cur, edges[start:])
+            else:
+                cur = 0.0
+    return best[1]
+
+
+def _punti(net, proj, percorso, metri=700.0, passo=10.0):
+    """(lat, lon, edge, pos, rotta, nel_giunto) ogni ``passo`` metri lungo il percorso, per i primi ``metri``. Fra la
+    fine di una strada e l'inizio della successiva (il giunto, che nella rete non ha una strada) l'auto va in linea
+    retta, come la vera: la velocita' resta quella; li' edge e pos sono quelli della fine della strada che si lascia."""
+    import math
+    out, D, base = [], 0.0, 0.0
+    for k, eid in enumerate(percorso):
+        e = net.edges[eid]
+        while D - base < e.length and D < metri:
+            x, y, h = net.point_at(eid, D - base)
+            lon, lat = proj.lonlat(x, y)
+            out.append((lat, lon, eid, D - base, math.degrees(-h + math.pi / 2) % 360, False))
+            D += passo
+        base += e.length
+        if k + 1 < len(percorso):
+            (x0, y0), (x1, y1) = e.shape[-1], net.edges[percorso[k + 1]].shape[0]
+            gap = math.hypot(x1 - x0, y1 - y0)
+            rotta = math.degrees(math.atan2(x1 - x0, y1 - y0)) % 360
+            while D - base < gap and D < metri:
+                f = (D - base) / gap if gap else 0.0
+                lon, lat = proj.lonlat(x0 + f * (x1 - x0), y0 + f * (y1 - y0))
+                out.append((lat, lon, eid, e.length, rotta, True))
+                D += passo
+            base += gap
+        if D >= metri:
+            break
+    return out
+
+
+def _guida_server(net, tempi=None):
+    """Server vero, rete Willy-Brandt per la Guida, orologio finto di 1 s a richiesta."""
+    import itertools
+    from drivenow.guida import Guida
+    clock = itertools.count(1_700_000_000, 1)
+    guida = Guida(net, tempi, 100, now=lambda: float(next(clock)))
+    runner = Runner(Simulation(demo_city(), SimConfig(seed=1)), speed=1)
+    server = ThreadingHTTPServer(('127.0.0.1', 0), make_handler(runner, guida=guida))
+    server.daemon_threads = True
+    runner.start()
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    return runner, server, guida, f'http://127.0.0.1:{server.server_port}'
+
+
+def _guida_page(browser, base, viewport=None):
+    page = browser.new_page(viewport=viewport or {'width': 390, 'height': 844})
+    errors = []
+    page.on('pageerror', lambda error: errors.append(str(error)))
+    page.add_init_script(GUIDA_INIT)
+    page.clock.install(time=1_700_000_000)
+    page.goto(base + '/guida.html', wait_until='domcontentloaded')
+    return page, errors
+
+
+def _passo(page, lat, lon, acc=8, speed=None, heading=None):
+    """Un secondo di viaggio: la posizione arriva, passa un secondo, aspetta la risposta del server."""
+    n = page.evaluate('window.__resp.length')
+    page.evaluate('([a, b, c, d, e]) => window.__push(a, b, c, d, e)', [lat, lon, acc, speed, heading])
+    page.clock.run_for(1000)
+    page.wait_for_function('n => window.__resp.length > n', arg=n)
+    return page.evaluate('window.__resp[window.__resp.length - 1]')
+
+
+def _atteso(j):
+    """Cio' che il pannello deve mostrare per la risposta ``j`` (le regole di DriveNowGuida.pannello)."""
+    def r(x):
+        return str(int(x + 0.5))
+    nessuno = dict(msg='Nessun consiglio', vel='—', fascia='—', sem='—', dist='—', sec='—')
+    if j['abbinamento'] != 'certo':
+        return nessuno
+    if j['semaforo'] is None:
+        return {**nessuno, 'msg': 'Nessun semaforo davanti'}
+    dist = r(j['semaforo']['distanza']) + ' m'
+    if j['affidabilita'] == 'nessuna' or j['consiglio']['target'] is None:
+        return {**nessuno, 'msg': 'Semaforo non conosciuto', 'sem': 'Semaforo avanti', 'dist': dist,
+                'sec': 'semaforo non conosciuto'}
+    f = j['fascia']
+    fascia = r(f['low']) + '–' + r(f['high']) if f['low'] is not None and f['high'] is not None else '—'
+    return dict(msg='Velocità consigliata', vel=r(j['consiglio']['target']), fascia=fascia,
+                sem='Semaforo avanti', dist=dist, sec=(r(j['secondi']) + ' s') if j['secondi'] is not None else 'semaforo non conosciuto')
+
+
+def _schermo(page):
+    t = lambda sel: page.locator(sel).inner_text().strip()
+    return dict(msg=t('#messaggio'), vel=t('#velocita'), fascia=t('#fascia'), sem=t('#semaforo'), dist=t('#distanza'),
+                sec=t('#secondi'))
+
+
+def check_guida_pagina():
+    """La pagina Guida: manifest, titolo, logo, avviso fisso (prima, durante e dopo il viaggio), niente scorrimento
+    orizzontale a 390x844."""
+    net, proj, ab, ET = _wb()
+    runner, server, guida, base = _guida_server(net)
+    try:
+        with sync_playwright() as p:
+            browser = p.chromium.launch(executable_path=os.environ.get("DRIVENOW_CHROMIUM"))
+            try:
+                page, errors = _guida_page(browser, base)
+                assert page.title() == 'DriveNow · Guida', page.title()
+                assert page.locator('link[rel="manifest"]').get_attribute('href') == 'guida.webmanifest'
+                r = page.request.get(base + '/guida.webmanifest')
+                assert r.ok and r.headers['content-type'].startswith('application/manifest+json'), r.headers
+                m = r.json()
+                assert m['name'] == 'DriveNow · Guida' and m['short_name'] == 'DriveNow'
+                assert m['icons'][0]['src'] == 'logo.svg'
+                logo = page.request.get(base + '/logo.svg')
+                assert logo.ok and logo.headers['content-type'].startswith('image/svg+xml')
+                avviso = page.locator('#avviso')
+                sc = lambda: page.evaluate('document.documentElement.scrollWidth <= window.innerWidth')
+                expect(avviso).to_be_visible()
+                expect(avviso).to_contain_text('Non toccare il telefono mentre guidi')
+                assert sc()
+                page.locator('#inizia').click()
+                page.evaluate('window.__push(53.5491, 9.9902, 8, null, null)')
+                expect(page.locator('#pannello')).to_be_visible()
+                expect(avviso).to_be_visible()
+                assert sc()
+                assert page.evaluate('window.__wake.requests') == 1
+                page.locator('#fine').click()
+                expect(page.locator('#inizia')).to_be_visible()
+                expect(avviso).to_be_visible()
+                assert sc()
+                assert not errors, errors
+                print('PASS: guida pagina (manifest, titolo, logo, avviso sempre visibile, 390x844 senza scorrimento)')
+            finally:
+                browser.close()
+    finally:
+        _stop(runner, server)
+
+
+def check_guida_percorso_willy_brandt():
+    """Un percorso di routes.rou.xml lungo la Willy-Brandt-Strasse, una posizione al secondo, convertita in lat/lon.
+    Per ogni risposta: lo schermo mostra la risposta e il semaforo e' quello dell'Advisor per la posizione vera (entro
+    15 m) oppure «nessun consiglio». Senza i tempi dei semafori «semaforo non conosciuto», mai una velocita'; con
+    tempi finti numeri in km/h."""
+    import re as _re
+    net, proj, ab, ET = _wb()
+    percorso = _percorso_willy_brandt(net, ET)
+    punti = _punti(net, proj, percorso, metri=600.0)
+    for etichetta, tempi in (('senza tempi', None),
+                             ('con tempi finti', lambda edge, nxt, t: ([(t - 1, t + 3600)], 'g'))):
+        runner, server, guida, base = _guida_server(net, tempi)
+        try:
+            with sync_playwright() as p:
+                browser = p.chromium.launch(executable_path=os.environ.get("DRIVENOW_CHROMIUM"))
+                try:
+                    page, errors = _guida_page(browser, base)
+                    page.locator('#inizia').click()
+                    certi = 0
+                    for i, (lat, lon, eid, pos, rotta, giunto) in enumerate(punti):
+                        # il GPS dice velocita' e rotta ogni due campioni, l'altra meta' li lascia calcolare alla pagina
+                        gps = (10.0, rotta) if i % 2 else (None, None)
+                        risp = _passo(page, lat, lon, 8, *gps)
+                        assert risp['status'] == 200, risp
+                        j = risp['json']
+                        att = _atteso(j)
+                        expect(page.locator('#messaggio')).to_have_text(att['msg'])
+                        assert _schermo(page) == {k: v for k, v in att.items()}, (i, _schermo(page), att)
+                        vero, dvero = ab.prossimo_semaforo(eid, pos)
+                        if j['abbinamento'] == 'certo':
+                            certi += 1
+                            # dentro un giunto e a meno di 30 m dalla linea il rumore e il filtro la fanno passare:
+                            # non c'e' un semaforo «vero» da confrontare
+                            if not giunto and not (dvero is not None and dvero < 30):
+                                if vero is None:
+                                    assert j['semaforo'] is None, (i, j['semaforo'])
+                                else:
+                                    assert j['semaforo'] is not None and j['semaforo']['nodo'] == vero, (i, j['semaforo'], vero)
+                                    assert abs(j['semaforo']['distanza'] - dvero) <= 15, (i, j['semaforo'], dvero)
+                        else:
+                            assert att['vel'] == '—' and att['msg'] == 'Nessun consiglio'
+                        if tempi is None:
+                            assert j['consiglio']['target'] is None and att['vel'] == '—'
+                        elif j['abbinamento'] == 'certo' and j['semaforo'] is not None:
+                            assert att['vel'].isdigit(), att
+                            assert att['sec'].endswith(' s') or j['secondi'] is None, att
+                    assert certi >= len(punti) // 3, (etichetta, certi, len(punti))
+                    reqs = page.evaluate('window.__req')
+                    assert len(reqs) == len(punti), (len(reqs), len(punti))
+                    for q in reqs:
+                        b = q['body']
+                        assert _re.fullmatch(r'[0-9a-f]{32}', b['p']), b
+                        assert all(k in b for k in ('lat', 'lon', 'v', 'dir', 'prec')) and 'edge' not in b, b
+                        assert len(json.dumps(b)) <= 1024
+                    gaps = [(b['t'] - a['t']) for a, b in zip(reqs, reqs[1:])]
+                    assert all(1000 <= g <= 2000 for g in gaps), gaps
+                    assert page.evaluate('window.__wake.requests') == 1
+                    assert not errors, errors
+                    print(f'PASS: guida percorso Willy-Brandt {etichetta} ({len(punti)} posizioni, {certi} con consiglio)')
+                finally:
+                    browser.close()
+        finally:
+            _stop(runner, server)
+
+
+def check_guida_posizione_negata():
+    """Posizione negata: istruzioni visibili e nessuna POST /api/guida."""
+    net, proj, ab, ET = _wb()
+    runner, server, guida, base = _guida_server(net)
+    try:
+        with sync_playwright() as p:
+            browser = p.chromium.launch(executable_path=os.environ.get("DRIVENOW_CHROMIUM"))
+            try:
+                page, errors = _guida_page(browser, base)
+                page.locator('#inizia').click()
+                page.evaluate('window.__fail(1)')                      # PERMISSION_DENIED
+                expect(page.locator('#negata')).to_be_visible()
+                expect(page.locator('#negata')).to_contain_text('Chrome su Android')
+                expect(page.locator('#negata')).to_contain_text('Safari su iPhone')
+                expect(page.locator('#avviso')).to_be_visible()
+                page.clock.run_for(5000)
+                assert page.evaluate('window.__req.length') == 0
+                assert guida.attivi == {}
+                assert not errors, errors
+                print('PASS: guida posizione negata (istruzioni, nessuna richiesta al server)')
+            finally:
+                browser.close()
+    finally:
+        _stop(runner, server)
+
+
+def check_guida_rete_assente():
+    """Dopo consigli validi la rete cade: entro un invio «nessun consiglio» e nessun valore vecchio nel pannello.
+    Poi una risposta lenta (oltre 1,5 s), poi la rete torna: consiglio nuovo."""
+    net, proj, ab, ET = _wb()
+    punti = _punti(net, proj, _percorso_willy_brandt(net, ET), metri=900.0)
+    runner, server, guida, base = _guida_server(net, lambda edge, nxt, t: ([(t - 1, t + 3600)], 'g'))
+    try:
+        with sync_playwright() as p:
+            browser = p.chromium.launch(executable_path=os.environ.get("DRIVENOW_CHROMIUM"))
+            try:
+                page, errors = _guida_page(browser, base)
+                page.locator('#inizia').click()
+                i, buono = 0, None
+                while buono is None:                                   # fino a un consiglio con velocita'
+                    lat, lon, _, _, rotta, _ = punti[i]
+                    j = _passo(page, lat, lon, 8, 10.0, rotta)['json']
+                    if j['abbinamento'] == 'certo' and j['semaforo'] is not None and j['consiglio']['target'] is not None:
+                        buono = j
+                    i += 1
+                    assert i < len(punti) - 6, 'nessun consiglio con velocita\' lungo il percorso'
+                expect(page.locator('#velocita')).to_have_text(_atteso(buono)['vel'])
+                vecchi = _atteso(buono)
+                # 1. rete assente
+                page.route('**/api/guida', lambda route: route.abort())
+                lat, lon, _, _, rotta, _ = punti[i]
+                n = page.evaluate('window.__resp.length')
+                page.evaluate('([a, b, c, d]) => window.__push(a, b, 8, c, d)', [lat, lon, 10.0, rotta])
+                page.clock.run_for(1000)
+                page.wait_for_function('n => window.__resp.length > n', arg=n)
+                expect(page.locator('#messaggio')).to_have_text('Nessun consiglio')
+                assert _schermo(page) == {'msg': 'Nessun consiglio', 'vel': '—', 'fascia': '—', 'sem': '—', 'dist': '—', 'sec': '—'}
+                testo = page.locator('#pannello').inner_text()
+                for k in ('vel', 'dist', 'sec'):
+                    assert vecchi[k] not in testo, (k, vecchi[k], testo)
+                page.unroute_all()
+                # 2. risposta lenta: la richiesta resta appesa, dopo 1,5 s la pagina la annulla
+                appese = []
+                page.route('**/api/guida', lambda route: appese.append(route))
+                lat, lon, _, _, rotta, _ = punti[i + 1]
+                prima = page.evaluate('window.__req.length')
+                page.evaluate('([a, b, c, d]) => window.__push(a, b, 8, c, d)', [lat, lon, 10.0, rotta])
+                page.clock.run_for(1000)
+                page.wait_for_function('n => window.__req.length > n', arg=prima)    # la richiesta e' partita
+                assert len(appese) == 1                                          # la richiesta e' appesa sul server finto
+                page.clock.run_for(1600)                                         # oltre 1,5 s: la pagina la annulla
+                page.wait_for_function('window.__resp[window.__resp.length - 1].status === 0')
+                expect(page.locator('#messaggio')).to_have_text('Nessun consiglio')
+                assert _schermo(page)['vel'] == '—'
+                for r in appese:
+                    try:
+                        r.abort()
+                    except Exception:
+                        pass
+                page.unroute_all(behavior='ignoreErrors')
+                # 3. la rete torna: consiglio nuovo, mai il vecchio
+                lat, lon, _, _, rotta, _ = punti[i + 2]
+                j = _passo(page, lat, lon, 8, 10.0, rotta)['json']
+                att = _atteso(j)
+                expect(page.locator('#messaggio')).to_have_text(att['msg'])
+                assert _schermo(page) == att
+                assert not errors, errors
+                print('PASS: guida rete assente (nessun consiglio, nessun valore vecchio, risposta lenta annullata, consiglio nuovo al ritorno)')
+            finally:
+                browser.close()
+    finally:
+        _stop(runner, server)
+
+
+def check_guida_nuovo_viaggio():
+    """Doppio tocco su «Inizia»: un solo watchPosition. «Fine»: ascolto, Wake Lock e pannello azzerati. Nuovo viaggio:
+    pseudonimo diverso."""
+    net, proj, ab, ET = _wb()
+    punti = _punti(net, proj, _percorso_willy_brandt(net, ET), metri=100.0)
+    runner, server, guida, base = _guida_server(net)
+    try:
+        with sync_playwright() as p:
+            browser = p.chromium.launch(executable_path=os.environ.get("DRIVENOW_CHROMIUM"))
+            try:
+                page, errors = _guida_page(browser, base)
+                page.locator('#inizia').dblclick()
+                assert page.evaluate('window.__geo.watches') == 1
+                lat, lon, _, _, rotta, _ = punti[0]
+                _passo(page, lat, lon, 8, 10.0, rotta)
+                primo = page.evaluate('window.__req[0].body.p')
+                page.locator('#fine').click()
+                expect(page.locator('#inizia')).to_be_visible()
+                expect(page.locator('#pannello')).to_be_hidden()
+                assert page.evaluate('window.__geo.cleared') == 1
+                assert page.evaluate('window.__wake.released') == 1
+                n = page.evaluate('window.__req.length')
+                page.clock.run_for(5000)
+                assert page.evaluate('window.__req.length') == n          # fermo: nessuna richiesta
+                page.locator('#inizia').click()
+                lat, lon, _, _, rotta, _ = punti[1]
+                _passo(page, lat, lon, 8, 10.0, rotta)
+                secondo = page.evaluate('window.__req[window.__req.length - 1].body.p')
+                assert re.fullmatch(r'[0-9a-f]{32}', primo) and re.fullmatch(r'[0-9a-f]{32}', secondo)
+                assert primo != secondo, (primo, secondo)
+                assert page.evaluate('window.__geo.watches') == 2
+                assert not errors, errors
+                print('PASS: guida nuovo viaggio (un solo watch, Fine pulisce tutto, pseudonimo nuovo)')
+            finally:
+                browser.close()
+    finally:
+        _stop(runner, server)
+
+
 if __name__ == '__main__':
     main()
     check_autopilot()
@@ -659,3 +1057,8 @@ if __name__ == '__main__':
     check_direction()
     check_stale()
     check_privacy()
+    check_guida_pagina()
+    check_guida_percorso_willy_brandt()
+    check_guida_posizione_negata()
+    check_guida_rete_assente()
+    check_guida_nuovo_viaggio()

@@ -244,36 +244,64 @@ def _percorsi(scenario, quanti):
     return out
 
 
-def _traccia(net, proj, ab, percorso, sigma, rng, v=10.0, passo_rete=0.0):
-    """Un telefono che guida lungo ``percorso``: 1 campione/s, rumore gaussiano ``sigma`` m, rotta +-10 gradi.
-
-    Restituisce i campioni (risposta dell'abbinatore, edge vero, pos vera) e riporta lo stato come farebbe il telefono.
-    """
-    stato, t, out = None, 1000.0, []
+def _cammino(net, percorso, passo, resto):
+    """I punti (x, y, edge, pos, rotta, nel_giunto) di un'auto che fa ``passo`` m a ogni secondo lungo ``percorso``,
+    attraversando in linea retta il tratto fra la fine di una strada e l'inizio della successiva (nella rete i giunti
+    non hanno una strada: li attraversa anche la vera auto). Dentro il giunto: edge e pos sono quelli della fine della
+    strada che si lascia."""
+    out, D = [], resto
+    # tratti: (da, a, tipo, edge, lunghezza)
+    base = 0.0
     for k, eid in enumerate(percorso):
-        L = net.edges[eid].length
-        pos = 0.0 if k else rng.uniform(0, 5)
-        while pos < L:
-            x, y, _ = net.point_at(eid, pos)
-            lon, lat = proj.lonlat(x + rng.gauss(0, sigma), y + rng.gauss(0, sigma))
-            rotta = (_bussola(net, eid, pos) + rng.uniform(-10, 10)) % 360
-            r = ab.abbina(lat, lon, max(0.0, v + rng.gauss(0, 0.5)), rotta, max(sigma, 5.0), stato, t)
-            stato = r.stato
-            out.append((r, eid, pos))
-            pos += v
-            t += 1.0
+        e = net.edges[eid]
+        L = e.length
+        while D - base < L:
+            pos = D - base
+            x, y, h = net.point_at(eid, pos)
+            out.append((x, y, eid, pos, math.degrees(-h + math.pi / 2) % 360, False))
+            D += passo
+        base += L
+        if k + 1 < len(percorso):
+            (x0, y0), (x1, y1) = e.shape[-1], net.edges[percorso[k + 1]].shape[0]
+            gap = math.hypot(x1 - x0, y1 - y0)
+            rotta = math.degrees(math.atan2(x1 - x0, y1 - y0)) % 360
+            while D - base < gap:
+                f = (D - base) / gap if gap else 0.0
+                out.append((x0 + f * (x1 - x0), y0 + f * (y1 - y0), eid, L, rotta, True))
+                D += passo
+            base += gap
     return out
 
 
-@pytest.mark.parametrize("sigma,minimo", [(5.0, 0.95), (10.0, 0.95), (15.0, 0.85)])
+def _traccia(net, proj, ab, percorso, sigma, rng, v=10.0):
+    """Un telefono che guida lungo ``percorso``: 1 campione/s, rumore gaussiano ``sigma`` m, rotta +-10 gradi.
+
+    Restituisce i campioni (risposta dell'abbinatore, edge vero, pos vera) e riporta lo stato come farebbe il telefono.
+    I campioni nel giunto fra due strade non si restituiscono (la «posizione vera» li' non e' una strada) ma il
+    telefono li manda lo stesso.
+    """
+    stato, t, out = None, 1000.0, []
+    for x, y, eid, pos, rotta, giunto in _cammino(net, percorso, v, rng.uniform(0, 5)):
+        lon, lat = proj.lonlat(x + rng.gauss(0, sigma), y + rng.gauss(0, sigma))
+        r = ab.abbina(lat, lon, max(0.0, v + rng.gauss(0, 0.5)), (rotta + rng.uniform(-10, 10)) % 360,
+                      max(sigma, 5.0), stato, t)
+        stato = r.stato
+        if not giunto:
+            out.append((r, eid, pos))
+        t += 1.0
+    return out
+
+
+@pytest.mark.parametrize("sigma,minimo", [(5.0, 0.95), (10.0, 0.93), (15.0, 0.85)])
 def test_tracce_rumorose_semaforo_giusto(sigma, minimo):
     """Un «passaggio» e' l'avvicinamento a un semaforo, da 150 a 30 m dalla linea (piu' vicino il rumore GPS sposta il
     punto oltre il semaforo e la strada «dopo» e' un'altra): e' giusto se c'e' almeno un consiglio e nessun
     consiglio nomina un semaforo diverso da quello che l'Advisor da' per la posizione vera.
 
-    Misurato: sigma 5 m -> 98 %, 10 m -> 95 %, 15 m -> 88 % (sigma 15 non arriva al 95 %: lungo tratti con strade
-    parallele a 5-10 m il GPS non distingue e la risposta giusta e' «nessun consiglio»); con sigma 15 i semafori
-    sbagliati restano sotto il 3 %."""
+    Misurato su tre semi diversi: sigma 5 m -> 98-100 %, 10 m -> 95-96 %, 15 m -> 90-91 %. Il 95 % del piano si raggiunge
+    con 5 m e, al limite, con 10 m (soglia del test 93 %: i semi cambiano il risultato di un punto o due); con 15 m no: lungo
+    tratti con strade parallele a 5-10 m il GPS non distingue e la risposta giusta e' «nessun consiglio» (vuoti 8-9 %).
+    I semafori sbagliati restano sotto il 2 % a ogni sigma (il test li limita al 3 %)."""
     giusti = totale = vuoti_n = 0
     sbagliati = []
     for sc in SCENARI:
@@ -321,19 +349,14 @@ def test_kalman_dopo_abbinamento_riduce_l_errore():
     # confronto: la stessa traccia senza riportare lo stato (nessun filtro: solo la proiezione del punto rumoroso)
     rng = random.Random(21)
     for perc in _percorsi("willy-brandt", 25):
-        stato, t = None, 1000.0
-        for k, eid in enumerate(perc):
-            L = net.edges[eid].length
-            pos = 0.0 if k else rng.uniform(0, 5)
-            while pos < L:
-                x, y, _ = net.point_at(eid, pos)
-                lon, lat = proj.lonlat(x + rng.gauss(0, 10.0), y + rng.gauss(0, 10.0))
-                rotta = (_bussola(net, eid, pos) + rng.uniform(-10, 10)) % 360
-                r = ab.abbina(lat, lon, max(0.0, 10.0 + rng.gauss(0, 0.5)), rotta, 10.0, None, t)
-                if r.certo and r.edge == eid:
-                    grezzo.append(abs(r.pos - pos))
-                pos += 10.0
-                t += 1.0
+        t = 1000.0
+        for x, y, eid, pos, rotta, giunto in _cammino(net, perc, 10.0, rng.uniform(0, 5)):
+            lon, lat = proj.lonlat(x + rng.gauss(0, 10.0), y + rng.gauss(0, 10.0))
+            r = ab.abbina(lat, lon, max(0.0, 10.0 + rng.gauss(0, 0.5)), (rotta + rng.uniform(-10, 10)) % 360,
+                          10.0, None, t)
+            if r.certo and r.edge == eid and not giunto:
+                grezzo.append(abs(r.pos - pos))
+            t += 1.0
     media = lambda xs: sum(xs) / len(xs)
     assert len(grezzo) > 300
     assert media(filtrato) < media(grezzo), (media(filtrato), media(grezzo))
