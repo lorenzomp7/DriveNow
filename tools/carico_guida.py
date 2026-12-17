@@ -17,7 +17,7 @@ prudente, i tempi includono il suo lavoro.
 Una riga per livello, chiave=valore:
     data=... commit=... seme=... scenario=... cpu=... guidatori=... durata_s=... richieste=... ok=... r429=... r4xx=...
     r5xx=... timeout=... p50_ms=... p95_ms=... max_ms=...
-e in fondo ``guida_max_suggerito=N``: il livello piu' alto con p95 < 100 ms e nessun 5xx ne' timeout (0 se nessuno).
+e in fondo ``guida_max_suggerito=N``: il livello piu' alto con p95 < 100 ms e nessun 5xx, timeout ne' 429 (0 se nessuno).
 Codice d'uscita 0 se il giro finisce, anche con errori misurati (sono dati); diverso da 0 solo per un errore dello strumento.
 
 Solo libreria standard (piu' ``drivenow``). Nessuna chiave, nessun costo.
@@ -146,6 +146,14 @@ def prossimo_stato(codice, risposta, stato):
     return None
 
 
+def suggerito(righe):
+    """Il livello piu' alto sano: p95 sotto il limite e nessun 5xx, timeout ne' 429 (0 se nessuno). Qui un 429 vuol dire
+    «core saturo»: il tetto e' alzato sopra i guidatori simulati e ognuno invia ogni 1,00-1,15 s."""
+    sani = [r["guidatori"] for r in righe
+            if float(r["p95_ms"]) < P95_MAX_MS and r["r5xx"] == 0 and r["timeout"] == 0 and r["r429"] == 0]
+    return max(sani) if sani else 0
+
+
 def percentile(ordinati, q):
     return ordinati[min(int(q * len(ordinati)), len(ordinati) - 1)] if ordinati else 0.0
 
@@ -228,9 +236,7 @@ def main(argv=None) -> int:
             if srv is not None:
                 srv.shutdown()
                 srv.server_close()
-    sani = [r["guidatori"] for r in righe
-            if float(r["p95_ms"]) < P95_MAX_MS and r["r5xx"] == 0 and r["timeout"] == 0]
-    print(f"guida_max_suggerito={max(sani) if sani else 0}")
+    print(f"guida_max_suggerito={suggerito(righe)}")
     return 0
 
 
