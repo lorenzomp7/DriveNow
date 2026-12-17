@@ -550,7 +550,7 @@ def test_lat_lon_su_rete_senza_coordinate_nessun_consiglio():
     assert code == 200 and r == INCERTO
 
 
-def test_campi_gps_non_validi_400_e_stato_malformato_400_stato_scaduto_ignorato():
+def test_campi_gps_non_validi_400_stato_malformato_o_scaduto_ignorato():
     net, proj, e, pos, dir_ = _approccio_wb()
     g = Guida(net, None, 50, now=lambda: 1000.0)
     nan, inf = float("nan"), float("inf")
@@ -558,11 +558,6 @@ def test_campi_gps_non_validi_400_e_stato_malformato_400_stato_scaduto_ignorato(
                  {"lat": True}, {"prec": 0.0}, {"prec": -1.0}, {"prec": nan}, {"prec": "5"}, {"prec": None},
                  {"dir": 360.0}, {"dir": -1.0}, {"dir": "nord"}, {"dir": nan}, {"v": -1.0}, {"v": 70.0}, {"v": "x"},
                  {"p": ""}, {"p": 5}, {"p": "x" * 65}, {"passaggi": "x"}, {"passaggi": [{}] * 11},
-                 {"stato": 5}, {"stato": "x"}, {"stato": [1]}, {"stato": {}}, {"stato": {"edge": 5, "s": 1.0, "v": 1.0, "P": [1, 0, 1], "t": 999.0}},
-                 {"stato": {"edge": e.id, "s": "x", "v": 1.0, "P": [1, 0, 1], "t": 999.0}},
-                 {"stato": {"edge": e.id, "s": 1.0, "v": 1.0, "P": [1, 0], "t": 999.0}},
-                 {"stato": {"edge": e.id, "s": 1.0, "v": 1.0, "P": "x", "t": 999.0}},
-                 {"stato": {"edge": e.id, "s": nan, "v": 1.0, "P": [1, 0, 1], "t": 999.0}},
                  {"edge": e.id, "pos": 5.0},                                     # le due forme insieme
                  {"pos": 5.0}):
         code, r = g.rispondi(_gps_body(net, proj, e, pos, **over))
@@ -574,6 +569,15 @@ def test_campi_gps_non_validi_400_e_stato_malformato_400_stato_scaduto_ignorato(
     senza = _gps_body(net, proj, e, pos, p="n9")
     del senza["v"], senza["dir"]
     assert g.rispondi(senza)[0] == 200
+    # stato di tipo sbagliato o incompleto: ignorato come uno scaduto, mai 400 (il telefono rimanda lo stato scritto dal server)
+    malformati = [5, "x", [1], {}, {"edge": 5, "s": 1.0, "v": 1.0, "P": [1, 0, 1], "t": 999.0},
+                  {"edge": e.id, "s": "x", "v": 1.0, "P": [1, 0, 1], "t": 999.0},
+                  {"edge": e.id, "s": 1.0, "v": 1.0, "P": [1, 0], "t": 999.0},
+                  {"edge": e.id, "s": 1.0, "v": 1.0, "P": "x", "t": 999.0},
+                  {"edge": e.id, "s": nan, "v": 1.0, "P": [1, 0, 1], "t": 999.0}]
+    for i, st in enumerate(malformati):
+        code, r = g.rispondi(_gps_body(net, proj, e, pos, p=f"m{i}", stato=st))
+        assert code == 200 and r["abbinamento"] == "certo" and abs(r["stato"]["P"][0] - 36.0) < 0.5, st
     # stato scaduto, di un'altra rete, non semidefinito: ignorato (200, filtro ripartito da capo con P = prec^2)
     cattivi = [{"edge": e.id, "s": pos, "v": 10.0, "P": [4.0, 0.0, 0.5], "t": 900.0},
                {"edge": "altra-rete", "s": pos, "v": 10.0, "P": [4.0, 0.0, 0.5], "t": 999.0},

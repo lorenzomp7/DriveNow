@@ -25,12 +25,12 @@ I `passaggi` di una richiesta accettata entrano comunque in coda.
 
 **Stato del filtro.** `stato` = `{"edge", "s", "v", "P": [p00, p01, p11], "t"}` (strada, metri lungo la strada, m/s,
 covarianza, ora del server): è dentro la risposta e il telefono lo rimanda tale e quale alla richiesta dopo; il server
-non conserva nulla. Un `stato` di tipo sbagliato è 400; con strada sconosciuta (un'altra rete), più vecchio di 5 s o con
-una matrice non semidefinita positiva è ignorato e il filtro riparte da capo.
+non conserva nulla. Un `stato` di tipo sbagliato o incompleto, con strada sconosciuta (un'altra rete), più vecchio di 5 s o con
+una matrice non valida è ignorato (200) e il filtro riparte da capo: il telefono rimanda uno stato scritto dal server e un 400 gli toglierebbe il consiglio.
 
 | Caso | Risposta |
 |---|---|
-| strada sconosciuta, `pos` fuori dalla strada (meno di 0 o oltre la sua lunghezza; 0 e la lunghezza sono ammessi), numeri mancanti o non finiti, `lat`/`lon`/`prec`/`dir` non validi (`lat` fuori da ±90, `lon` fuori da ±180, `prec` ≤ 0, `dir` fuori da [0, 360)), `stato` malformato, forma A e B insieme, `Content-Length` assente o falso, JSON non valido | 400 |
+| strada sconosciuta, `pos` fuori dalla strada (meno di 0 o oltre la sua lunghezza; 0 e la lunghezza sono ammessi), numeri mancanti o non finiti, `lat`/`lon`/`prec`/`dir` non validi (`lat` fuori da ±90, `lon` fuori da ±180, `prec` ≤ 0, `dir` fuori da [0, 360)), forma A e B insieme, `Content-Length` assente o falso, JSON non valido | 400 |
 | corpo non arrivato per intero entro 2 s dall'inizio della lettura (`GUIDA_LETTURA_S`, scadenza totale: un client lento che manda un byte alla volta è tagliato) | 400 |
 | corpo oltre 1024 byte (rifiutato senza leggerlo) | 413 |
 | due richieste dello stesso pseudonimo a meno di 0,8 s l'una dall'altra (un telefono che invia ogni secondo, anche con jitter, passa); guidatori attivi (ultimi 10 s) già `DRIVENOW_GUIDA_MAX` (default 50) | 429 |

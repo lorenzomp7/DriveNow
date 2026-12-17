@@ -144,7 +144,7 @@ class Guida:
 
     @staticmethod
     def _leggi_gps(body):
-        """(lat, lon, v, dir, prec, stato) of form B, or None when something is not valid."""
+        """(lat, lon, v, dir, prec, stato) of form B, or None when lat, lon, accuracy, speed or heading are not valid."""
         if "edge" in body or "pos" in body:
             return None                      # one form only
         lat, lon, prec = _numero(body.get("lat")), _numero(body.get("lon")), _numero(body.get("prec"))
@@ -159,15 +159,9 @@ class Guida:
             dir_ = _numero(dir_)
             if dir_ is None or not 0 <= dir_ < 360:
                 return None
+        # the phone sends back a state the server wrote: a malformed one is ignored (the filter restarts from the GPS),
+        # never a 400; ``matching`` checks the rest
         stato = body.get("stato")
-        if stato is not None:
-            if not isinstance(stato, dict) or not isinstance(stato.get("edge"), str):
-                return None
-            P = stato.get("P")
-            if not isinstance(P, list) or len(P) != 3 or any(_numero(x) is None for x in P):
-                return None
-            if any(_numero(stato.get(k)) is None for k in ("s", "v", "t")):
-                return None
         return lat, lon, v, dir_, prec, stato
 
     def _da_gps(self, lat, lon, v, dir_, prec, stato, t: float) -> Dict:
