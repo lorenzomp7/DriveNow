@@ -9,14 +9,14 @@ toccare la simulazione della demo (`drivenow/guida.py`, un Advisor e un lock pro
   UTM della rete, candidati entro `clamp(3·prec, 20, 50)` m, scelta per distanza, rotta e continuità) e applica un passo del
   filtro di Kalman. Con `edge`/`pos` e `lat` insieme: 400 (una forma sola).
 
-Più, in entrambe, l'elenco facoltativo `passaggi` (massimo 10 voci `{"nodo", "t"}`, vedi sotto) e, con i passaggi,
+Più, in entrambe, l'elenco facoltativo `passaggi` (massimo 10 voci `{"nodo", "accesso", "t"}`, vedi sotto) e, con i passaggi,
 `ora_invio`: l'ora del telefono (s) al momento dell'invio. Il server sposta ogni `t` sul proprio orologio
 (`t + (ora server - ora_invio)`) prima del controllo dei 600 s: un telefono con l'orologio sbagliato non perde i passaggi. Resta
 l'errore della rete (al più 1,5 s, il timeout del telefono). Senza `ora_invio` (o non numerico) vale l'orologio del telefono.
 
 Risposta: `consiglio` (`kind`, `target` in km/h), `fascia` (`low`, `high` in km/h), `semaforo` (`nodo`,
-`distanza` in m), `secondi` (tempo d'arrivo al semaforo alla velocità consigliata, `null` senza tempi) e `affidabilita`:
-`nessuna` (semaforo senza dati), `bassa` (tempi solo probabili), `certa`. Senza fonte dei tempi (oggi sempre) ogni
+`distanza` in m, `accesso`: la strada che arriva al semaforo), `secondi` (tempo d'arrivo al semaforo alla velocità consigliata, `null` senza tempi) e `affidabilita`:
+`nessuna` (semaforo senza dati), `bassa` (tempi solo probabili), `certa`. Senza fonte dei tempi (senza archivio, cioè senza `DRIVENOW_DATA_DIR`, o per un semaforo non ancora archiviato) ogni
 semaforo è sconosciuto: `kind` è `unknown`, mai `go`, e `target` e `fascia` (`low`, `high`) sono `null`: il limite di velocità non è un consiglio.
 La forma B aggiunge `abbinamento` (`"certo"` o `"incerto"`) e `stato`.
 
@@ -41,9 +41,13 @@ una matrice non valida è ignorato (200) e il filtro riparte da capo: il telefon
 Memoria: la posizione (`lat`/`lon`, strada, punto, velocità) e lo stato del filtro servono solo a rispondere e non viene conservata; per ogni pseudonimo
 resta soltanto l'istante dell'ultima richiesta, al massimo `GUIDA_MAX` pseudonimi, dimenticati dopo 10 s (la pulizia
 avviene a ogni richiesta e a ogni `/api/status`; non c'è un thread di pulizia). La posizione non entra nella flotta.
-La coda verso l'archivio dei semafori tiene solo aggregati `{semaforo, intervallo (60 s), conteggio}` (al massimo
-`GUIDA_MAX`), senza pseudonimo, posizione o strada; i nodi che non sono semafori sono scartati. Oltre `GUIDA_MAX` aggregati la coda perde i più vecchi (`deque` con `maxlen`). L'archivio vero
-non esiste ancora (voce 77): la coda si svuota solo con il riavvio.
+La coda verso l'archivio dei semafori tiene solo aggregati `{semaforo, accesso, secondo, conteggio}` (al più
+`GUIDA_MAX`), senza pseudonimo o posizione: `accesso` è la strada che arriva al semaforo (la risposta la dà come
+`semaforo.accesso` e il telefono la rimanda con il passaggio), `secondo` è il secondo sull'orologio del server. Sono scartati i
+nodi che non sono semafori, i passaggi senza `accesso` e quelli con un `accesso` che non porta a quel nodo. Oltre `GUIDA_MAX`
+aggregati la coda perde i più vecchi (`deque` con `maxlen`). Con `DRIVENOW_DATA_DIR` il thread `archivio` la svuota ogni 10 s
+(`signal_store.consuma_coda`) e la porta nell'archivio dei tempi ([archivio.md](archivio.md)); senza archivio la coda si
+svuota solo con il riavvio.
 
 `GET /api/status`: `{"guidatori", "celle" (0: le celle non ci sono ancora), "risposta_ms": {"p50", "p95", "n"}}`;
 i tempi sono quelli degli ultimi 200 consigli (`CAMPIONI_MAX`, indipendente da `GUIDA_MAX`). `risposta_ms` misura l'abbinamento, il passo di Kalman e il calcolo del consiglio: esclude
@@ -56,8 +60,9 @@ la lettura del corpo e l'attesa del lock.
   processo): non è fatto.
 - Pseudonimi scelti dal client: chi ne inventa 50 nuovi ogni 10 s può saturare il tetto `GUIDA_MAX` e far dare 429
   a tutti gli altri guidatori.
-- Chiunque può gonfiare i conteggi della coda con fino a 10 passaggi uguali per richiesta. Da considerare prima
-  della voce 77 (archivio): oggi i conteggi non sono verificabili.
+- Chiunque può gonfiare i conteggi della coda con fino a 10 passaggi uguali per richiesta, e quindi i `verdi` di un
+  secondo nell'archivio dei tempi (voce 77): i conteggi non sono verificabili. Il rimedio sono i viaggi autenticati (voce 85).
+- Il secondo di un passaggio ha l'errore della rete (al più 1,5 s) anche con `ora_invio`.
 
 La demo (`python -m drivenow.server`) ferma la simulazione quando nessuna diretta (`/api/stream`) è aperta e la
 riprende alla prima connessione.
