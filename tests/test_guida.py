@@ -427,3 +427,19 @@ def test_nessuna_coordinata_nei_log(capfd, monkeypatch):
     for testo in (out, err, repr(visti)):
         for tracce in ("45.1234", "9.6543", "lat", "lon"):
             assert tracce not in testo, tracce
+
+
+def test_passaggi_in_coda_solo_dopo_il_consiglio():
+    """Se il consiglio fallisce la richiesta non e' stata servita: i passaggi non entrano in coda."""
+    import pytest
+    net = demo_city()
+    g = Guida(net, None, 50, now=lambda: 1000.0)
+    nodo = _edge(net).to_node
+
+    def rotto(*_a, **_k):
+        raise RuntimeError("consiglio rotto")
+
+    g._consiglio = rotto
+    with pytest.raises(RuntimeError):
+        g.rispondi(_body(net, passaggi=[{"nodo": nodo, "t": 990.0}]))
+    assert len(g.coda) == 0

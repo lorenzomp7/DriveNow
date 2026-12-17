@@ -119,10 +119,10 @@ class Guida:
             if last is None and len(self.attivi) >= self.guida_max:
                 return 429, None
             self.attivi[p] = t
-            self._in_coda(passaggi, t)
             inizio = time.perf_counter()
             risposta = self._consiglio(edge, pos, v, t)
             self.durate.append(time.perf_counter() - inizio)
+            self._in_coda(passaggi, t)      # only once the advice exists: a failed request counts nothing
             return 200, risposta
 
     def stato(self) -> Dict:
