@@ -210,3 +210,13 @@ def test_volume_dei_dati_per_l_archivio_dei_semafori():
     assert "DRIVENOW_DATA_DIR" not in (ROOT / "render.yaml").read_text(encoding="utf-8").replace("# ", "#").split("envVars:")[1]
     # il codice dell'archivio e' in drivenow/, copiata per intero
     assert (ROOT / "drivenow" / "signal_store.py").is_file() and "COPY drivenow ./drivenow" in DOCKERFILE
+
+
+def test_progetto_firebase_dei_viaggi_dal_workflow_senza_valori_nel_codice():
+    # voce 85: l'id del progetto Firebase arriva dalla variabile del repository, in modo facoltativo (il deploy non fallisce)
+    assert "DRIVENOW_FIREBASE_PROJECT: ${{ vars.DRIVENOW_FIREBASE_PROJECT }}" in WORKFLOW
+    assert ">> deploy/.env" in WORKFLOW and "exit 1" not in WORKFLOW.split("DRIVENOW_FIREBASE_PROJECT\" ]; then")[1].split("fi\n")[0]
+    assert "DRIVENOW_FIREBASE_PROJECT" in COMPOSE and not re.search(r"DRIVENOW_FIREBASE_PROJECT:\s*\S", COMPOSE)   # nessun valore
+    assert "DRIVENOW_FIREBASE_PROJECT" not in (ROOT / "render.yaml").read_text(encoding="utf-8")                  # Render: spento
+    assert "COPY drivenow ./drivenow" in DOCKERFILE and (ROOT / "drivenow" / "trip_store.py").is_file()
+    assert (ROOT / "drivenow" / "firebase_token.py").is_file()

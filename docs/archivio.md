@@ -96,7 +96,7 @@ rovinato, **non** dalla perdita della VM o del volume.
 
 - La copia di sicurezza è sullo stesso volume: se si perde la VM si perde anche lei.
 - `/api/guida` è aperta a tutti: chi manda passaggi inventati può gonfiare i `verdi` di un secondo (tetto di 10 passaggi per
-  richiesta, e i `rossi` abbassano `p`). Il rimedio vero sono i dati autenticati dei viaggi (voce 85).
+  richiesta, e i `rossi` abbassano `p`). Il rimedio vero sono i dati autenticati dei viaggi (voce 85, `docs/viaggi.md`).
 - Privacy: l'ora al secondo di un passaggio con la sua strada d'arrivo è più precisa del minuto di prima; resta senza
   pseudonimo, in coda al più 10 s e nel database solo come conteggio per secondo del ciclo, senza data.
 - Il ritardo di rete (al più 1,5 s) sposta il secondo del ciclo dei passaggi dei telefoni.

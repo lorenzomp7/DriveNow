@@ -11,7 +11,9 @@ services:
     image: drivenow-server
     container_name: drivenow
     restart: unless-stopped
-    # DRIVENOW_ADMIN_TOKEN: solo chi lo ha cambia velocità, auto e traffico; lo scrive il workflow «Deploy backend»
+    # DRIVENOW_ADMIN_TOKEN: solo chi lo ha cambia velocità, auto e traffico; lo scrive il workflow «Deploy backend».
+    # DRIVENOW_FIREBASE_PROJECT (id pubblico del progetto Firebase di DriveNow, variabile del repository, facoltativa): la scrive
+    # lo stesso workflow; senza, POST /api/viaggi risponde 503 «non configurato» (voce 85, docs/viaggi.md)
     env_file: .env
     environment:
       # la pagina su GitHub Pages (workflow pages.yml) legge l'API e la diretta da qui

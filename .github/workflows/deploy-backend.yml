@@ -46,11 +46,22 @@ jobs:
       - name: Codice amministratore
         env:
           DRIVENOW_ADMIN_TOKEN: ${{ secrets.DRIVENOW_ADMIN_TOKEN }}
+          # id del progetto Firebase di DriveNow (pubblico, non e' un segreto): variabile del repository, facoltativa.
+          # Senza, /api/viaggi risponde 503 «non configurato» e il deploy riesce lo stesso
+          DRIVENOW_FIREBASE_PROJECT: ${{ vars.DRIVENOW_FIREBASE_PROJECT }}
         run: |
           [ "${#DRIVENOW_ADMIN_TOKEN}" -ge 16 ] || { echo "::error::Manca il secret DRIVENOW_ADMIN_TOKEN (almeno 16 caratteri): senza, chiunque cambierebbe la simulazione"; exit 1; }
           case "$DRIVENOW_ADMIN_TOKEN" in *[!A-Za-z0-9_-]*) echo "::error::DRIVENOW_ADMIN_TOKEN: solo lettere, cifre, - e _"; exit 1;; esac
           umask 077
           printf 'DRIVENOW_ADMIN_TOKEN=%s\n' "$DRIVENOW_ADMIN_TOKEN" > deploy/.env
+          if [ -z "$DRIVENOW_FIREBASE_PROJECT" ]; then
+            echo "::notice::Variabile DRIVENOW_FIREBASE_PROJECT non impostata: /api/viaggi resta spento (503)"
+          else
+            case "$DRIVENOW_FIREBASE_PROJECT" in
+              *[!a-z0-9-]*) echo "::warning::DRIVENOW_FIREBASE_PROJECT: solo lettere minuscole, cifre e -; ignorata" ;;
+              *) printf 'DRIVENOW_FIREBASE_PROJECT=%s\n' "$DRIVENOW_FIREBASE_PROJECT" >> deploy/.env ;;
+            esac
+          fi
       - name: Chiave SSH
         env:
           VM_SSH_KEY: ${{ secrets.VM_SSH_KEY }}
