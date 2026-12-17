@@ -114,7 +114,7 @@ Questa tabella è misurata con il **conteggio precedente** (solo viaggi conclusi
 Dal Piano N°6 `ppo_bench` conta ogni auto: dopo `--duration` non genera più auto, si ferma
 appena la rete è vuota (al più a `--until`), il tempo parte dalla partenza programmata e le
 auto non finite sono contate a parte; le nuove colonne sono «Auto finite / totali» e
-«Attesa all'ingresso» (vedi [Come si conta](../README.md#come-si-conta-ogni-auto-conta)).
+«Attesa all'ingresso» (vedi [Come si conta](../README.it.md#come-si-conta-ogni-auto-conta)).
 Con il ciclo fisso c'è anche il caso `fixed::sumo-glosa`: tutte le auto con il dispositivo
 GLOSA di SUMO al posto di DriveNow (`--glosa-range` ecc.), confronto nel README alla
 sezione «Confronto con il GLOSA di SUMO» (`docs/benchmarks/glosa-2x2.*`, `glosa-3x3.*`).
