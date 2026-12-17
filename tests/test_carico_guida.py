@@ -1,0 +1,90 @@
+"""tools/carico_guida.py (voce 83): la prova di carico di /api/guida con guidatori simulati."""
+import ast
+import datetime
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+TOOL = ROOT / "tools" / "carico_guida.py"
+CHIAVI = ["data", "commit", "seme", "scenario", "cpu", "guidatori", "durata_s", "richieste", "ok", "r429", "r4xx", "r5xx",
+          "timeout", "p50_ms", "p95_ms", "max_ms"]
+
+
+def _gira(*args):
+    out = subprocess.run([sys.executable, str(TOOL), *args], capture_output=True, text=True, timeout=120, cwd=ROOT)
+    assert out.returncode == 0, out.stderr[-2000:]
+    return out.stdout
+
+
+def _righe(stdout):
+    """Le righe dei livelli come dizionari, e la riga finale `guida_max_suggerito=N`."""
+    livelli, suggerito = [], None
+    for riga in stdout.strip().splitlines():
+        if riga.startswith("guida_max_suggerito="):
+            suggerito = int(riga.split("=")[1])
+        else:
+            livelli.append(dict(kv.split("=", 1) for kv in riga.split()))
+    return livelli, suggerito
+
+
+def test_solo_libreria_standard():
+    albero = ast.parse(TOOL.read_text(encoding="utf-8"))
+    moduli = set()
+    for n in ast.walk(albero):
+        if isinstance(n, ast.Import):
+            moduli |= {a.name.split(".")[0] for a in n.names}
+        elif isinstance(n, ast.ImportFrom) and n.level == 0:
+            moduli.add(n.module.split(".")[0])
+    fuori = {m for m in moduli if m not in sys.stdlib_module_names and m != "drivenow"}
+    assert not fuori, fuori
+    assert moduli, "nessun import trovato"
+
+
+def test_giro_breve_esce_0_e_scrive_una_riga():
+    out = _gira("--guidatori", "5", "--durata", "3", "--seme", "7")
+    livelli, suggerito = _righe(out)
+    assert len(livelli) == 1 and suggerito is not None
+    r = livelli[0]
+    assert list(r) == CHIAVI                                   # tutte le chiavi, in quest'ordine
+    assert r["data"] == datetime.date.today().isoformat()
+    assert re.fullmatch(r"[0-9a-f]{7,}|sconosciuto", r["commit"])
+    assert r["seme"] == "7" and r["guidatori"] == "5" and r["durata_s"] == "3" and r["scenario"] == "willy-brandt"
+    assert int(r["richieste"]) >= 5 * 3 - 5                     # un invio al secondo ciascuno, circa
+    assert int(r["ok"]) + int(r["r429"]) + int(r["r4xx"]) + int(r["r5xx"]) + int(r["timeout"]) == int(r["richieste"])
+    assert int(r["ok"]) > 0 and int(r["r5xx"]) == 0 and int(r["timeout"]) == 0
+    assert 0 < float(r["p50_ms"]) <= float(r["p95_ms"]) <= float(r["max_ms"])
+
+
+def test_piu_livelli_una_riga_per_livello_e_guida_max_suggerito():
+    out = _gira("--guidatori", "2,4", "--durata", "2", "--seme", "3", "--una-cpu")
+    livelli, suggerito = _righe(out)
+    assert [r["guidatori"] for r in livelli] == ["2", "4"]
+    assert suggerito in (0, 2, 4)
+    assert all(r["cpu"] == "1" for r in livelli)
+    ok = [int(r["guidatori"]) for r in livelli if float(r["p95_ms"]) < 100 and r["r5xx"] == "0" and r["timeout"] == "0"]
+    assert suggerito == (max(ok) if ok else 0)
+
+
+def test_stesso_seme_numeri_entro_10_percento():
+    a, _ = _righe(_gira("--guidatori", "5", "--durata", "3", "--seme", "11"))
+    b, _ = _righe(_gira("--guidatori", "5", "--durata", "3", "--seme", "11"))
+    for k in ("richieste", "ok", "r429", "r4xx", "r5xx", "timeout"):
+        assert a[0][k] == b[0][k], k
+    for k in ("p50_ms", "p95_ms"):
+        x, y = float(a[0][k]), float(b[0][k])
+        assert abs(x - y) <= max(0.1 * max(x, y), 0.5), (k, x, y)   # sotto il millisecondo vale la soglia di 0,5 ms
+    c, _ = _righe(_gira("--guidatori", "5", "--durata", "3", "--seme", "12"))
+    assert c[0]["seme"] == "12"
+
+
+def test_workflow_carico_guida_senza_segreti_e_a_mano():
+    w = (ROOT / ".github" / "workflows" / "carico-guida.yml").read_text(encoding="utf-8")
+    assert "workflow_dispatch:" in w and "pull_request:" in w
+    for percorso in ("drivenow/guida.py", "drivenow/matching.py", "tools/carico_guida.py"):
+        assert percorso in w, percorso
+    assert "python tools/carico_guida.py" in w and "--una-cpu" in w
+    assert "secrets." not in w                                   # nessuna chiave, nessun costo
+    assert "GITHUB_STEP_SUMMARY" in w
+    assert re.search(r"^permissions:\s*\n\s+contents: read$", w, re.M)
