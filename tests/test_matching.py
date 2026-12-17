@@ -484,6 +484,35 @@ def test_stato_buono_resta_valido():
     assert ab._stato_valido({"edge": e.id, "s": e.length, "v": 69.9, "P": [400.0, 10.0, 25.0], "t": 996.0}, 1000.0)
 
 
+def test_stati_prodotti_dal_server_sempre_validi():
+    # il minimo di P00/P11 che il filtro del server produce da solo (sigma_pos >= 1 m) deve passare il controllo:
+    # altrimenti un GPS molto preciso farebbe ripartire il filtro a ogni richiesta
+    from drivenow.positioning import kalman_correggi, kalman_inizia
+    net, proj, ab = _rete("willy-brandt")
+    e, _ = _due_edge_collegati(net)
+    for prec in (1.0, 1.5, 3.0, 5.0):
+        for dt in (0.8, 1.0, 2.0, 5.0):
+            for con_v in (True, False):
+                sigma = max(prec, 1.0)
+                st = kalman_inizia(1000.0, 10.0, 10.0 if con_v else 0.0, sigma, 1.0 if con_v else 5.0)
+                for i in range(200):
+                    t = 1000.0 + (i + 1) * dt
+                    pos = min(10.0 + 10.0 * (i + 1) * dt, e.length / 2)
+                    st = kalman_correggi(st, t, pos, 10.0 if con_v else None, sigma, 1.0, 1.5)
+                    stato = {"edge": e.id, "s": round(min(max(st.s, 0.0), e.length), 2),
+                             "v": round(min(max(st.v, 0.0), 69.0), 2),
+                             "P": [round(st.P[0][0], 3), round(st.P[0][1], 3), round(st.P[1][1], 3)], "t": round(t, 3)}
+                    assert ab._stato_valido(stato, t) is not None, (prec, dt, con_v, i, stato)
+
+
+def test_stato_troppo_sicuro_ignorato():
+    net, proj, ab = _rete("willy-brandt")
+    e, _ = _due_edge_collegati(net)
+    for P in ([0.01, 0.0, 0.5], [4.0, 0.0, 0.001]):
+        st = {"edge": e.id, "s": 0.0, "v": 5.0, "P": P, "t": 1000.0}
+        assert ab._stato_valido(st, 1000.0) is None, P
+
+
 def test_fuzz_stato_non_produce_mai_non_finiti_ne_ignora_il_gps():
     net, proj, ab = _rete("willy-brandt")
     e, _ = _due_edge_collegati(net)

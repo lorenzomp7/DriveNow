@@ -48,6 +48,9 @@ la lettura del corpo e l'attesa del lock.
 
 ## Rischi rimasti (non corretti)
 
+- Uno `stato` inventato ma dentro i limiti (varianze tra 0,25 e i massimi di `matching.py`, età, strada raggiungibile)
+  sposta ancora un poco il risultato. Il rimedio vero sarebbe firmare lo `stato` (HMAC con una chiave casuale del
+  processo): non è fatto.
 - Pseudonimi scelti dal client: chi ne inventa 50 nuovi ogni 10 s può saturare il tetto `GUIDA_MAX` e far dare 429
   a tutti gli altri guidatori.
 - Chiunque può gonfiare i conteggi della coda con fino a 10 passaggi uguali per richiesta. Da considerare prima

@@ -36,8 +36,11 @@ SIGMA_KALMAN_MAX = 20.0  # m: a filter less sure than this is uncertain
 STATO_ETA_MAX = 5.0      # s: an older filter state is ignored
 STATO_FUTURO = 0.05      # s: a state stamped later than now is a forgery (the server's own stamp is rounded to 1 ms)
 V_MAX = 70.0             # m/s: as the request's own speed limit
-P00_MIN, P00_MAX = 0.01, 1e4   # m^2: variance of the position a filter state may carry
-P11_MIN, P11_MAX = 1e-3, 1e3   # (m/s)^2: variance of the speed
+# Variances a filter state may carry. The minimum is half of the least the server's own filter produces (measured:
+# P00 about 0.47 m^2 with accuracy 1 m, P11 about 0.47; ``sigma_pos`` is never below 1 m), so every state the server
+# wrote is accepted while an invented, too-confident one is not.
+P00_MIN, P00_MAX = 0.25, 1e4   # m^2: variance of the position
+P11_MIN, P11_MAX = 0.25, 1e3   # (m/s)^2: variance of the speed
 SIGMA_MIN = 5.0          # m: smallest accuracy trusted
 SIGMA_V = 1.0            # m/s: error of the GPS speed
 ACCEL = 1.5              # m/s^2: unseen change of speed (as the simulated phone)
