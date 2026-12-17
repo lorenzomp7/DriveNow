@@ -626,11 +626,15 @@ def check_privacy():
                 page.add_script_tag(url=base + '/privacy.js')
                 trip = """async ([edge, node, t0]) => {
                     const v = DriveNowPrivacy.nuovoViaggio(DriveNowPrivacy.inviaAlServer);
+                    const orologio = Date.now;
                     for (let m = 0; m <= 2000; m += 10) {
+                        // l'orologio del telefono coincide con quello (finto) del server: ora_invio non sposta i passaggi
+                        Date.now = () => (t0 + (m * 6) / 10) * 1000;
                         const r = await v.campione({edge, pos: 50, v: 10, metri: m,
-                            passaggio: (m > 0 && m % 100 === 0) ? node : null, t: t0 + (m * 6) / 10});
+                            passaggio: (m > 0 && m % 100 === 0) ? {nodo: node, accesso: edge} : null, t: t0 + (m * 6) / 10});
                         if (!r.ok) return 'HTTP ' + r.status + ' a ' + m + ' m';
                     }
+                    Date.now = orologio;
                     v.fine();
                     return v.pseudonimo;
                 }"""
@@ -638,7 +642,7 @@ def check_privacy():
                 assert re.fullmatch(r'[0-9a-f]{32}', first), first
                 second = page.evaluate('DriveNowPrivacy.nuovoViaggio(() => {}).pseudonimo')
                 assert second != first and re.fullmatch(r'[0-9a-f]{32}', second), (first, second)
-                metri = sorted((a['intervallo'] - t0) * 10 // 6 for a in guida.coda)
+                metri = sorted((a['secondo'] - t0) * 10 // 6 for a in guida.coda)
                 assert metri == list(range(300, 1701, 100)), metri   # niente entro 300 m da partenza e arrivo
                 assert all(a['conteggio'] == 1 for a in guida.coda)
                 assert first not in repr(list(guida.coda))
