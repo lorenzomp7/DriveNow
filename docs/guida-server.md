@@ -1,22 +1,41 @@
 # Server per i guidatori (`/api/guida`)
 
 `POST /api/guida` risponde a un guidatore con una richiesta e una risposta, senza connessione aperta e senza
-toccare la simulazione della demo (`drivenow/guida.py`, un Advisor e un lock propri). Corpo (massimo 1024 byte):
-`{"p": pseudonimo, "edge": "...", "pos": m, "v": m/s}` con strada e posizione già abbinate, più l'elenco
-facoltativo `passaggi` (massimo 10 voci `{"nodo", "t"}`, vedi sotto). `lat` e `lon` non vengono letti.
+toccare la simulazione della demo (`drivenow/guida.py`, un Advisor e un lock propri). Corpo (massimo 1024 byte), in due forme:
+
+- **A, già abbinata** (resta per compatibilità e per i test): `{"p": pseudonimo, "edge": "...", "pos": m, "v": m/s}`.
+- **B, dal telefono** (riconosciuta dalla presenza di `lat`): `{"p", "lat", "lon", "v": m/s o null, "dir": gradi di bussola
+  [0, 360) o null, "prec": metri (> 0), "stato"?}`. Il server trova la strada e il punto (`drivenow/matching.py`: proiezione
+  UTM della rete, candidati entro `clamp(3·prec, 20, 50)` m, scelta per distanza, rotta e continuità) e applica un passo del
+  filtro di Kalman. Con `edge`/`pos` e `lat` insieme: 400 (una forma sola).
+
+Più, in entrambe, l'elenco facoltativo `passaggi` (massimo 10 voci `{"nodo", "t"}`, vedi sotto).
 
 Risposta: `consiglio` (`kind`, `target` in km/h), `fascia` (`low`, `high` in km/h), `semaforo` (`nodo`,
-`distanza` in m), `secondi` e `affidabilita`: `nessuna` (semaforo senza dati), `bassa` (tempi solo probabili),
-`certa`. Senza fonte dei tempi (oggi sempre) ogni semaforo è sconosciuto: `kind` è `unknown`, mai `go`, e `target` e `fascia` (`low`, `high`) sono `null`: il limite di velocità non è un consiglio.
+`distanza` in m), `secondi` (tempo d'arrivo al semaforo alla velocità consigliata, `null` senza tempi) e `affidabilita`:
+`nessuna` (semaforo senza dati), `bassa` (tempi solo probabili), `certa`. Senza fonte dei tempi (oggi sempre) ogni
+semaforo è sconosciuto: `kind` è `unknown`, mai `go`, e `target` e `fascia` (`low`, `high`) sono `null`: il limite di velocità non è un consiglio.
+La forma B aggiunge `abbinamento` (`"certo"` o `"incerto"`) e `stato`.
+
+**Abbinamento incerto = nessun consiglio.** Se la precisione è oltre 30 m, nessuna strada è nel raggio, i candidati
+plausibili portano a semafori diversi (strade parallele vicine, fermo senza direzione su una strada a doppio senso), il
+filtro è troppo incerto (σ > 20 m) o la rete non ha coordinate (la demo `demo_city`), la risposta è 200 con
+`consiglio.kind = "nessuno"`, `semaforo`, `secondi` e `stato` a `null`: un semaforo sbagliato è peggio di nessuno.
+I `passaggi` di una richiesta accettata entrano comunque in coda.
+
+**Stato del filtro.** `stato` = `{"edge", "s", "v", "P": [p00, p01, p11], "t"}` (strada, metri lungo la strada, m/s,
+covarianza, ora del server): è dentro la risposta e il telefono lo rimanda tale e quale alla richiesta dopo; il server
+non conserva nulla. Un `stato` di tipo sbagliato è 400; con strada sconosciuta (un'altra rete), più vecchio di 5 s o con
+una matrice non semidefinita positiva è ignorato e il filtro riparte da capo.
 
 | Caso | Risposta |
 |---|---|
-| strada sconosciuta, `pos` fuori dalla strada (meno di 0 o oltre la sua lunghezza; 0 e la lunghezza sono ammessi), numeri mancanti o non finiti, `Content-Length` assente o falso, JSON non valido | 400 |
+| strada sconosciuta, `pos` fuori dalla strada (meno di 0 o oltre la sua lunghezza; 0 e la lunghezza sono ammessi), numeri mancanti o non finiti, `lat`/`lon`/`prec`/`dir` non validi (`lat` fuori da ±90, `lon` fuori da ±180, `prec` ≤ 0, `dir` fuori da [0, 360)), `stato` malformato, forma A e B insieme, `Content-Length` assente o falso, JSON non valido | 400 |
 | corpo non arrivato per intero entro 2 s dall'inizio della lettura (`GUIDA_LETTURA_S`, scadenza totale: un client lento che manda un byte alla volta è tagliato) | 400 |
 | corpo oltre 1024 byte (rifiutato senza leggerlo) | 413 |
 | due richieste dello stesso pseudonimo a meno di 0,8 s l'una dall'altra (un telefono che invia ogni secondo, anche con jitter, passa); guidatori attivi (ultimi 10 s) già `DRIVENOW_GUIDA_MAX` (default 50) | 429 |
 
-Memoria: la posizione (strada, punto, velocità) serve solo a rispondere e non viene conservata; per ogni pseudonimo
+Memoria: la posizione (`lat`/`lon`, strada, punto, velocità) e lo stato del filtro servono solo a rispondere e non viene conservata; per ogni pseudonimo
 resta soltanto l'istante dell'ultima richiesta, al massimo `GUIDA_MAX` pseudonimi, dimenticati dopo 10 s (la pulizia
 avviene a ogni richiesta e a ogni `/api/status`; non c'è un thread di pulizia). La posizione non entra nella flotta.
 La coda verso l'archivio dei semafori tiene solo aggregati `{semaforo, intervallo (60 s), conteggio}` (al massimo
@@ -24,7 +43,7 @@ La coda verso l'archivio dei semafori tiene solo aggregati `{semaforo, intervall
 non esiste ancora (voce 77): la coda si svuota solo con il riavvio.
 
 `GET /api/status`: `{"guidatori", "celle" (0: le celle non ci sono ancora), "risposta_ms": {"p50", "p95", "n"}}`;
-i tempi sono quelli degli ultimi 200 consigli (`CAMPIONI_MAX`, indipendente da `GUIDA_MAX`). `risposta_ms` misura solo il calcolo del consiglio: esclude
+i tempi sono quelli degli ultimi 200 consigli (`CAMPIONI_MAX`, indipendente da `GUIDA_MAX`). `risposta_ms` misura l'abbinamento, il passo di Kalman e il calcolo del consiglio: esclude
 la lettura del corpo e l'attesa del lock.
 
 ## Rischi rimasti (non corretti)

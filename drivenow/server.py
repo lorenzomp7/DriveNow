@@ -23,8 +23,9 @@ Endpoints:
 The page can also be served from another site (GitHub Pages): DRIVENOW_ALLOWED_ORIGINS lists the
 origins, comma separated, allowed to read the API and the stream and to send the settings (CORS).
   GET  /api/status    {"guidatori": active drivers, "celle": 0, "risposta_ms": {"p50", "p95", "n"}}
-  POST /api/guida     {"p": "pseudonym", "edge": "...", "pos": 12.5, "v": 8.3}: advice for a real driver
-                      (guida.py), answered at once; the position is not kept in the fleet
+  POST /api/guida     {"p": "pseudonym", "edge": "...", "pos": 12.5, "v": 8.3} or, from a phone,
+                      {"p", "lat", "lon", "v", "dir", "prec", "stato"?}: advice for a real driver
+                      (guida.py, matching.py), answered at once; the position is not kept in the fleet
   POST /api/report    {"car": "pseudonym", "edge": "...", "pos": 12.5, "v": 8.3}: a phone's
                       position into the fleet database (fleet.py); GET /api/fleet counts it
 """
@@ -256,7 +257,8 @@ def make_handler(runner: Runner, admin_token: Optional[str] = None, allowed_orig
             if not file.startswith(WEB_DIR) or not os.path.isfile(file):
                 return self._send(404, b"not found", "text/plain")
             ctype = {".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8",
-                     ".css": "text/css; charset=utf-8", ".svg": "image/svg+xml"}.get(os.path.splitext(file)[1],
+                     ".css": "text/css; charset=utf-8", ".svg": "image/svg+xml",
+                     ".webmanifest": "application/manifest+json"}.get(os.path.splitext(file)[1],
                                                                                     "application/octet-stream")
             with open(file, "rb") as f:
                 self._send(200, f.read(), ctype)

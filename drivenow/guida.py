@@ -9,7 +9,12 @@ high in km/h), ``semaforo`` (node, distance in m), ``secondi`` and ``affidabilit
   light has data: the answer says so (``affidabilita`` "nessuna") and never promises a green. Missing
   data is never a safe green.
 - The advisor has its own lock: the answer never waits for the demo's simulation.
-- lat and lon are not read. The position (edge, pos, v) is used for the answer and not kept at all: only the
+- Two forms of the body. A: the position already matched, ``{"p", "edge", "pos", "v"}``. B (from the phone, voce 79):
+  ``{"p", "lat", "lon", "v", "dir", "prec", "stato"?}``: ``matching.py`` finds the road and the place on it and runs a Kalman
+  step; the answer adds ``abbinamento`` ("certo" or "incerto") and the new filter ``stato``, which the phone sends back
+  with its next request. When the matching is uncertain there is *no advice* (``kind`` "nessuno"): a wrong light is
+  worse than none.
+- The position (lat, lon, edge, pos, v) and the filter state are used for the answer and not kept at all: only the
   instant of the last request of each pseudonym is remembered, for 10 s, to apply the limits.
 """
 
@@ -23,6 +28,7 @@ from collections import deque
 from typing import Callable, Dict, Optional, Tuple
 
 from .advisor import Advisor
+from .matching import Abbinatore
 from .network import Network
 
 KMH = 3.6
@@ -74,6 +80,8 @@ class Guida:
         # (a plan is not what the light does on the road): every light is unknown.
         self.advisor = Advisor(net, windows_fn=tempi_fn or (lambda *_: None))
         self.advisor.turns = "straight"
+        # lat/lon -> road (voce 79). Only static data (the segment index of the network): nothing of the requests.
+        self.abbinatore = Abbinatore(net)
         self.lock = threading.Lock()
         # pseudonym -> time of its last accepted request: the active drivers. Never the position, edge or
         # speed. Never more than ``guida_max`` entries; the expired ones (older than TTL) are dropped at every
@@ -96,19 +104,29 @@ class Guida:
             return len(self.attivi)
 
     def rispondi(self, body) -> Tuple[int, Optional[Dict]]:
-        """(HTTP status, answer): 400 for anything that is not a valid matched position."""
+        """(HTTP status, answer): 400 for anything that is not a valid position (form A or B)."""
         if not isinstance(body, dict):
             return 400, None
-        p, edge = body.get("p"), body.get("edge")
-        pos, v = _numero(body.get("pos")), _numero(body.get("v"))
-        if not isinstance(p, str) or not 0 < len(p) <= 64 or not isinstance(edge, str):
-            return 400, None
-        e = self.net.edges.get(edge)
-        if e is None or pos is None or v is None or not 0 <= v < 70 or not 0.0 <= pos <= e.length:
+        p = body.get("p")
+        if not isinstance(p, str) or not 0 < len(p) <= 64:
             return 400, None
         passaggi = body.get("passaggi", [])
         if not isinstance(passaggi, list) or len(passaggi) > PASSAGGI_MAX:
             return 400, None
+        if "lat" in body:
+            dati = self._leggi_gps(body)
+            if dati is None:
+                return 400, None
+            lavoro = lambda t: self._da_gps(*dati, t)
+        else:
+            edge = body.get("edge")
+            pos, v = _numero(body.get("pos")), _numero(body.get("v"))
+            if not isinstance(edge, str):
+                return 400, None
+            e = self.net.edges.get(edge)
+            if e is None or pos is None or v is None or not 0 <= v < 70 or not 0.0 <= pos <= e.length:
+                return 400, None
+            lavoro = lambda t: self._consiglio(edge, pos, v, t)
         with self.lock:
             t = self.now()
             self._scadenze(t)
@@ -119,10 +137,49 @@ class Guida:
                 return 429, None
             self.attivi[p] = t
             inizio = time.perf_counter()
-            risposta = self._consiglio(edge, pos, v, t)
+            risposta = lavoro(t)
             self.durate.append(time.perf_counter() - inizio)
             self._in_coda(passaggi, t)      # only once the advice exists: a failed request counts nothing
             return 200, risposta
+
+    @staticmethod
+    def _leggi_gps(body):
+        """(lat, lon, v, dir, prec, stato) of form B, or None when something is not valid."""
+        if "edge" in body or "pos" in body:
+            return None                      # one form only
+        lat, lon, prec = _numero(body.get("lat")), _numero(body.get("lon")), _numero(body.get("prec"))
+        if lat is None or lon is None or prec is None or not (-90 <= lat <= 90 and -180 <= lon <= 180 and prec > 0):
+            return None
+        v, dir_ = body.get("v"), body.get("dir")
+        if v is not None:
+            v = _numero(v)
+            if v is None or not 0 <= v < 70:
+                return None
+        if dir_ is not None:
+            dir_ = _numero(dir_)
+            if dir_ is None or not 0 <= dir_ < 360:
+                return None
+        stato = body.get("stato")
+        if stato is not None:
+            if not isinstance(stato, dict) or not isinstance(stato.get("edge"), str):
+                return None
+            P = stato.get("P")
+            if not isinstance(P, list) or len(P) != 3 or any(_numero(x) is None for x in P):
+                return None
+            if any(_numero(stato.get(k)) is None for k in ("s", "v", "t")):
+                return None
+        return lat, lon, v, dir_, prec, stato
+
+    def _da_gps(self, lat, lon, v, dir_, prec, stato, t: float) -> Dict:
+        a = self.abbinatore.abbina(lat, lon, v, dir_, prec, stato, t)
+        if not a.certo:
+            return {"consiglio": {"kind": "nessuno", "target": None}, "fascia": {"low": None, "high": None},
+                    "semaforo": None, "secondi": None, "affidabilita": "nessuna",
+                    "abbinamento": "incerto", "stato": None}
+        risposta = self._consiglio(a.edge, a.pos, a.v, t)
+        risposta["abbinamento"] = "certo"
+        risposta["stato"] = a.stato
+        return risposta
 
     def stato(self) -> Dict:
         """For /api/status: active drivers, cells in memory (none yet: voce 76), answer times in ms."""

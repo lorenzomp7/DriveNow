@@ -132,7 +132,6 @@ class Abbinatore:
         self.proiezione = Proiezione(net.geo) if net.geo else None
         self.advisor = Advisor(net)
         self.advisor.turns = "straight"
-        self._cache: Dict[Tuple[str, int], Tuple[Optional[str], Optional[float]]] = {}
         self._celle: Dict[Tuple[int, int], List[tuple]] = {}
         if self.proiezione is not None:
             self._indicizza()
@@ -160,11 +159,8 @@ class Abbinatore:
     def prossimo_semaforo(self, edge: str, pos: float) -> Tuple[Optional[str], Optional[float]]:
         """(node, distance in m) of the next light on the straight-on route from (edge, pos), or (None, None).
 
-        The same route guess as the advice (``Advisor.guessed_route``, turns "straight")."""
-        key = (edge, int(pos // 2))
-        hit = self._cache.get(key)
-        if hit is not None:
-            return hit
+        The same route guess as the advice (``Advisor.guessed_route``, turns "straight"). Nothing is cached: a cache
+        keyed by road and place would be a memory of where the drivers were."""
         route, _ = self.advisor.guessed_route([edge], 0, pos)
         dist, out = -pos, (None, None)
         for eid in route:
@@ -175,9 +171,6 @@ class Abbinatore:
             if self.net.nodes[e.to_node].kind == SIGNAL:
                 out = (e.to_node, dist)
                 break
-        if len(self._cache) > 50000:
-            self._cache.clear()
-        self._cache[key] = out
         return out
 
     # -- candidates ------------------------------------------------------------------------------

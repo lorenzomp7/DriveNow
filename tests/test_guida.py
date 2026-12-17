@@ -9,11 +9,13 @@ import urllib.request
 from http.server import ThreadingHTTPServer
 
 from drivenow.guida import CAMPIONI_MAX, INTERVALLO_MIN, Guida, affidabilita
-from drivenow.network import demo_city
+from drivenow.matching import Abbinatore, Proiezione
+from drivenow.network import demo_city, load_sumo_net
 from drivenow.server import Runner, make_handler
 from drivenow.simulation import SimConfig, Simulation
 
 KMH = 3.6
+WB = "data/hamburg/willy-brandt/corridor.net.xml"
 
 
 def _edge(net):
@@ -73,21 +75,24 @@ def test_dati_sbagliati_sono_400():
     assert g.rispondi([1, 2])[0] == 400 and g.rispondi(None)[0] == 400
 
 
-def test_lat_e_lon_sono_ignorati_e_non_si_conservano():
-    net = demo_city()
+def test_lat_lon_e_stato_non_si_conservano():
+    """Forma B (dal telefono): coordinate, strada, punto e stato del filtro servono per rispondere e basta."""
+    net, proj, e, pos, dir_ = _approccio_wb()
     t = [1000.0]
     g = Guida(net, None, 50, now=lambda: t[0])
-    e = _edge(net)
-    code, r = g.rispondi(_body(net, lat=45.1, lon=9.7, pos=e.length - 123.456, v=7.654))
-    assert code == 200
-    stato = repr(g.__dict__)
-    assert "45.1" not in stato and "9.7" not in stato
-    # la posizione non si conserva affatto: ne' pos, ne' strada, ne' velocita' della richiesta
-    assert "123.456" not in stato and str(e.length - 123.456) not in stato and "7.654" not in stato
-    assert e.id not in stato and "a1" in stato                  # resta solo il pseudonimo con l'istante
-    assert g.attivi == {"a1": 1000.0}
-    t[0] += 10.5                                                # scaduto: sparisce anche senza nuove richieste
-    assert g.stato()["guidatori"] == 0 and "a1" not in repr(g.__dict__)
+    prima = (len(g.abbinatore._celle), repr(vars(g.advisor)), set(vars(g.abbinatore)))
+    lon, lat = proj.lonlat(*net.point_at(e.id, pos)[:2])
+    stato = {"edge": e.id, "s": pos - 9.87654, "v": 9.5, "P": [4.0, 0.0, 0.5], "t": 999.0}
+    code, r = g.rispondi({"p": "zz9", "lat": lat, "lon": lon, "v": 9.87654, "dir": dir_, "prec": 6.0, "stato": stato})
+    assert code == 200 and r["abbinamento"] == "certo" and r["stato"]["edge"] == e.id
+    conservato = repr(g.__dict__) + repr(dict(g.attivi)) + repr(list(g.durate)) + repr(list(g.coda))
+    for traccia in (f"{lat:.4f}", f"{lon:.4f}", e.id, "9.87654", str(round(r["stato"]["s"], 2))):
+        assert traccia not in conservato, traccia
+    assert g.attivi == {"zz9": 1000.0}                       # resta solo il pseudonimo con l'istante
+    # nemmeno nell'abbinatore e nell'advisor: niente cache per strada o punto, nessun campo nuovo
+    assert (len(g.abbinatore._celle), repr(vars(g.advisor)), set(vars(g.abbinatore))) == prima
+    t[0] += 10.5                                             # scaduto: sparisce anche senza nuove richieste
+    assert g.stato()["guidatori"] == 0 and "zz9" not in repr(g.__dict__)
 
 
 def _server(guida=None):
@@ -454,3 +459,184 @@ def test_pos_fuori_dalla_strada_400_bordi_ammessi():
     assert g.attivi == {}                          # un 400 non registra il guidatore
     assert g.rispondi(_body(net, p="z0", pos=0.0))[0] == 200
     assert g.rispondi(_body(net, p="z1", pos=L))[0] == 200
+
+
+# -- forma B: lat/lon dal telefono (voce 79) ----------------------------------------------------------------
+
+def _wb():
+    import functools
+    import os
+
+    @functools.lru_cache(maxsize=None)
+    def carica():
+        net = load_sumo_net(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), WB))
+        return net, Proiezione(net.geo), Abbinatore(net)
+    return carica()
+
+
+def _bussola(net, edge, pos):
+    import math
+    return math.degrees(-net.point_at(edge, pos)[2] + math.pi / 2) % 360
+
+
+def _approcci_wb(quanti=40):
+    """Strade che finiscono in un semaforo, con un punto a 50 m dalla linea."""
+    net, proj, ab = _wb()
+    out = []
+    for e in net.edges.values():
+        if net.nodes[e.to_node].kind == "signal" and e.length >= 70:
+            out.append((e, e.length - 50.0))
+        if len(out) == quanti:
+            break
+    return net, proj, out
+
+
+def _approccio_wb():
+    net, proj, ab = _wb()
+    for e, pos in _approcci_wb(200)[2]:
+        r = ab.abbina(*_gps(net, proj, e, pos)[:2], 10.0, _bussola(net, e.id, pos), 6.0, None, 1000.0)
+        if r.certo and r.edge == e.id:
+            return net, proj, e, pos, _bussola(net, e.id, pos)
+    raise AssertionError("nessun approccio non ambiguo")
+
+
+def _gps(net, proj, e, pos):
+    lon, lat = proj.lonlat(*net.point_at(e.id, pos)[:2])
+    return lat, lon, None
+
+
+def _gps_body(net, proj, e, punto, **over):
+    lat, lon, _ = _gps(net, proj, e, punto)
+    b = {"p": "a1", "lat": lat, "lon": lon, "v": 10.0, "dir": _bussola(net, e.id, punto), "prec": 6.0}
+    b.update(over)
+    return b
+
+
+def test_lat_lon_abbinati_danno_il_semaforo_vero():
+    net, proj, approcci = _approcci_wb(100)
+    t = [1000.0]
+    g = Guida(net, None, 100, now=lambda: t[0])
+    certi = 0
+    for i, (e, pos) in enumerate(approcci):
+        t[0] += 1.0
+        code, r = g.rispondi(_gps_body(net, proj, e, pos, p=f"p{i}"))
+        assert code == 200
+        if r["abbinamento"] == "certo":
+            certi += 1
+            assert r["semaforo"]["nodo"] == e.to_node, e.id
+            assert abs(r["semaforo"]["distanza"] - 50.0) < 4.0
+            assert r["stato"]["edge"] == e.id and r["affidabilita"] == "nessuna"
+            assert set(r) == {"consiglio", "fascia", "semaforo", "secondi", "affidabilita", "abbinamento", "stato"}
+    assert certi >= 20
+
+
+INCERTO = {"consiglio": {"kind": "nessuno", "target": None}, "fascia": {"low": None, "high": None},
+           "semaforo": None, "secondi": None, "affidabilita": "nessuna", "abbinamento": "incerto", "stato": None}
+
+
+def test_lat_lon_incerto_nessun_consiglio_200():
+    net, proj, e, pos, dir_ = _approccio_wb()
+    g = Guida(net, None, 50, now=lambda: 1000.0)
+    code, r = g.rispondi(_gps_body(net, proj, e, pos, prec=31.0))          # precisione oltre 30 m
+    assert code == 200 and r == INCERTO
+    code, r = g.rispondi(_gps_body(net, proj, e, pos, p="a2", lat=-22.9, lon=-43.2))   # fuori mappa
+    assert code == 200 and r == INCERTO
+
+
+def test_lat_lon_su_rete_senza_coordinate_nessun_consiglio():
+    net = demo_city()
+    g = Guida(net, None, 50, now=lambda: 1000.0)
+    code, r = g.rispondi({"p": "a1", "lat": 45.1, "lon": 9.7, "v": 10.0, "dir": 90.0, "prec": 5.0})
+    assert code == 200 and r == INCERTO
+
+
+def test_campi_gps_non_validi_400_e_stato_malformato_400_stato_scaduto_ignorato():
+    net, proj, e, pos, dir_ = _approccio_wb()
+    g = Guida(net, None, 50, now=lambda: 1000.0)
+    nan, inf = float("nan"), float("inf")
+    for over in ({"lat": 91.0}, {"lat": -91.0}, {"lon": -181.0}, {"lon": 181.0}, {"lat": nan}, {"lon": inf}, {"lat": "53"},
+                 {"lat": True}, {"prec": 0.0}, {"prec": -1.0}, {"prec": nan}, {"prec": "5"}, {"prec": None},
+                 {"dir": 360.0}, {"dir": -1.0}, {"dir": "nord"}, {"dir": nan}, {"v": -1.0}, {"v": 70.0}, {"v": "x"},
+                 {"p": ""}, {"p": 5}, {"p": "x" * 65}, {"passaggi": "x"}, {"passaggi": [{}] * 11},
+                 {"stato": 5}, {"stato": "x"}, {"stato": [1]}, {"stato": {}}, {"stato": {"edge": 5, "s": 1.0, "v": 1.0, "P": [1, 0, 1], "t": 999.0}},
+                 {"stato": {"edge": e.id, "s": "x", "v": 1.0, "P": [1, 0, 1], "t": 999.0}},
+                 {"stato": {"edge": e.id, "s": 1.0, "v": 1.0, "P": [1, 0], "t": 999.0}},
+                 {"stato": {"edge": e.id, "s": 1.0, "v": 1.0, "P": "x", "t": 999.0}},
+                 {"stato": {"edge": e.id, "s": nan, "v": 1.0, "P": [1, 0, 1], "t": 999.0}},
+                 {"edge": e.id, "pos": 5.0},                                     # le due forme insieme
+                 {"pos": 5.0}):
+        code, r = g.rispondi(_gps_body(net, proj, e, pos, **over))
+        assert code == 400 and r is None, over
+    assert g.attivi == {}
+    # v e dir nulli o assenti: ammessi
+    for i, over in enumerate(({"v": None}, {"dir": None}, {"v": None, "dir": None})):
+        assert g.rispondi(_gps_body(net, proj, e, pos, p=f"n{i}", **over))[0] == 200, over
+    senza = _gps_body(net, proj, e, pos, p="n9")
+    del senza["v"], senza["dir"]
+    assert g.rispondi(senza)[0] == 200
+    # stato scaduto, di un'altra rete, non semidefinito: ignorato (200, filtro ripartito da capo con P = prec^2)
+    cattivi = [{"edge": e.id, "s": pos, "v": 10.0, "P": [4.0, 0.0, 0.5], "t": 900.0},
+               {"edge": "altra-rete", "s": pos, "v": 10.0, "P": [4.0, 0.0, 0.5], "t": 999.0},
+               {"edge": e.id, "s": pos, "v": 10.0, "P": [1.0, 5.0, 1.0], "t": 999.0}]
+    for i, st in enumerate(cattivi):
+        code, r = g.rispondi(_gps_body(net, proj, e, pos, p=f"s{i}", stato=st))
+        assert code == 200 and r["abbinamento"] == "certo" and abs(r["stato"]["P"][0] - 36.0) < 0.5, st
+    code, r = g.rispondi(_gps_body(net, proj, e, pos, p="s9", stato={"edge": e.id, "s": pos - 9.0, "v": 10.0,
+                                                                   "P": [4.0, 0.0, 0.5], "t": 999.0}))
+    assert code == 200 and r["stato"]["P"][0] < 20.0                             # lo stato buono e' usato
+
+
+def test_http_lat_lon_e_passaggi_in_coda_anche_se_incerto():
+    net, proj, e, pos, dir_ = _approccio_wb()
+    nodo = e.to_node
+    guida = Guida(net, None, 50)
+    sim, runner, srv, base = _server(guida)
+    try:
+        code, r = _post(base, _gps_body(net, proj, e, pos, prec=31.0, passaggi=[{"nodo": nodo, "t": guida.now() - 5}]))
+        assert code == 200 and r["abbinamento"] == "incerto" and r["stato"] is None
+        assert len(guida.coda) == 1 and guida.coda[0]["semaforo"] == nodo
+        code, r = _post(base, _gps_body(net, proj, e, pos, p="a2"))
+        assert code == 200 and r["abbinamento"] == "certo" and r["semaforo"]["nodo"] == nodo
+        assert _post(base, _gps_body(net, proj, e, pos, p="a3", lat=95.0))[0] == 400
+        assert runner.fleet.cars == {}
+    finally:
+        srv.shutdown()
+
+
+def test_manifest_servito_con_il_suo_tipo(tmp_path):
+    from drivenow import server
+    web = tmp_path / "web"
+    web.mkdir()
+    (web / "guida.webmanifest").write_text("{}")
+    old = server.WEB_DIR
+    server.WEB_DIR = str(web)
+    try:
+        sim, runner, srv, base = _server()
+        try:
+            r = urllib.request.urlopen(base + "/guida.webmanifest")
+            assert r.headers["Content-Type"].startswith("application/manifest+json")
+        finally:
+            srv.shutdown()
+    finally:
+        server.WEB_DIR = old
+
+
+def test_tempi_di_risposta_p95_sotto_100_ms_forma_b_su_willy_brandt():
+    import time
+    net, proj, approcci = _approcci_wb(40)
+    guida = Guida(net, None, 400)
+    sim, runner, srv, base = _server(guida)
+    ms = []
+    try:
+        for i in range(200):
+            e, pos = approcci[i % len(approcci)]
+            corpo = _gps_body(net, proj, e, pos, p=f"misura-{i}")
+            t0 = time.perf_counter()
+            code, _ = _post(base, corpo)
+            ms.append((time.perf_counter() - t0) * 1000)
+            assert code == 200
+    finally:
+        srv.shutdown()
+    ms.sort()
+    assert ms[int(0.95 * len(ms))] < 100, (ms[len(ms) // 2], ms[int(0.95 * len(ms))])
+    assert guida.stato()["risposta_ms"]["n"] == 200
