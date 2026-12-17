@@ -40,12 +40,14 @@
         for (const k of CAMPI) if (c[k] !== undefined) corpo[k] = c[k];
       }
       // il corpo non supera mai CORPO_MAX byte: i passaggi in eccesso restano in attesa per la richiesta dopo
+      // con i passaggi parte anche l'ora del telefono all'invio: il server corregge l'orologio sbagliato
       const lista = (n) => pronti.slice(0, n).map((a) => ({ nodo: a.nodo, t: a.t }));
+      const con = (n) => Object.assign({}, corpo, { passaggi: lista(n), ora_invio: Date.now() / 1000 });
       let n = pronti.length;
-      while (n > 0 && byte(Object.assign({}, corpo, { passaggi: lista(n) })) > CORPO_MAX) n--;
+      while (n > 0 && byte(con(n)) > CORPO_MAX) n--;
       pronti = pronti.slice(0, n);
       attesa = attesa.filter((a) => !pronti.includes(a));
-      if (n) corpo.passaggi = lista(n);
+      if (n) Object.assign(corpo, con(n));
       const esito = invia(corpo);
       // se il server non ha accettato la richiesta per un guasto passeggero (rete, 429, 5xx) i passaggi
       // non sono partiti: tornano in attesa. Su 400 o 413 la richiesta non verrebbe mai accettata: non si ripete.

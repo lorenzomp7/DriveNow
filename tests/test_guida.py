@@ -317,6 +317,23 @@ def test_la_coda_scarta_nodi_non_semaforo_tempi_assurdi_e_voci_malformate():
     assert len(g.coda) == 0
 
 
+def test_orologio_del_telefono_avanti_corretto_con_ora_invio():
+    net = demo_city()
+    sig, _ = _nodi(net)
+    g = Guida(net, None, 50, now=lambda: 1000.0)
+    # il telefono e' avanti di 120 s: il passaggio di 30 s fa e' per lui a 1090, l'invio a 1120
+    passaggio = [{"nodo": sig[0], "t": 1090.0}]
+    assert g.rispondi(_body(net, p="senza", passaggi=passaggio))[0] == 200
+    assert len(g.coda) == 0                                      # senza ora_invio: scartato come prima
+    assert g.rispondi(_body(net, p="con", passaggi=passaggio, ora_invio=1120.0))[0] == 200
+    assert [(a["semaforo"], a["intervallo"]) for a in g.coda] == [(sig[0], 960)]       # 1000 - 30 = 970 -> 960
+    # un ora_invio non numerico vale come assente; un passaggio ancora fuori tempo dopo la correzione e' scartato
+    g2 = Guida(net, None, 50, now=lambda: 1000.0)
+    assert g2.rispondi(_body(net, p="x", passaggi=passaggio, ora_invio="1120"))[0] == 200
+    assert g2.rispondi(_body(net, p="y", passaggi=[{"nodo": sig[0], "t": 100.0}], ora_invio=1120.0))[0] == 200
+    assert len(g2.coda) == 0
+
+
 def test_una_richiesta_rifiutata_non_mette_nulla_in_coda():
     net = demo_city()
     sig, _ = _nodi(net)

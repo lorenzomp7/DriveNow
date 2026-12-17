@@ -139,7 +139,7 @@ class Guida:
             inizio = time.perf_counter()
             risposta = lavoro(t)
             self.durate.append(time.perf_counter() - inizio)
-            self._in_coda(passaggi, t)      # only once the advice exists: a failed request counts nothing
+            self._in_coda(passaggi, t, _numero(body.get("ora_invio")))      # only once the advice exists: a failed request counts nothing
             return 200, risposta
 
     @staticmethod
@@ -185,14 +185,22 @@ class Guida:
             return {"guidatori": len(self.attivi), "celle": 0,
                     "risposta_ms": {"p50": ms(0.50), "p95": ms(0.95), "n": n}}
 
-    def _in_coda(self, passaggi, t: float) -> None:
-        """Count the passages at lights (``{"nodo", "t"}``); anything else is dropped."""
+    def _in_coda(self, passaggi, t: float, ora_invio: Optional[float] = None) -> None:
+        """Count the passages at lights (``{"nodo", "t"}``); anything else is dropped.
+
+        ``t`` of a passage is the phone's clock. With ``ora_invio`` (the phone's clock at the moment of sending) the
+        passage is moved to the server's clock: ``ts + (t - ora_invio)``; what remains is the network delay (at
+        most 1.5 s, the phone's timeout). Without it the phone's clock is trusted as it is."""
+        correzione = 0.0 if ora_invio is None else t - ora_invio
         for x in passaggi:
             if not isinstance(x, dict):
                 continue
             nodo, ts = x.get("nodo"), _numero(x.get("t"))
             node = self.net.nodes.get(nodo) if isinstance(nodo, str) else None
-            if node is None or node.kind != "signal" or ts is None or not t - PASSAGGIO_ETA <= ts <= t + 1.0:
+            if node is None or node.kind != "signal" or ts is None:
+                continue
+            ts += correzione
+            if not t - PASSAGGIO_ETA <= ts <= t + 1.0:
                 continue
             intervallo = int(ts // BUCKET) * BUCKET
             for a in self.coda:

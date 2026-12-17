@@ -44,7 +44,7 @@ def test_viaggio_intero_non_invia_passaggi_entro_300_m_da_partenza_e_arrivo():
       console.log(JSON.stringify({inviati, p: v.pseudonimo}));""")
     inviati = r["inviati"]
     assert len(inviati) == 201                                # la posizione per il consiglio parte sempre
-    assert all(b["p"] == r["p"] and set(b) <= {"p", "edge", "pos", "v", "passaggi"} for b in inviati)
+    assert all(b["p"] == r["p"] and set(b) <= {"p", "edge", "pos", "v", "passaggi", "ora_invio"} for b in inviati)
     metri = sorted(int(x["nodo"][1:]) for b in inviati for x in b.get("passaggi", []))
     assert metri and min(metri) >= 300 and max(metri) <= 2000 - 300
     assert metri == list(range(300, 1701, 100))               # ogni passaggio in mezzo arriva, una volta sola
@@ -164,3 +164,21 @@ def test_campione_copia_i_campi_gps_nel_corpo():
       console.log(JSON.stringify(inviati[0]));""")
     assert set(r) == {"p", "lat", "lon", "v", "dir", "prec", "stato"}
     assert r["lat"] == 53.5491 and r["stato"] == {"edge": "e"}
+
+
+def test_ora_invio_solo_con_i_passaggi_e_corpo_sotto_1024_byte():
+    r = _node("""
+      const inviati = [];
+      const v = P.nuovoViaggio((b) => inviati.push(b));
+      const nodo = (i) => "cluster_" + String(1505478589 + i) + "_" + "x".repeat(30) + "#" + (i % 10);
+      v.campione({edge: "e", pos: 0, v: 5, metri: 0});
+      for (let i = 0; i < 10; i++) v.campione({edge: "e", pos: 400, v: 5, metri: 400, passaggio: nodo(i), t: 1 + i});
+      v.campione({edge: "e", pos: 800, v: 5, metri: 800});
+      const dopo = Date.now() / 1000;
+      console.log(JSON.stringify({inviati, dopo, byte: inviati.map((b) => new TextEncoder().encode(JSON.stringify(b)).length)}));""")
+    senza = [b for b in r["inviati"] if "passaggi" not in b]
+    con = [b for b in r["inviati"] if "passaggi" in b]
+    assert senza and con
+    assert all("ora_invio" not in b for b in senza)
+    assert all(isinstance(b["ora_invio"], float) and abs(b["ora_invio"] - r["dopo"]) < 5 for b in con)
+    assert max(r["byte"]) <= 1024

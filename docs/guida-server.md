@@ -9,7 +9,10 @@ toccare la simulazione della demo (`drivenow/guida.py`, un Advisor e un lock pro
   UTM della rete, candidati entro `clamp(3·prec, 20, 50)` m, scelta per distanza, rotta e continuità) e applica un passo del
   filtro di Kalman. Con `edge`/`pos` e `lat` insieme: 400 (una forma sola).
 
-Più, in entrambe, l'elenco facoltativo `passaggi` (massimo 10 voci `{"nodo", "t"}`, vedi sotto).
+Più, in entrambe, l'elenco facoltativo `passaggi` (massimo 10 voci `{"nodo", "t"}`, vedi sotto) e, con i passaggi,
+`ora_invio`: l'ora del telefono (s) al momento dell'invio. Il server sposta ogni `t` sul proprio orologio
+(`t + (ora server - ora_invio)`) prima del controllo dei 600 s: un telefono con l'orologio sbagliato non perde i passaggi. Resta
+l'errore della rete (al più 1,5 s, il timeout del telefono). Senza `ora_invio` (o non numerico) vale l'orologio del telefono.
 
 Risposta: `consiglio` (`kind`, `target` in km/h), `fascia` (`low`, `high` in km/h), `semaforo` (`nodo`,
 `distanza` in m), `secondi` (tempo d'arrivo al semaforo alla velocità consigliata, `null` senza tempi) e `affidabilita`:
