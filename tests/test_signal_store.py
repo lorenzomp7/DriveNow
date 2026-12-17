@@ -94,7 +94,7 @@ def test_dati_piu_vecchi_eta_massima_non_conosciuto(tmp_path):
     assert store.finestre(ACC, "", fine + 35, 120) is not None
     assert store.eta_max_giorni == 30
     dopo = fine + (store.eta_max_giorni + 1) * 86400
-    assert store.finestre(ACC, "", dopo + 35, 120) is None        
+    assert store.finestre(ACC, "", dopo + 35, 120) is None
     # un evento nuovo non riusa i conteggi vecchi: la riga riparte da zero, e un solo ciclo non basta
     store.aggiungi(SEM, ACC, "", dopo, 60, "auto", verdi=1)
     fascia, tipo, _, _ = store.classifica(dopo)
