@@ -1,0 +1,308 @@
+"""QA voce 86: casi limite di /api/dati/* oltre a tests/test_api_dati.py (bbox al limite, IP, cache piena, thread,
+archivi vuoti, finestre a cavallo del ciclo, equivalenza di SignalStore.finestre). Solo test: nessun codice di produzione."""
+import json
+import threading
+import urllib.parse
+
+import pytest
+
+from drivenow.api_dati import (CACHE_VOCI_MAX, DatiRicavati, BboxNonValido, ip_cliente, leggi_bbox)
+from drivenow.network import demo_city
+from drivenow.signal_store import SignalStore
+from drivenow.trip_store import LimiteMinuto
+from test_api_dati import (ACC, ADESSO, BBOX, MARTEDI, SEM, mondo, rete, risposta, chiavi, CHIAVI_AMMESSE, V1)  # noqa: F401
+
+
+# -- bbox ---------------------------------------------------------------------------------------------------
+
+def test_bbox_al_limite_di_5_km_e_appena_sopra():
+    # nord-sud: 0.0449 gradi = 4,998 km passa, 0.0450 = 5,009 km no
+    assert leggi_bbox("bbox=9,53.5,9.05,53.5449")[3] == 53.545
+    with pytest.raises(BboxNonValido, match="troppo grande"):
+        leggi_bbox("bbox=9,53.5,9.05,53.545")
+    # est-ovest a 53.5: la larghezza dipende dal coseno della latitudine
+    with pytest.raises(BboxNonValido, match="troppo grande"):
+        leggi_bbox("bbox=9,53.5,9.0758,53.5449")
+
+
+def test_bbox_antimeridiano_e_poli():
+    for q in ("bbox=179.9,0,-179.9,1", "bbox=170,0,-170,1"):          # a cavallo dell'antimeridiano: non supportato, 400
+        with pytest.raises(BboxNonValido, match="bbox non valido"):
+            leggi_bbox(q)
+    assert leggi_bbox("bbox=179.99,0,180,0.01") == (179.99, 0.0, 180.0, 0.01)
+    # ai poli i gradi di longitudine si restringono: non esce mai un valore fuori campo
+    o, s, e, n = leggi_bbox("bbox=-180,89.99,180,90")
+    assert (o, e, n) == (-180.0, 180.0, 90.0)
+    with pytest.raises(BboxNonValido):
+        leggi_bbox("bbox=0,-91,1,0")
+
+
+@pytest.mark.parametrize("query", ["bbox=9.9995,53.5495,10.0005,53.5505", "bbox=10.0,53.55,10.001,53.551",
+                                   "bbox=9.999,53.549,10.0,53.55"])
+def test_bbox_sulla_griglia_non_si_restringe_e_contiene_il_richiesto(query):
+    o, s, e, n = leggi_bbox(query)
+    ro, rs, re_, rn = (float(x) for x in query.split("=")[1].split(","))
+    assert o <= ro and s <= rs and e >= re_ and n >= rn
+    assert (e - o) - (re_ - ro) < 0.00201 and (n - s) - (rn - rs) < 0.00201      # allarga al massimo di 2 quadrati
+
+
+def test_bbox_parametri_ripetuti_lunghi_e_strani():
+    for q in ("bbox=" + BBOX.replace("9.99", "9.99") + "&bbox=1,2,3,4", "bbox=" + "1," * 40000, "bbox=" + "9" * 100000,
+              "bbox=%00,1,2,3", "bbox=1,2,3,4%0a", "bbox=\u0663,2,3,4"):
+        try:
+            leggi_bbox(q)
+        except BboxNonValido as ex:
+            assert "bbox" in ex.args[0] or "riquadro" in ex.args[0]
+
+
+def test_bbox_percent_encoding_e_virgole_codificate(mondo):
+    q = "bbox=" + urllib.parse.quote(BBOX, safe="")
+    assert risposta(mondo, "semafori", q)[0] == 200
+
+
+# -- IP -----------------------------------------------------------------------------------------------------
+
+def test_ip_cliente_spoofing_e_varianti():
+    assert ip_cliente("203.0.113.5", "10.0.0.1") == "203.0.113.5"
+    assert ip_cliente("2001:db8::5", "198.51.100.7") == ip_cliente("2001:db8::5", None)
+    assert ip_cliente("::ffff:203.0.113.5", "198.51.100.7") == "203.0.113.5"             # IPv4 mappato su IPv6, pubblico
+    assert ip_cliente("::ffff:10.0.0.2", "198.51.100.7") == "198.51.100.7"               # mappato privato: e' il proxy
+    assert ip_cliente("::1", "198.51.100.7, 198.51.100.8") == "198.51.100.8"
+    assert ip_cliente("172.17.0.1", "1.1.1.1, 198.51.100.9") == "198.51.100.9"           # bridge di Docker
+    assert ip_cliente("127.0.0.1", "198.51.100.9,") == "127.0.0.1"                      # ultima voce vuota: ripiega sul client
+    assert ip_cliente("127.0.0.1", "  ") == "127.0.0.1"
+    assert ip_cliente("127.0.0.1", "2001:db8::1:1:1:1") == ip_cliente("127.0.0.1", "2001:db8::2:2:2:2")
+    assert ip_cliente("non-un-ip", "198.51.100.9") == "non-un-ip"
+    assert ip_cliente("fe80::1%eth0", None) == ip_cliente("fe80::2", None)
+
+
+def test_ip_cliente_x_forwarded_for_molto_lungo_non_esplode():
+    assert ip_cliente("127.0.0.1", ",".join(["1.2.3.4"] * 5000) + ",198.51.100.9") == "198.51.100.9"
+
+
+def test_x_forwarded_for_spoofato_da_client_pubblico_non_aggira_il_tetto(mondo):
+    # il client reale e' sempre 203.0.113.5: cambiare X-Forwarded-For non da' quote nuove
+    for i in range(30):
+        ip = ip_cliente("203.0.113.5", f"198.51.100.{i}")
+        assert mondo.dati.rispondi("semafori", f"bbox={BBOX}", ip)[0] == 200
+    ip = ip_cliente("203.0.113.5", "198.51.100.99")
+    assert mondo.dati.rispondi("semafori", f"bbox={BBOX}", ip)[0] == 429
+
+
+def test_tetto_ipv6_per_64(mondo):
+    for i in range(30):
+        assert mondo.dati.rispondi("semafori", f"bbox={BBOX}", ip_cliente(f"2001:db8:1:2::{i + 1:x}", None))[0] == 200
+    assert mondo.dati.rispondi("semafori", f"bbox={BBOX}", ip_cliente("2001:db8:1:2:ffff::1", None))[0] == 429
+
+
+# -- cache --------------------------------------------------------------------------------------------------
+
+def test_cache_piena_non_supera_256_voci_e_toglie_le_vecchie(mondo):
+    d = DatiRicavati(mondo.net, mondo.sem, mondo.arch, now=lambda: mondo.ora[0], orologio=lambda: mondo.orologio[0],
+                     limite=LimiteMinuto(10 ** 6, now=lambda: mondo.ora[0]))
+    for i in range(CACHE_VOCI_MAX + 50):
+        x = 9.0 + i * 0.002
+        assert d.rispondi("semafori", f"bbox={x:.3f},53.5,{x + 0.001:.3f},53.501", "198.51.100.1")[0] == 200
+        assert len(d._cache) <= CACHE_VOCI_MAX
+    # le piu' vecchie sono state tolte, le ultime ci sono
+    assert ("semafori", 9.0, 53.5, 9.001, 53.501) not in d._cache
+    ultimo = 9.0 + (CACHE_VOCI_MAX + 49) * 0.002
+    assert any(k[0] == "semafori" and abs(k[1] - round(ultimo, 3)) < 1e-9 for k in d._cache)
+    # con voci scadute si toglie prima quelle
+    mondo.orologio[0] += 61
+    d.rispondi("semafori", "bbox=1.000,1.0,1.001,1.001", "198.51.100.1")
+    assert len(d._cache) == 1
+
+
+def test_cambio_di_fascia_durante_la_cache_traffico(mondo):
+    """Dentro i 60 s della cache la risposta resta quella della fascia di prima (stessi byte, fascia coerente col corpo);
+    dopo i 60 s la fascia nuova e la forma coincide con quella dell'orario nuovo."""
+    prima = mondo.dati.rispondi("traffico", f"bbox={BBOX}", "198.51.100.1")[1]
+    assert json.loads(prima)["fascia"] == "6-9"
+    mondo.ora[0] += 2 * 3600          # ora e' 9:30: altra fascia
+    mondo.orologio[0] += 30
+    assert mondo.dati.rispondi("traffico", f"bbox={BBOX}", "198.51.100.2")[1] == prima
+    mondo.orologio[0] += 31
+    j = json.loads(mondo.dati.rispondi("traffico", f"bbox={BBOX}", "198.51.100.3")[1])
+    assert j["fascia"] != "6-9" and j["tratti"] == []          # nessun dato nella fascia nuova: assente, mai "libero"
+
+
+def test_la_cache_distingue_semafori_e_traffico_nello_stesso_riquadro(mondo):
+    a = mondo.dati.rispondi("semafori", f"bbox={BBOX}", "198.51.100.1")[1]
+    b = mondo.dati.rispondi("traffico", f"bbox={BBOX}", "198.51.100.1")[1]
+    assert a != b and "semafori" in json.loads(a) and "tratti" in json.loads(b)
+
+
+# -- concorrenza --------------------------------------------------------------------------------------------
+
+def test_concorrenza_stessi_byte_e_nessuna_eccezione(mondo):
+    d = DatiRicavati(mondo.net, mondo.sem, mondo.arch, now=lambda: mondo.ora[0], orologio=lambda: mondo.orologio[0],
+                     limite=LimiteMinuto(10 ** 6, now=lambda: mondo.ora[0]))
+    esiti, errori = [], []
+
+    def lavora(n):
+        try:
+            for i in range(20):
+                tipo = "semafori" if (n + i) % 2 else "traffico"
+                esiti.append((tipo, d.rispondi(tipo, f"bbox={BBOX}", f"198.51.100.{n}")))
+        except Exception as ex:          # pragma: no cover
+            errori.append(ex)
+
+    th = [threading.Thread(target=lavora, args=(n,)) for n in range(16)]
+    [t.start() for t in th]
+    [t.join(30) for t in th]
+    assert not errori and len(esiti) == 16 * 20
+    for tipo in ("semafori", "traffico"):
+        corpi = {c for t, (code, c, _) in esiti if t == tipo and code == 200}
+        assert len(corpi) == 1
+
+
+# -- archivi vuoti, rete senza geo --------------------------------------------------------------------------
+
+def test_archivio_viaggi_presente_ma_vuoto(tmp_path, mondo):
+    from drivenow.trip_store import ArchivioViaggi
+    vuoto = ArchivioViaggi.apri(tmp_path / "vuoto", mondo.sem.tz, now=lambda: ADESSO)
+    try:
+        d = DatiRicavati(mondo.net, mondo.sem, vuoto, now=lambda: ADESSO)
+        code, j, h, _ = risposta(mondo, "traffico", dati=d)
+        assert code == 200 and j["tratti"] == [] and h["Cache-Control"] == "public, max-age=60"
+    finally:
+        vuoto.chiudi()
+
+
+def test_archivio_semafori_vuoto(tmp_path, mondo):
+    vuoto = SignalStore.apri(tmp_path / "sv", now=lambda: ADESSO, environ={"DRIVENOW_TZ": "Europe/Berlin"})
+    try:
+        d = DatiRicavati(mondo.net, vuoto, mondo.arch, now=lambda: ADESSO)
+        code, j, _, _ = risposta(mondo, "semafori", dati=d)
+        assert code == 200 and j["semafori"] == []
+    finally:
+        vuoto.chiudi()
+
+
+def test_rete_senza_geo_traffico_503_semafori_200(mondo):
+    rete_demo = demo_city()
+    assert not getattr(rete_demo, "geo", None)
+    d = DatiRicavati(rete_demo, mondo.sem, mondo.arch, now=lambda: ADESSO)
+    assert risposta(mondo, "traffico", dati=d)[0] == 503
+    assert risposta(mondo, "semafori", dati=d)[0] == 200
+
+
+def test_errori_senza_dati_riservati(mondo):
+    """Nessun messaggio d'errore contiene percorsi, id, coordinate grezze o l'indirizzo del client."""
+    d = DatiRicavati(mondo.net, None, None)
+    for q in ("", "bbox=x", f"bbox={BBOX}&bbox={BBOX}", "bbox=9.99,53.50,10.05,53.56"):
+        for tipo in ("semafori", "traffico"):
+            code, corpo, h = d.rispondi(tipo, q, "203.0.113.77")
+            testo = corpo.decode()
+            for vietato in ("203.0.113.77", V1, "/home", "Traceback", ".db", "53.5512345"):
+                assert vietato not in testo
+            assert set(json.loads(testo)) == {"errore"}
+
+
+# -- finestre e verde che attraversa la fine del ciclo ------------------------------------------------------
+
+def _store_con_verde(tmp_path, inizio_verde, fine_verde, ciclo=60, cicli=15):
+    s = SignalStore.apri(tmp_path, now=lambda: ADESSO, environ={"DRIVENOW_TZ": "Europe/Berlin"})
+    s.registra_semaforo(SEM, 53.55, 10.01, "prova")
+    for n in range(cicli):
+        for sec in range(ciclo):
+            verde = (sec >= inizio_verde or sec < fine_verde) if inizio_verde > fine_verde else inizio_verde <= sec < fine_verde
+            s.aggiungi(SEM, ACC, "", MARTEDI + ciclo * n + sec, ciclo, "auto", verdi=int(verde), rossi=int(not verde))
+    return s
+
+
+def test_verde_a_cavallo_della_fine_del_ciclo(tmp_path):
+    s = _store_con_verde(tmp_path, 45, 15)
+    try:
+        ((acc,),) = [x["accessi"] for x in s.profili(9.99, 53.54, 10.02, 53.56, ADESSO)]
+        classi = acc["classi"]
+        # tutte le finestre dentro [0, ciclo) e senza sovrapposizioni
+        assert classi and all(0 <= a < b <= 60 for a, b, _ in classi)
+        assert classi == sorted(classi) and all(x[1] <= y[0] for x, y in zip(classi, classi[1:]))
+        coperti = {k for a, b, _ in classi for k in range(int(a), int(b))}
+        assert coperti == set(range(45, 60)) | set(range(0, 15))
+    finally:
+        s.chiudi()
+
+
+def test_profili_coerenti_con_finestre(tmp_path):
+    """Per ogni secondo del ciclo, `profili` e `finestre` dicono la stessa cosa (stessa estrazione di _probabilita/_classi)."""
+    s = _store_con_verde(tmp_path, 10, 40)
+    try:
+        ((acc,),) = [x["accessi"] for x in s.profili(9.99, 53.54, 10.02, 53.56, ADESSO)]
+        verde_profilo = {k for a, b, _ in acc["classi"] for k in range(int(a), int(b))}
+        verde_finestre = set()
+        s.classifica(ADESSO)
+        sem = s._per_accesso.get(ACC)
+        assert sem == SEM
+        for sec in range(60):
+            t = ADESSO - (ADESSO - MARTEDI) % 60 + sec
+            r = s.finestre(ACC, "", t, 0.0)
+            assert r is not None
+            fin = r[0]
+            if any(a <= 0.0 < b for a, b in fin):
+                verde_finestre.add(int((t - MARTEDI) % 60))
+        assert verde_profilo == verde_finestre == set(range(10, 40))
+    finally:
+        s.chiudi()
+
+
+def test_semaforo_con_classi_none_non_ha_ciclo_ne_verde(tmp_path, rete):
+    s = _store_con_verde(tmp_path, 0, 30, cicli=3)          # meno di cicli_min cicli
+    try:
+        d = DatiRicavati(rete, s, None, now=lambda: ADESSO)
+        code, corpo, _ = d.rispondi("semafori", f"bbox={BBOX}", "198.51.100.1")
+        (acc,) = json.loads(corpo)["semafori"][0]["accessi"]
+        assert code == 200 and acc["ciclo_s"] is None and acc["verde"] is None and acc["affidabilita"] == "nessuna"
+        assert "certo" not in corpo.decode() and "probabile" not in corpo.decode()
+    finally:
+        s.chiudi()
+
+
+def test_accesso_con_verso_null_e_con_verso(tmp_path, rete):
+    s = SignalStore.apri(tmp_path, now=lambda: ADESSO, environ={"DRIVENOW_TZ": "Europe/Berlin"})
+    try:
+        s.registra_semaforo(SEM, 53.55, 10.01, "prova")
+        for verso in ("", "uscita-9"):
+            for n in range(15):
+                for sec in range(60):
+                    s.aggiungi(SEM, ACC, verso, MARTEDI + 60 * n + sec, 60, "auto", verdi=int(sec < 30), rossi=int(sec >= 30))
+        d = DatiRicavati(rete, s, None, now=lambda: ADESSO)
+        code, corpo, _ = d.rispondi("semafori", f"bbox={BBOX}", "198.51.100.1")
+        assert code == 200
+        assert [a["verso"] for a in json.loads(corpo)["semafori"][0]["accessi"]] == [None, "uscita-9"]
+    finally:
+        s.chiudi()
+
+
+# -- tratti -------------------------------------------------------------------------------------------------
+
+def test_tratto_a_bordo_riquadro_e_riquadro_che_lo_sfiora(mondo):
+    _, j, _, _ = risposta(mondo, "traffico")
+    forma = j["tratti"][0]["forma"]
+    lons = [p[0] for p in forma]
+    lats = [p[1] for p in forma]
+    # un riquadro che tocca solo l'angolo del rettangolo del tratto lo include (intersezione chiusa)
+    q = f"bbox={max(lons):.3f},{max(lats):.3f},{max(lons) + 0.002:.3f},{max(lats) + 0.002:.3f}"
+    _, j2, _, _ = risposta(mondo, "traffico", q)
+    assert [t["id"] for t in j2["tratti"]] in ([mondo.a.id], [])       # il quadrato di griglia puo' cadere dentro o fuori
+    # un riquadro lontano non lo include mai
+    assert risposta(mondo, "traffico", "bbox=11.0,50.0,11.01,50.01")[1]["tratti"] == []
+
+
+def test_soglia_5_passaggi(mondo):
+    mondo.arch.chiudi_lotto(1, 1, [(mondo.b.id, "6-9", "feriale", 50.0, 5.0, 0)] * 3)      # B: 1+3 = 4 passaggi
+    _, j, _, _ = risposta(mondo, "traffico")
+    assert mondo.b.id not in [t["id"] for t in j["tratti"]]
+    mondo.arch.chiudi_lotto(1, 1, [(mondo.b.id, "6-9", "feriale", 50.0, 5.0, 0)])          # 5 passaggi
+    mondo.orologio[0] += 61
+    _, j, _, _ = risposta(mondo, "traffico")
+    assert mondo.b.id in [t["id"] for t in j["tratti"]]
+
+
+def test_nessun_campo_riservato_con_dati_misti(mondo):
+    for tipo in ("semafori", "traffico"):
+        _, j, _, corpo = risposta(mondo, tipo)
+        assert set(chiavi(j)) <= CHIAVI_AMMESSE
+        assert "ultima_osservazione" not in corpo.decode()
