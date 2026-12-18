@@ -913,6 +913,15 @@ only: the server does not save them. If FILE already holds a different `versione
 error and leaves the file as it was (use another file); a missing or damaged file is started again. These runs
 need SUMO and have not been done yet.
 
+Accuracy of the Hamburg signal forecast with the feed delayed and with the impossible cycles left out
+(`tools/forecast_accuracy.py`, no SUMO, 60 recorded minutes, one origin every 5 s, deterministic; results in
+`docs/benchmarks/forecast-accuracy.*`): the default now discards 177 cycles at Willy-Brandt-Straße (26 at
+Gärtnerstraße) and the 30 s table moves very little (profile 88.1/0.5/11.4 → 88.1/0.6/11.3 correct/promised
+green but red/green not forecast). With the feed late by 0, 2, 5, 10 s the profile is right 88.1, 84.4, 80.8,
+88.1 % of the time at 30 s: up to 5 s the windows are not shifted, beyond they are (and are uncertain, so
+`certain_only` has no windows). The SUMO experiments (stops, energy, finished trips with a late feed, remembered
+timings) have NOT been run.
+
 Compared with no advice (table further above), at Willy-Brandt-Straße DriveNow
 now removes 8% of stops and 36% of the energy in the brakes, for 6% more time.
 

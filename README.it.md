@@ -886,6 +886,15 @@ confermati). Solo per esperimenti: il server non li salva. Se FILE contiene già
 lascia il file com'era (usa un altro file); un file mancante o rovinato si riparte da capo. Queste corse
 richiedono SUMO e non sono ancora state fatte.
 
+Precisione della previsione dei semafori di Amburgo con il feed in ritardo e senza i cicli impossibili
+(`tools/forecast_accuracy.py`, senza SUMO, 60 minuti registrati, un'origine ogni 5 s, deterministico; risultati in
+`docs/benchmarks/forecast-accuracy.*`): ora il default scarta 177 cicli a Willy-Brandt-Straße (26 a
+Gärtnerstraße) e la tabella a 30 s cambia pochissimo (profilo 88,1/0,5/11,4 → 88,1/0,6/11,3 giusto/verde
+promesso ma rosso/verde non previsto). Con il feed in ritardo di 0, 2, 5, 10 s il profilo è giusto nell'88,1,
+84,4, 80,8, 88,1 % dei casi a 30 s: fino a 5 s le finestre non si spostano, oltre sì (e sono incerte, quindi
+`certain_only` non ha finestre). Gli esperimenti con SUMO (fermate, energia, viaggi finiti con il ritardo del
+feed, orari ricordati) NON sono stati eseguiti.
+
 Rispetto a nessun consiglio (tabella più sopra), a Willy-Brandt-Straße
 DriveNow ora toglie l'8% delle fermate e il 36% dell'energia nei freni, per
 il 6% di tempo in più.
