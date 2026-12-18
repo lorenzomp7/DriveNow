@@ -415,7 +415,7 @@ class MondoCella:
     codice: str
     rete: Network
     abbinatore: Abbinatore
-    advisor: Advisor                 # its own, with the windows of the archive; the sources' hooks are wired in voce 81
+    advisor: Advisor                 # its own, with the windows of the archive and the hooks of the sources (voce 81)
     flotta: FleetDB                  # events and speeds of the sources (voce 81)
     punti: Dict[str, list]           # ``punti(rete)``, to match the events to the roads
     riquadro_dati: Tuple[float, float, float, float]
@@ -429,8 +429,22 @@ def mondo_da_dati(dati: dict, tempi_fn=None) -> MondoCella:
     advisor = Advisor(rete, windows_fn=tempi_fn or (lambda *_: None))
     advisor.turns = "straight"
     flotta = FleetDB({e.id: e.length for e in rete.edges.values()}, ttl=10.0)
+    lock = threading.Lock()
+
+    def con_lock(f):
+        def g(*a):
+            with lock:
+                return f(*a)
+        return g
+
+    # the sources' hooks of the advisor, as in sumo_world: events and speeds of ``LettoreFonti`` (voce 81). With no source
+    # the flotta is empty and the hooks answer None/False: the advice comes from the lights' windows alone.
+    advisor.limit_fn = con_lock(flotta.speed_limit)
+    advisor.blocked_fn = con_lock(flotta.blocked)
+    advisor.signal_fault_fn = con_lock(flotta.signal_fault)
+    advisor.segment_speed_fn = con_lock(flotta.segment_speed)
     return MondoCella(dati["cella"], rete, Abbinatore(rete), advisor, flotta, punti(rete),
-                      tuple(dati["riquadro_dati"]), list(dati.get("autostrade", [])), threading.Lock())
+                      tuple(dati["riquadro_dati"]), list(dati.get("autostrade", [])), lock)
 
 
 class Celle:

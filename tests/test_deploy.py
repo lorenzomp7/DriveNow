@@ -233,4 +233,4 @@ def test_celle_sul_volume_esistente():
     render = (ROOT / "render.yaml").read_text(encoding="utf-8")
     assert "DRIVENOW_CELLE" not in render.split("envVars:")[1]            # Render: celle spente
     assert "COPY drivenow ./drivenow" in DOCKERFILE
-    assert (ROOT / "drivenow" / "cells.py").is_file()
+    assert (ROOT / "drivenow" / "cells.py").is_file() and (ROOT / "drivenow" / "fonti.py").is_file()

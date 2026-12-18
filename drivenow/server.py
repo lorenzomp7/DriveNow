@@ -503,13 +503,16 @@ def main(argv=None) -> None:
     if data_dir:
         from .signal_store import SignalStore
         archivio = SignalStore.apri(data_dir)
-    # Cells of about 2 x 2 km built from OpenStreetMap around drivers outside the base network (voce 76): only with
-    # DRIVENOW_CELLE=1 (the VM). Off: nothing asks Overpass.
-    celle = None
+    # Cells of about 2 x 2 km built from OpenStreetMap around drivers outside the base network (voce 76) and the free
+    # traffic sources that cover them (voce 81): only with DRIVENOW_CELLE=1 (the VM). Off: nothing asks Overpass.
+    celle = fonti = None
     if os.environ.get("DRIVENOW_CELLE", "").strip() == "1":
         from .cells import Celle
+        from .fonti import LettoreFonti
         celle = Celle.da_env(data_dir or None, archivio.tempi if archivio is not None else None)
         celle.avvia_thread()
+        fonti = LettoreFonti(celle)
+        fonti.avvia_thread()
     guida = Guida(runner.world.net, archivio.tempi if archivio is not None else None, guida_max_da_env(), celle=celle)
     if archivio is not None:
         from .probe import ProbeLearner
@@ -533,6 +536,8 @@ def main(argv=None) -> None:
     except KeyboardInterrupt:
         pass
     finally:
+        if fonti is not None:
+            fonti.ferma()
         if celle is not None:
             celle.ferma()
         fermo_live.set()
