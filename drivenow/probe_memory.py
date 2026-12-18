@@ -55,7 +55,9 @@ def salva_orari(probe: ProbeLearner, path: str, t_unix_of: Callable[[float], flo
     t_probe = quando_unix - t_unix_of(0.0)
     data = _leggi(path)
     data.setdefault("versione", VERSIONE)
-    orari = data.setdefault("orari", {})
+    if not isinstance(data.get("orari"), dict):
+        data["orari"] = {}
+    orari = data["orari"]
     saved = 0
     for edge in sorted(set(probe.onsets) | set(probe.green)):
         tm = probe.timing(edge, t_probe)
@@ -63,7 +65,11 @@ def salva_orari(probe: ProbeLearner, path: str, t_unix_of: Callable[[float], flo
             continue
         ciclo = int(round(tm.cycle))
         sod = classifica(t_unix_of(tm.anchor), tz, festivi)[3]
-        orari.setdefault(edge, {}).setdefault(fascia, {})[tipo] = {
+        if not isinstance(orari.get(edge), dict):
+            orari[edge] = {}
+        if not isinstance(orari[edge].get(fascia), dict):
+            orari[edge][fascia] = {}
+        orari[edge][fascia][tipo] = {
             "ciclo": ciclo, "fase": int(math.floor(sod)) % ciclo, "verde": round(tm.green, 1),
             "livello": tm.level, "osservazioni": tm.onsets, "giorno": giorno}
         saved += 1
@@ -88,14 +94,17 @@ def carica_orari(path: str, quando_unix: float, tz, festivi,
     time into it). A missing, unreadable or other-version file gives nothing."""
     fascia, tipo, _, sod = classifica(quando_unix, tz, festivi)
     out: Dict[str, Timing] = {}
-    for edge, bands in (_leggi(path).get("orari") or {}).items():
+    orari = _leggi(path).get("orari")
+    for edge, bands in (orari.items() if isinstance(orari, dict) else ()):
         try:
             e = bands[fascia][tipo]
-            ciclo = float(e["ciclo"])
-            if ciclo <= 0:
+            ciclo, verde, fase = float(e["ciclo"]), float(e["verde"]), float(e["fase"])
+            # A damaged or edited file must not become a promised green: the same limits as the fit of
+            # ProbeLearner (cycle 30-150 s, green at least 5 s short of the whole cycle); nan and inf fail them.
+            if not (30.0 <= ciclo <= 150.0 and 5.0 <= verde <= ciclo - 5.0 and math.isfinite(fase)):
                 continue
-            anchor_unix = quando_unix - ((sod - float(e["fase"])) % ciclo)
-            out[edge] = Timing(cycle=ciclo, anchor=t_sim_of(anchor_unix), green=float(e["verde"]), fit=0.0,
+            anchor_unix = quando_unix - ((sod - fase) % ciclo)
+            out[edge] = Timing(cycle=ciclo, anchor=t_sim_of(anchor_unix), green=verde, fit=0.0,
                                level="suspected", onsets=int(e.get("osservazioni", 0)))
         except (KeyError, TypeError, ValueError):
             continue
