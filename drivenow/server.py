@@ -49,7 +49,7 @@ import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Optional
 
-from .api_dati import DatiRicavati, ip_cliente
+from .api_dati import MSG_NO_ARCHIVIO, DatiRicavati, ip_cliente
 from .fleet import FleetDB
 from .guida import Guida, guida_max_da_env
 from .network import demo_city, load_sumo_net
@@ -235,9 +235,7 @@ def make_handler(runner: Runner, admin_token: Optional[str] = None, allowed_orig
                 self.send_header("Cache-Control", "no-store")
             for k, v in extra.items():
                 self.send_header(k, v)
-            if "Access-Control-Allow-Origin" in extra:        # the public data already carry theirs: never two
-                self.send_header("Vary", "Origin")
-            else:
+            if "Access-Control-Allow-Origin" not in extra:    # the public data already carry theirs («*»: no Vary), never two
                 self._cors()
             self.end_headers()
             self.wfile.write(body)
@@ -286,12 +284,9 @@ def make_handler(runner: Runner, admin_token: Optional[str] = None, allowed_orig
                 self._send(200, f.read(), ctype)
 
         def _dati(self, path: str) -> None:
-            if dati is None:
-                return self._send(503, json.dumps({"errore": "dati non disponibili su questo server"}).encode(),
-                                  "application/json")
-            codice, corpo, intestazioni = dati.rispondi(
+            codice, corpo, intestazioni = (DatiRicavati._errore(503, MSG_NO_ARCHIVIO) if dati is None else dati.rispondi(
                 path.rsplit("/", 1)[1], self.path.partition("?")[2],
-                ip_cliente(self.client_address[0], self.headers.get("X-Forwarded-For")))
+                ip_cliente(self.client_address[0], self.headers.get("X-Forwarded-For"))))
             ctype = intestazioni.pop("Content-Type")
             self._send(codice, corpo, ctype, intestazioni)
 

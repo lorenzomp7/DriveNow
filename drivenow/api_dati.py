@@ -44,7 +44,12 @@ class BboxNonValido(ValueError):
 
 
 def _km(x: float) -> str:
-    return f"{x:.1f}".replace(".", ",")
+    """One decimal; more only when it would round a box that is too large to «5,0» (the limit itself)."""
+    for d in range(1, 7):
+        testo = f"{x:.{d}f}"
+        if x <= BBOX_LATO_MAX_KM or float(testo) > BBOX_LATO_MAX_KM:
+            return testo.replace(".", ",")
+    return testo.replace(".", ",")
 
 
 def leggi_bbox(query: str) -> Tuple[float, float, float, float]:
@@ -109,13 +114,23 @@ def ip_cliente(indirizzo: str, inoltrato: Optional[str]) -> str:
 
 
 def affidabilita_semaforo(classi, cicli: int, cicli_min: int) -> str:
-    """nessuna (no profile), bassa (a profile but no second "certain"), media (some second certain, fewer than 30 cycles),
-    alta (some second certain and at least 30 cycles)."""
+    """nessuna (no profile), bassa (a profile but no second "certain"), media (some second certain, fewer than
+    ``3 * cicli_min`` cycles), alta (some second certain and at least ``3 * cicli_min`` cycles: 30 with the default 10)."""
     if classi is None:
         return "nessuna"
     if not any(c == "certain" for _, _, c in classi):
         return "bassa"
-    return "alta" if cicli >= 30 else "media"
+    return "alta" if cicli >= 3 * cicli_min else "media"
+
+
+def classe_cicli(cicli: int, cicli_min: int) -> str:
+    """The number of cycles is never published exactly: «10-29» (``cicli_min`` to ``3 * cicli_min - 1``) or «30+»."""
+    return f"{3 * cicli_min}+" if cicli >= 3 * cicli_min else f"{cicli_min}-{3 * cicli_min - 1}"
+
+
+def classe_passaggi(n: int) -> str:
+    """The number of passages is never published exactly: «5-9», «10-29» or «30+»."""
+    return "30+" if n >= 30 else "10-29" if n >= 10 else f"{PASSAGGI_MIN}-9"
 
 
 def affidabilita_tratto(n: int, giorni_fa: int, eta_max: int) -> str:
@@ -139,10 +154,10 @@ class DatiRicavati:
         """``semafori``: SignalStore or None; ``viaggi``: ArchivioViaggi or None (only its derived table is read).
         ``now``: the wall clock (bands, dates); ``orologio``: monotonic, for the cache."""
         self.net, self.semafori, self.viaggi, self.now, self.orologio = net, semafori, viaggi, now, orologio
-        self.limite = limite or LimiteMinuto(RICHIESTE_MINUTO, now=now)
+        self.limite = limite or LimiteMinuto(RICHIESTE_MINUTO, now=now, quando_pieno="sfratta")
         self._lock = threading.Lock()                       # only for the dictionaries below: never held while calling an archive
         self._cache: Dict[tuple, Tuple[float, bytes]] = {}
-        self._istantanea: Optional[tuple] = None            # (fascia, tipo_giorno, scade, righe)
+        self._istantanee: Dict[tuple, tuple] = {}           # (fascia, tipo_giorno) -> (giorno locale, t della lettura, righe)
         self._forme_lock = threading.Lock()
         self._forme: Optional[Dict[str, tuple]] = None
 
@@ -167,7 +182,8 @@ class DatiRicavati:
             voce = self._cache.get(chiave)
         if voce is not None and adesso < voce[0]:
             return 200, voce[1], self._intestazioni_200()
-        corpo = self._semafori(bbox) if tipo == "semafori" else self._traffico(bbox)
+        t = self.now()                                       # read once: header and profiles share band and ``calcolato``
+        corpo = self._semafori(bbox, t) if tipo == "semafori" else self._traffico(bbox, t)
         with self._lock:
             if len(self._cache) >= CACHE_VOCI_MAX:
                 for k in [k for k, (scade, _) in self._cache.items() if scade <= adesso]:
@@ -190,8 +206,7 @@ class DatiRicavati:
         h.update(extra or {})
         return codice, _json({"errore": messaggio}), h
 
-    def _testa(self, bbox, attribuzione: List[str]) -> dict:
-        t = self.now()
+    def _testa(self, bbox, attribuzione: List[str], t: float) -> dict:
         fascia, tipo_giorno, _, _ = self.semafori.classifica(t)
         return {"versione": VERSIONE, "bbox": list(bbox), "calcolato": int(t),
                 "fuso": getattr(self.semafori.tz, "key", str(self.semafori.tz)), "fascia": fascia,
@@ -199,20 +214,23 @@ class DatiRicavati:
 
     # -- lights ----------------------------------------------------------------------------------------
 
-    def _semafori(self, bbox) -> bytes:
+    def _semafori(self, bbox, t: float) -> bytes:
         ovest, sud, est, nord = bbox
-        corpo = self._testa(bbox, [ATTRIBUZIONE_SEMAFORI, ATTRIBUZIONE_MAPPA])
+        corpo = self._testa(bbox, [ATTRIBUZIONE_SEMAFORI, ATTRIBUZIONE_MAPPA], t)
         semafori = []
-        for s in self.semafori.profili(ovest, sud, est, nord, self.now()):
+        for s in self.semafori.profili(ovest, sud, est, nord, t):
             accessi = []
             for a in sorted(s["accessi"], key=lambda a: (a["accesso"], a["verso"])):
                 classi = a["classi"]
+                if classi is None and a["fonte"] == "auto":
+                    continue          # learned from a few trips: it could be one person's drive, so nothing is published
                 accessi.append({
                     "accesso": a["accesso"], "verso": a["verso"] or None,
                     "ciclo_s": None if classi is None else a["ciclo"],
                     "verde": None if classi is None else [[int(i), int(f), "certo" if c == "certain" else "probabile"]
                                                            for i, f, c in classi],
-                    "cicli": a["cicli"], "fonte": a["fonte"], "aggiornato": _data(a["giorno"]),
+                    "cicli_classe": None if classi is None else classe_cicli(a["cicli"], self.semafori.cicli_min),
+                    "fonte": a["fonte"], "aggiornato": _data(a["giorno"]),
                     "affidabilita": affidabilita_semaforo(classi, a["cicli"], self.semafori.cicli_min)})
             semafori.append({"id": s["id"], "lat": round(s["lat"], DECIMALI), "lon": round(s["lon"], DECIMALI),
                              "accessi": accessi})
@@ -234,32 +252,33 @@ class DatiRicavati:
                 self._forme = forme
             return self._forme
 
-    def _righe_traffico(self, fascia: str, tipo_giorno: str) -> list:
-        """The derived rows, read from the archive at most every 60 s (or when the band changes)."""
-        adesso = self.orologio()
+    def _righe_traffico(self, fascia: str, tipo_giorno: str, giorno: int, t: float) -> list:
+        """The derived rows, a copy renewed at most once a local day (the day changes, or 24 h since the last reading): the
+        difference between two readings is then a whole day of passages, never a single one."""
+        k = (fascia, tipo_giorno)
         with self._lock:
-            i = self._istantanea
-        if i is not None and i[0] == fascia and i[1] == tipo_giorno and adesso < i[2]:
-            return i[3]
+            i = self._istantanee.get(k)
+        if i is not None and i[0] == giorno and 0 <= t - i[1] < 86400.0:
+            return i[2]
         righe = self.viaggi.traffico_ricavato(fascia, tipo_giorno, PASSAGGI_MIN)
         with self._lock:
-            self._istantanea = (fascia, tipo_giorno, adesso + CACHE_S, righe)
+            self._istantanee[k] = (giorno, t, righe)
         return righe
 
-    def _traffico(self, bbox) -> bytes:
+    def _traffico(self, bbox, t: float) -> bytes:
         ovest, sud, est, nord = bbox
-        corpo = self._testa(bbox, [ATTRIBUZIONE_MAPPA])
+        corpo = self._testa(bbox, [ATTRIBUZIONE_MAPPA], t)
         forme = self._forme_rete()
-        oggi = self.semafori.classifica(self.now())[2]
+        oggi = self.semafori.classifica(t)[2]
         tratti = []
-        for tratto, n, somma_m, somma_s, aggiornato in self._righe_traffico(corpo["fascia"], corpo["tipo_giorno"]):
+        for tratto, n, somma_m, somma_s, aggiornato in self._righe_traffico(corpo["fascia"], corpo["tipo_giorno"], oggi, t):
             f = forme.get(tratto)
             if f is None or somma_s <= 0 or n < PASSAGGI_MIN:
                 continue
             if f[2] < ovest or f[0] > est or f[3] < sud or f[1] > nord:
                 continue
             tratti.append({"id": tratto, "forma": f[4], "velocita_media_kmh": round(somma_m / somma_s * 3.6, 1),
-                           "passaggi": n, "aggiornato": _data(aggiornato),
+                           "passaggi_classe": classe_passaggi(n), "aggiornato": _data(aggiornato),
                            "affidabilita": affidabilita_tratto(n, oggi - aggiornato, self.semafori.eta_max_giorni)})
         tratti.sort(key=lambda t: t["id"])
         corpo["tratti"] = tratti

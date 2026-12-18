@@ -11,7 +11,7 @@ from pathlib import Path
 
 import pytest
 
-from drivenow.api_dati import (BBOX_LATO_MAX_KM, BboxNonValido, DatiRicavati, affidabilita_semaforo, affidabilita_tratto,
+from drivenow.api_dati import (BBOX_LATO_MAX_KM, BboxNonValido, DatiRicavati, affidabilita_semaforo, affidabilita_tratto, classe_cicli, classe_passaggi,
                                ip_cliente, leggi_bbox)
 from drivenow.network import demo_city, load_sumo_net
 from drivenow.server import Runner, make_handler
@@ -29,8 +29,8 @@ MARTEDI = datetime.datetime(2026, 3, 3, 7, 0, 0, tzinfo=BERLINO).timestamp()
 ADESSO = MARTEDI + 1800.0                    # martedi' 3/3/2026 7:30, fascia 6-9, feriale
 GIORNO = datetime.date(2026, 3, 3).toordinal() - EPOCA_GIORNO
 CHIAVI_AMMESSE = {"versione", "bbox", "calcolato", "fuso", "fascia", "tipo_giorno", "attribuzione", "semafori", "tratti",
-                  "id", "lat", "lon", "accessi", "accesso", "verso", "ciclo_s", "verde", "cicli", "fonte", "aggiornato",
-                  "affidabilita", "forma", "velocita_media_kmh", "passaggi", "errore"}
+                  "id", "lat", "lon", "accessi", "accesso", "verso", "ciclo_s", "verde", "cicli_classe", "fonte", "aggiornato",
+                  "affidabilita", "forma", "velocita_media_kmh", "passaggi_classe", "errore"}
 
 
 def ciclo_di_60(store, cicli, inizio=MARTEDI, solo_verdi=False):
@@ -106,7 +106,7 @@ def test_semafori_di_un_riquadro(mondo):
     (acc,) = s["accessi"]
     assert acc["accesso"] == ACC and acc["verso"] is None and acc["ciclo_s"] == 60
     assert acc["verde"] == [[0, 30, "certo"]]
-    assert acc["cicli"] == 15 and acc["fonte"] == "auto"
+    assert acc["cicli_classe"] == "10-29" and acc["fonte"] == "auto" and "cicli" not in acc
     assert acc["aggiornato"] == "2026-03-03" and acc["affidabilita"] == "media"
 
 
@@ -117,7 +117,7 @@ def test_traffico_di_un_riquadro(mondo):
     assert all("ODbL" in a or "OpenStreetMap" in a for a in j["attribuzione"])
     assert [t["id"] for t in j["tratti"]] == [mondo.a.id]            # B ha 1 passaggio: assente, mai "libero"
     t = j["tratti"][0]
-    assert t["velocita_media_kmh"] == 36.0 and t["passaggi"] == 6
+    assert t["velocita_media_kmh"] == 36.0 and t["passaggi_classe"] == "5-9" and "passaggi" not in t
     assert t["aggiornato"] == "2026-03-03" and t["affidabilita"] == "bassa"
     assert len(t["forma"]) == 9
     for lon, lat in t["forma"]:
@@ -174,18 +174,46 @@ def test_bbox_aggancio_alla_griglia():
 
 # -- 6: cache --------------------------------------------------------------------------------------------
 
-def test_cache_60_secondi(mondo):
+def test_cache_60_secondi_e_istantanea_del_traffico_una_volta_al_giorno(mondo):
     primo = mondo.dati.rispondi("traffico", f"bbox={BBOX}", "198.51.100.1")[1]
-    # dati nuovi: 4 passaggi lenti sul tratto A, e il tempo (di sistema) va avanti
+    # dati nuovi: 4 passaggi lenti sul tratto A; il tempo va avanti oltre i 60 s della cache delle risposte
     mondo.arch.chiudi_lotto(1, 1, [(mondo.a.id, "6-9", "feriale", 100.0, 50.0, GIORNO)] * 4)
     mondo.ora[0] += 5
     mondo.orologio[0] += 59
     assert mondo.dati.rispondi("traffico", f"bbox={BBOX}", "198.51.100.2")[1] == primo
     mondo.orologio[0] += 2
-    nuovo = mondo.dati.rispondi("traffico", f"bbox={BBOX}", "198.51.100.3")[1]
-    assert nuovo != primo
-    t = json.loads(nuovo)["tratti"][0]
-    assert t["passaggi"] == 10 and t["affidabilita"] == "media" and t["velocita_media_kmh"] < 36.0
+    assert json.loads(mondo.dati.rispondi("traffico", f"bbox={BBOX}", "198.51.100.3")[1])["tratti"][0]["passaggi_classe"] == "5-9"
+    # la copia della tabella si rinnova al cambio di giorno locale (o dopo 24 h): solo allora i 4 passaggi si vedono
+    mondo.ora[0] += 3600
+    mondo.orologio[0] += 61
+    assert json.loads(mondo.dati.rispondi("traffico", f"bbox={BBOX}", "198.51.100.4")[1])["tratti"][0]["passaggi_classe"] == "5-9"
+    mondo.ora[0] += 86400
+    mondo.orologio[0] += 61
+    t = json.loads(mondo.dati.rispondi("traffico", f"bbox={BBOX}", "198.51.100.5")[1])["tratti"][0]
+    assert t["passaggi_classe"] == "10-29" and t["affidabilita"] == "media" and t["velocita_media_kmh"] < 36.0
+
+
+def test_istantanea_si_rinnova_al_cambio_di_giorno_locale_anche_con_meno_di_24_ore(mondo):
+    mondo.ora[0] = MARTEDI + 16 * 3600 + 3000          # 23:50 di martedi', fascia notte
+    riga = (mondo.a.id, "notte", "feriale", 100.0, 50.0, GIORNO)
+    mondo.arch.chiudi_lotto(1, 1, [riga] * 5)
+    assert json.loads(mondo.dati.rispondi("traffico", f"bbox={BBOX}", "198.51.100.1")[1])["tratti"][0]["passaggi_classe"] == "5-9"
+    mondo.arch.chiudi_lotto(1, 1, [riga] * 5)
+    mondo.ora[0] += 3 * 3600 + 300          # 02:55 di mercoledi': meno di 24 h, altro giorno locale
+    mondo.orologio[0] += 61
+    j = json.loads(mondo.dati.rispondi("traffico", f"bbox={BBOX}", "198.51.100.2")[1])
+    assert j["fascia"] == "notte" and j["tratti"][0]["passaggi_classe"] == "10-29"
+
+
+def test_istantanea_nella_stessa_giornata_non_si_rilegge(mondo):
+    letture = []
+    originale = mondo.arch.traffico_ricavato
+    mondo.arch.traffico_ricavato = lambda *a: letture.append(a) or originale(*a)
+    for i in range(5):
+        mondo.orologio[0] += 61                 # cache delle risposte scaduta ogni volta
+        mondo.ora[0] += 61
+        mondo.dati.rispondi("traffico", f"bbox={BBOX}", "198.51.100.1")
+    assert len(letture) == 1
 
 
 def test_due_riquadri_nello_stesso_quadrato_sono_la_stessa_voce(mondo):
@@ -300,15 +328,52 @@ def test_profili_senza_dati_sufficienti(tmp_path):
 
 
 def test_mai_verde_senza_dati(tmp_path, rete):
+    """Senza profilo: un accesso `auto` (imparato da pochi viaggi) non esce; uno `amburgo` esce senza ciclo ne' verde."""
     for nome, cicli, solo_verdi in (("poco", 3, False), ("verdi", 15, True)):
-        s = SignalStore.apri(tmp_path / nome, now=lambda: ADESSO, environ={"DRIVENOW_TZ": "Europe/Berlin"})
+        for fonte in ("auto", "amburgo"):
+            s = SignalStore.apri(tmp_path / (nome + fonte), now=lambda: ADESSO, environ={"DRIVENOW_TZ": "Europe/Berlin"})
+            s.registra_semaforo(SEM, 53.55, 10.01, "prova")
+            for n in range(cicli):
+                for sec in range(60):
+                    ver = solo_verdi or sec < 30
+                    s.aggiungi(SEM, ACC, "", MARTEDI + 60 * n + sec, 60, fonte, verdi=int(ver), rossi=int(not ver))
+            d = DatiRicavati(rete, s, None, now=lambda: ADESSO)
+            codice, corpo, _ = d.rispondi("semafori", f"bbox={BBOX}", "198.51.100.1")
+            (sem,) = json.loads(corpo)["semafori"]
+            assert codice == 200
+            if fonte == "auto":
+                assert sem["accessi"] == [] and ACC not in corpo.decode()
+            else:
+                (acc,) = sem["accessi"]
+                assert acc["ciclo_s"] is None and acc["verde"] is None and acc["affidabilita"] == "nessuna"
+                assert acc["cicli_classe"] is None and acc["fonte"] == "amburgo"
+            s.chiudi()
+
+
+def test_semaforo_imparato_da_un_solo_viaggio_non_esce(tmp_path, rete):
+    s = SignalStore.apri(tmp_path, now=lambda: ADESSO, environ={"DRIVENOW_TZ": "Europe/Berlin"})
+    try:
         s.registra_semaforo(SEM, 53.55, 10.01, "prova")
-        ciclo_di_60(s, cicli, solo_verdi=solo_verdi)
-        d = DatiRicavati(rete, s, None, now=lambda: ADESSO)
-        codice, corpo, _ = d.rispondi("semafori", f"bbox={BBOX}", "198.51.100.1")
-        (acc,) = json.loads(corpo)["semafori"][0]["accessi"]
-        assert codice == 200 and acc["ciclo_s"] is None and acc["verde"] is None and acc["affidabilita"] == "nessuna"
+        for sec in range(60):
+            s.aggiungi(SEM, ACC, "", MARTEDI + sec, 60, "auto", verdi=int(sec < 30), rossi=int(sec >= 30))
+        corpo = DatiRicavati(rete, s, None, now=lambda: ADESSO).rispondi("semafori", f"bbox={BBOX}", "198.51.100.1")[1].decode()
+        assert json.loads(corpo)["semafori"][0]["accessi"] == []
+        for vietato in (ACC, "2026-03-03", '"cicli'):
+            assert vietato not in corpo
+    finally:
         s.chiudi()
+
+
+def test_nessun_conteggio_esatto_nelle_risposte(mondo):
+    for tipo in ("semafori", "traffico"):
+        corpo = risposta(mondo, tipo)[3].decode()
+        for chiave in ('"cicli"', '"passaggi"'):
+            assert chiave not in corpo
+    assert risposta(mondo, "semafori")[1]["semafori"][0]["accessi"][0]["cicli_classe"] in ("10-29", "30+")
+    for n, atteso in ((5, "5-9"), (9, "5-9"), (10, "10-29"), (29, "10-29"), (30, "30+"), (500, "30+")):
+        assert classe_passaggi(n) == atteso
+    for n, atteso in ((10, "10-29"), (29, "10-29"), (30, "30+")):
+        assert classe_cicli(n, 10) == atteso
 
 
 def test_affidabilita():
@@ -316,7 +381,9 @@ def test_affidabilita():
     assert affidabilita_semaforo(None, 50, 10) == "nessuna"
     assert affidabilita_semaforo(probabile, 50, 10) == "bassa"
     assert affidabilita_semaforo(sicuro, 15, 10) == "media"
+    assert affidabilita_semaforo(sicuro, 29, 10) == "media"
     assert affidabilita_semaforo(sicuro, 30, 10) == "alta"
+    assert affidabilita_semaforo(sicuro, 14, 5) == "media" and affidabilita_semaforo(sicuro, 15, 5) == "alta"   # 3 x cicli_min
     assert affidabilita_tratto(5, 1, 30) == "bassa" and affidabilita_tratto(9, 1, 30) == "bassa"
     assert affidabilita_tratto(10, 1, 30) == "media" and affidabilita_tratto(29, 1, 30) == "media"
     assert affidabilita_tratto(30, 1, 30) == "alta"

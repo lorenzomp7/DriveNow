@@ -436,8 +436,10 @@ class SignalStore:
                     p = _probabilita(righe, u["ciclo"], giorno, self.eta_max_giorni, self.campioni_min)
                     if p is not None:
                         classi = _classi(p, 0, u["ciclo"] - 1)
+                # the day of the last row; with no rows left, the day of the last observation (never «today»: it would claim
+                # a freshness the data do not have)
                 ultimo = max((r[3] for r in self._righe.get((sem, acc, verso, f, tp, u["ciclo"]), {}).values()),
-                             default=giorno)
+                             default=self.classifica(u["t"])[2])
                 accessi[sem].append({"accesso": acc, "verso": verso, "ciclo": u["ciclo"], "classi": classi,
                                      "cicli": u["cicli"], "fonte": u["fonte"], "giorno": ultimo})
             return [{"id": i, "lat": nel[i][0], "lon": nel[i][1], "accessi": accessi[i]} for i in sorted(nel)]

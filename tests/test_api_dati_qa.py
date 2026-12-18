@@ -10,7 +10,7 @@ from drivenow.api_dati import (CACHE_VOCI_MAX, DatiRicavati, BboxNonValido, ip_c
 from drivenow.network import demo_city
 from drivenow.signal_store import SignalStore
 from drivenow.trip_store import LimiteMinuto
-from test_api_dati import (ACC, ADESSO, BBOX, MARTEDI, SEM, mondo, rete, risposta, chiavi, CHIAVI_AMMESSE, V1)  # noqa: F401
+from test_api_dati import (ACC, ADESSO, GIORNO as GIORNO_MARTEDI, BBOX, MARTEDI, SEM, mondo, rete, risposta, chiavi, CHIAVI_AMMESSE, V1)  # noqa: F401
 
 
 # -- bbox ---------------------------------------------------------------------------------------------------
@@ -202,13 +202,13 @@ def test_errori_senza_dati_riservati(mondo):
 
 # -- finestre e verde che attraversa la fine del ciclo ------------------------------------------------------
 
-def _store_con_verde(tmp_path, inizio_verde, fine_verde, ciclo=60, cicli=15):
+def _store_con_verde(tmp_path, inizio_verde, fine_verde, ciclo=60, cicli=15, fonte="auto"):
     s = SignalStore.apri(tmp_path, now=lambda: ADESSO, environ={"DRIVENOW_TZ": "Europe/Berlin"})
     s.registra_semaforo(SEM, 53.55, 10.01, "prova")
     for n in range(cicli):
         for sec in range(ciclo):
             verde = (sec >= inizio_verde or sec < fine_verde) if inizio_verde > fine_verde else inizio_verde <= sec < fine_verde
-            s.aggiungi(SEM, ACC, "", MARTEDI + ciclo * n + sec, ciclo, "auto", verdi=int(verde), rossi=int(not verde))
+            s.aggiungi(SEM, ACC, "", MARTEDI + ciclo * n + sec, ciclo, fonte, verdi=int(verde), rossi=int(not verde))
     return s
 
 
@@ -249,7 +249,7 @@ def test_profili_coerenti_con_finestre(tmp_path):
 
 
 def test_semaforo_con_classi_none_non_ha_ciclo_ne_verde(tmp_path, rete):
-    s = _store_con_verde(tmp_path, 0, 30, cicli=3)          # meno di cicli_min cicli
+    s = _store_con_verde(tmp_path, 0, 30, cicli=3, fonte="amburgo")          # meno di cicli_min cicli
     try:
         d = DatiRicavati(rete, s, None, now=lambda: ADESSO)
         code, corpo, _ = d.rispondi("semafori", f"bbox={BBOX}", "198.51.100.1")
@@ -297,6 +297,7 @@ def test_soglia_5_passaggi(mondo):
     assert mondo.b.id not in [t["id"] for t in j["tratti"]]
     mondo.arch.chiudi_lotto(1, 1, [(mondo.b.id, "6-9", "feriale", 50.0, 5.0, 0)])          # 5 passaggi
     mondo.orologio[0] += 61
+    mondo.ora[0] += 86400 + 60          # l'istantanea del traffico si rinnova una volta al giorno
     _, j, _, _ = risposta(mondo, "traffico")
     assert mondo.b.id in [t["id"] for t in j["tratti"]]
 
@@ -306,3 +307,139 @@ def test_nessun_campo_riservato_con_dati_misti(mondo):
         _, j, _, corpo = risposta(mondo, tipo)
         assert set(chiavi(j)) <= CHIAVI_AMMESSE
         assert "ultima_osservazione" not in corpo.decode()
+
+
+# -- giro 2: una sola lettura del tempo, tetto con sfratto, profili senza righe, intestazioni ---------------
+
+def test_una_sola_lettura_del_tempo_per_risposta_al_cambio_di_fascia(mondo):
+    """`now()` si legge una volta: fascia e `calcolato` dell'intestazione sono quelli con cui si calcolano i profili."""
+    prima, dopo = MARTEDI + 2 * 3600 - 0.5, MARTEDI + 2 * 3600 + 0.5          # 8:59:59.5 e 9:00:00.5: 6-9 poi 9-16
+    chiamate = []
+
+    def now():
+        chiamate.append(1)
+        return prima if len(chiamate) == 1 else dopo
+
+    d = DatiRicavati(mondo.net, mondo.sem, mondo.arch, now=now, limite=LimiteMinuto(100, now=lambda: ADESSO))
+    for tipo in ("semafori", "traffico"):
+        chiamate.clear()
+        j = json.loads(d.rispondi(tipo, f"bbox={BBOX}", "198.51.100.1")[1])
+        assert len(chiamate) == 1
+        assert j["fascia"] == "6-9" and j["calcolato"] == int(prima)
+        if tipo == "semafori":
+            assert [a["accesso"] for a in j["semafori"][0]["accessi"]] == [ACC]        # profilo della stessa fascia
+        else:
+            assert [t["id"] for t in j["tratti"]] == [mondo.a.id]
+
+
+def _riempi(lim, n, t, ora0=1000.0):
+    for i in range(n):
+        t[0] = ora0 + i * 0.001
+        assert lim.consenti(f"chiave-{i}") is None
+
+
+def test_limite_con_10000_chiavi_rifiuta_per_default_e_sfratta_a_richiesta():
+    t = [1000.0]
+    lim = LimiteMinuto(30, now=lambda: t[0])
+    _riempi(lim, 10000, t)
+    assert lim.consenti("nuova") == 60                           # comportamento di /api/viaggi: tabella piena, rifiuta
+    sfratta = LimiteMinuto(30, now=lambda: t[0], quando_pieno="sfratta")
+    t[0] = 1000.0
+    for _ in range(30):
+        assert sfratta.consenti("chiave-0") is None             # la piu' vecchia, e al tetto
+    assert sfratta.consenti("chiave-0") >= 1
+    _riempi_dopo = 1000.5
+    for i in range(1, 10000):
+        t[0] = _riempi_dopo + i * 0.001
+        assert sfratta.consenti(f"chiave-{i}") is None
+    assert len(sfratta._voci) == 10000
+    t[0] = _riempi_dopo + 20
+    assert sfratta.consenti("nuova") is None                     # una chiave nuova passa
+    assert len(sfratta._voci) == 10000                           # la tabella non cresce
+    assert sfratta.consenti("chiave-0") is None                  # quella piu' vecchia e' stata tolta: riparte da zero
+    with pytest.raises(ValueError):
+        LimiteMinuto(30, quando_pieno="altro")
+
+
+def test_limite_sfratto_toglie_prima_le_scadute_e_costa_poco():
+    import time
+    t = [1000.0]
+    lim = LimiteMinuto(30, now=lambda: t[0], chiavi_max=10000, quando_pieno="sfratta")
+    _riempi(lim, 10000, t)
+    t[0] += 100                                                  # tutte scadute
+    inizio = time.perf_counter()
+    for i in range(2000):
+        assert lim.consenti(f"altra-{i}") is None
+    assert len(lim._voci) <= 2000
+    assert time.perf_counter() - inizio < 5.0                    # non lineare in 10.000 per richiesta
+
+
+def test_dati_usa_lo_sfratto(mondo):
+    assert mondo.dati.limite.quando_pieno == "sfratta"
+
+
+def test_profili_senza_righe_il_giorno_e_quello_dell_ultima_osservazione(tmp_path):
+    s = _store_con_verde(tmp_path, 0, 30, cicli=3, fonte="amburgo")
+    try:
+        for k in [k for k in s._righe]:
+            del s._righe[k]
+        ((acc,),) = [x["accessi"] for x in s.profili(9.99, 53.54, 10.02, 53.56, ADESSO)]
+        assert acc["giorno"] == s.classifica(MARTEDI + 3 * 60 - 1)[2]          # mai «oggi» se non c'e' un dato di oggi
+        assert acc["giorno"] == GIORNO_MARTEDI
+    finally:
+        s.chiudi()
+
+
+def test_riquadro_troppo_grande_non_si_arrotonda_a_5_0():
+    with pytest.raises(BboxNonValido) as e:
+        leggi_bbox("bbox=9,53.5,9.05,53.545")                    # 5,009 km a nord-sud
+    assert "5,01" in e.value.args[0] and " 5,0 " not in e.value.args[0]
+
+
+def test_503_senza_dati_ha_le_stesse_intestazioni_delle_altre_risposte(mondo):
+    from drivenow.api_dati import MSG_NO_ARCHIVIO
+    from test_api_dati import ORIGINE, prendi
+    import threading as th
+    from http.server import ThreadingHTTPServer
+    from drivenow.server import Runner, make_handler
+    from drivenow.simulation import SimConfig, Simulation
+    runner = Runner(Simulation(demo_city(), SimConfig(seed=2)), speed=1)
+    srv = ThreadingHTTPServer(("127.0.0.1", 0), make_handler(runner, allowed_origins=(ORIGINE,)))
+    srv.daemon_threads = True
+    th.Thread(target=srv.serve_forever, daemon=True).start()
+    try:
+        codice, corpo, h = prendi(f"http://127.0.0.1:{srv.server_address[1]}", f"/api/dati/semafori?bbox={BBOX}", Origin=ORIGINE)
+        assert codice == 503 and json.loads(corpo) == {"errore": MSG_NO_ARCHIVIO}
+        assert h.get_all("Access-Control-Allow-Origin") == ["*"] and h["Content-Type"] == "application/json; charset=utf-8"
+        assert h["Cache-Control"] == "no-store" and h.get_all("Vary") is None
+    finally:
+        srv.shutdown()
+
+
+def test_una_sola_acao_e_nessun_vary_su_tutte_le_risposte_di_dati(mondo):
+    from test_api_dati import ORIGINE, prendi
+    import threading as th
+    from http.server import ThreadingHTTPServer
+    from drivenow.server import Runner, make_handler
+    from drivenow.simulation import SimConfig, Simulation
+    runner = Runner(Simulation(demo_city(), SimConfig(seed=2)), speed=1)
+    srv = ThreadingHTTPServer(("127.0.0.1", 0), make_handler(runner, allowed_origins=(ORIGINE,), dati=mondo.dati))
+    srv.daemon_threads = True
+    th.Thread(target=srv.serve_forever, daemon=True).start()
+    base = f"http://127.0.0.1:{srv.server_address[1]}"
+    try:
+        for _ in range(30):
+            prendi(base, f"/api/dati/semafori?bbox={BBOX}")
+        for q, atteso in ((f"bbox={BBOX}", 429), ("bbox=1,2,3", 400)):          # anche il 400 va provato con un altro indirizzo
+            codice, _, h = prendi(base, f"/api/dati/semafori?{q}", Origin=ORIGINE)
+            assert codice in (429, atteso)
+            assert h.get_all("Access-Control-Allow-Origin") == ["*"] and h.get_all("Vary") is None
+    finally:
+        srv.shutdown()
+
+
+def test_reti_docker_172_16_12_sono_proxy_fidati():
+    assert ip_cliente("172.16.0.1", "1.1.1.1, 198.51.100.9") == "198.51.100.9"
+    assert ip_cliente("172.31.255.254", "198.51.100.9") == "198.51.100.9"
+    assert ip_cliente("172.32.0.1", "198.51.100.9") == "172.32.0.1"                # fuori da 172.16/12: pubblico
+    assert ip_cliente("172.15.255.255", "198.51.100.9") == "172.15.255.255"
