@@ -515,6 +515,11 @@ function qualityText(q) {
   return q < 0.5 ? " · previsione troppo incerta: nessun consiglio" : ` · previsione affidabile al ${Math.round(q * 100)}%`;
 }
 
+// Age of the datum a recorded light's forecast is made from (Hamburg feed): shown from 1 s on.
+function ageText(age) {
+  return typeof age === "number" && age >= 1 ? ` · Dato di ${Math.round(age)} s fa` : "";
+}
+
 // [17] is what to do with the pedal (display.advice_direction), [18] what a self-driving car
 // sees. Recordings made before the direction existed have the second at [17].
 const DIRS = ["accelera", "mantieni", "rallenta", "aspetta", "riparti", "incerto"];
@@ -662,10 +667,10 @@ function hudFromFrame() {
 
   let light = "—";
   if (nk === "signal" && frame.signals[nn] && frame.signals[nn][ng]) {
-    const [st, dt, nx, , q] = frame.signals[nn][ng];
+    const [st, dt, nx, , q, age] = frame.signals[nn][ng];
     light = dt === null ? COLOR_NAME[st] : `${COLOR_NAME[st]}, ${COLOR_NAME[nx]} tra ${Math.ceil(dt)} s`;
     if (unsure) light += " (stima incerta)";
-    light += qualityText(q);
+    light += qualityText(q) + ageText(age);
   }
   $("light").textContent = light;
 
@@ -674,10 +679,10 @@ function hudFromFrame() {
   const ahead = v[16] || [];
   const second = nk === "signal" ? ahead[1] : ahead[0];
   if (second && frame.signals[second[0]] && frame.signals[second[0]][second[1]]) {
-    const [st2, dt2, nx2, sure2, q2] = frame.signals[second[0]][second[1]];
+    const [st2, dt2, nx2, sure2, q2, age2] = frame.signals[second[0]][second[1]];
     light2 = `tra ${second[2]} m: ${COLOR_NAME[st2]}` + (dt2 === null ? "" : `, ${COLOR_NAME[nx2]} tra ${Math.ceil(dt2)} s`);
     if (sure2 === false && !(typeof q2 === "number" && q2 < 0.5)) light2 += " (stima incerta)";
-    light2 += qualityText(q2);
+    light2 += qualityText(q2) + ageText(age2);
   }
   $("light2").textContent = light2;
 

@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import os
 import random
 import sys
@@ -33,7 +34,8 @@ from typing import Dict, List, Optional
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from drivenow.hamburg.signals import GREEN, KNOWN, CyclePredictor, QualityMonitor, SignalHistory, merge_classes  # noqa: E402
+from drivenow.hamburg.signals import (GREEN, KNOWN, CyclePredictor, QualityMonitor, SignalHistory, age_adjust,  # noqa: E402
+                                      merge_classes)
 from drivenow.hamburg.world import scenario_dir  # noqa: E402
 
 HORIZONS = (5, 15, 30, 60, 90)
@@ -73,8 +75,19 @@ def make_predictor(history, cycle_ds, predictor, later, threshold, validate=True
                           validate_cycles=validate)
 
 
-def forecast(p: CyclePredictor, classes: bool, ds: int, t: float, horizon: float):
-    """(windows the advice uses, certain windows alone) or (None, None)."""
+def forecast(p: CyclePredictor, classes: bool, ds: int, t: float, horizon: float, delay: float = 0.0):
+    """(windows the advice uses, certain windows alone) or (None, None).
+
+    With ``delay`` (N°12) the datum is that old: the forecast is made at ``t - delay``, then
+    shifted and uncertain beyond 5 s (no certain windows), absent beyond 30 s."""
+    if delay > 0:
+        w, sure = forecast(p, classes, ds, t - delay, horizon + math.ceil(delay))
+        if w is None:
+            return None, None
+        w, ok = age_adjust(w, delay)
+        if w is None:
+            return None, None
+        return w, (w if ok else [])
     if not classes:
         w = p.green_windows(ds, t, horizon)
         return w, w
@@ -96,6 +109,8 @@ def main(argv=None) -> dict:
     ap.add_argument("--threshold", type=float, default=0.8)
     ap.add_argument("--no-validate", action="store_true",
                     help="keep the cycles with impossible colour sequences (N°11: they are left out by default)")
+    ap.add_argument("--feed-delay", type=float, default=0.0,
+                    help="s: the feed is this late (N°12): the forecast is made from data this old, shifted and uncertain above 5 s, absent above 30 s")
     ap.add_argument("--check-past", type=int, default=0, help="origins at which the forecast is redone on the truncated history")
     ap.add_argument("--out", default=None)
     a = ap.parse_args(argv)
@@ -117,21 +132,22 @@ def main(argv=None) -> dict:
             variants.append((pred, later, classes == "on"))
 
     res = {"scenario": a.scenario, "start": T0, "minutes": a.minutes, "stride": a.stride, "threshold": a.threshold,
-           "validate_cycles": not a.no_validate, "signals": signals, "horizons": list(HORIZONS), "variants": []}
+           "validate_cycles": not a.no_validate, "feed_delay": a.feed_delay, "signals": signals, "horizons": list(HORIZONS), "variants": []}
     for pred, later, classes in variants:
         p = make_predictor(history, cycle_ds, pred, later, a.threshold, not a.no_validate)
         qm = QualityMonitor(history, lambda ds, s, hz, p=p, c=classes: forecast(p, c, ds, s, hz)[0])
+        d = a.feed_delay
         all_c, sure_c = new_counts(), new_counts()
         bands = {b: new_counts() for b in ("certain", "uncertain", "hidden", "unknown")}
         moments, shown, stale = 0, 0, 0
         for t in origins:
-            if qm.stale(t):
+            if qm.stale(t - d):
                 # The whole feed has been silent for more than 10 min: the world withdraws
                 # every forecast, and the recorded "state" is only the last one held.
-                stale += sum(1 for ds in signals if forecast(p, classes, ds, t, max(HORIZONS) + 1)[0] is not None)
+                stale += sum(1 for ds in signals if forecast(p, classes, ds, t, max(HORIZONS) + 1, d)[0] is not None)
                 continue
             for ds in signals:
-                w, sure = forecast(p, classes, ds, t, max(HORIZONS) + 1)
+                w, sure = forecast(p, classes, ds, t, max(HORIZONS) + 1, d)
                 if w is None:
                     continue
                 actual = {}
@@ -141,7 +157,7 @@ def main(argv=None) -> dict:
                         actual[h] = code in GREEN
                 add(all_c, w, actual)
                 add(sure_c, sure, actual)
-                q = qm.quality(ds, t)
+                q = qm.quality(ds, t - d)
                 st = qm.status(q)
                 band = "unknown" if q is None else st
                 add(bands[band], w, actual)
@@ -163,7 +179,7 @@ def main(argv=None) -> dict:
                 past = SignalHistory([(tt, c, d) for d in history.times
                                       for tt, c in zip(history.times[d], history.codes[d]) if tt <= t])
                 q = make_predictor(past, cycle_ds, pred, later, a.threshold, not a.no_validate)
-                assert forecast(p, classes, ds, t, 91) == forecast(q, classes, ds, t, 91), (pred, later, classes, ds, t)
+                assert forecast(p, classes, ds, t, 91, d) == forecast(q, classes, ds, t, 91, d), (pred, later, classes, ds, t)
                 checked += 1
             v["checked_past_only"] = checked
         res["variants"].append(v)

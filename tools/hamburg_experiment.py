@@ -80,6 +80,10 @@ ap.add_argument("--predictor", choices=["profile", "cluster"], default="profile"
                 help="forecast from all recent cycles, or from the group of similar cycles (N°3)")
 ap.add_argument("--cluster-later", choices=["profile", "largest"], default="profile",
                 help="with --predictor cluster: cycles after the running one from the profile or the largest group")
+ap.add_argument("--feed-delay", type=float, default=0.0,
+                help="s: Hamburg's feed is this late (N°12): older than 5 s the windows are shifted and uncertain, older than 30 s absent")
+ap.add_argument("--feed-dropout", type=float, default=0.0,
+                help="gaps of 5-60 s in the feed, about this many an hour (N°12; same gaps for the same seed)")
 ap.add_argument("--drain", type=float, default=0.0,
                 help="minutes at most to empty the network after --minutes, with no new cars (0: stop at once)")
 ap.add_argument("--glosa-range", type=float, default=100.0, help="sumo-glosa: m before the line where the device acts")
@@ -90,13 +94,14 @@ a = ap.parse_args()
 glosa = {"range": a.glosa_range, "min-speed": a.glosa_min_speed, "max-speedfactor": a.glosa_max_speedfactor}
 glosa_label = f"_g{a.glosa_range}_{a.glosa_min_speed}_{a.glosa_max_speedfactor}" if a.mode == "sumo-glosa" else ""
 w = HamburgWorld(scenario=a.scenario, penetration=0.0 if a.mode == "none" else a.penetration, forecast="oracle" if a.mode == "oracle" else "predict",
-                 seed=a.seed, label=f"exp_{a.seed}_{a.mode}_{a.threshold}_{a.scenario}_{a.no_gaps}_{a.no_left_gaps}_{a.inconsiderate}_{a.no_learn}_{a.no_queue}_{a.replan}_{a.learner}_{a.confirm_cycles}_{a.no_confirm_clean}_{a.slow_traffic}_{a.slow_standing_only}_{a.slow_min_gap}_{a.slow_min_kmh}_{a.follow_shown}_{a.display_up}_{a.vehicle_mix}_{a.profiles}_{a.turns}_{a.commit}_{a.gps}_{a.gps_max_sigma}_{a.gps_sigma}_{a.gps_delay}_{a.occupancy}_{a.penetration}_{a.no_quality}_{a.quality_certain}_{a.quality_min}_{a.classes}_{a.p_certain}_{a.p_probable}_{a.unsure[0]}_{a.unsure[1]}_{a.predictor}_{a.cluster_later}_{a.unknown_lights}_{a.unknown_kmh}_{a.activation}_{a.forecast_margin}_{a.likely_margin}_{a.drain}{glosa_label}", scale=a.scale,
+                 seed=a.seed, label=f"exp_{a.seed}_{a.mode}_{a.threshold}_{a.scenario}_{a.no_gaps}_{a.no_left_gaps}_{a.inconsiderate}_{a.no_learn}_{a.no_queue}_{a.replan}_{a.learner}_{a.confirm_cycles}_{a.no_confirm_clean}_{a.slow_traffic}_{a.slow_standing_only}_{a.slow_min_gap}_{a.slow_min_kmh}_{a.follow_shown}_{a.display_up}_{a.vehicle_mix}_{a.profiles}_{a.turns}_{a.commit}_{a.gps}_{a.gps_max_sigma}_{a.gps_sigma}_{a.gps_delay}_{a.occupancy}_{a.penetration}_{a.no_quality}_{a.quality_certain}_{a.quality_min}_{a.classes}_{a.p_certain}_{a.p_probable}_{a.unsure[0]}_{a.unsure[1]}_{a.predictor}_{a.cluster_later}_{a.unknown_lights}_{a.unknown_kmh}_{a.activation}_{a.forecast_margin}_{a.likely_margin}_{a.feed_delay}_{a.feed_dropout}_{a.drain}{glosa_label}", scale=a.scale,
                  threshold=a.threshold, road_events=a.road_events, warmup=a.warmup * 60,
                  demand=a.demand, official_limits=a.official_limits, crossings=a.crossings,
                  quality=not a.no_quality, quality_certain=a.quality_certain, quality_min=a.quality_min,
                  classes=a.classes, p_certain=a.p_certain, p_probable=a.p_probable, unsure=tuple(a.unsure),
                  predictor=a.predictor, cluster_later=a.cluster_later,
                  baseline="sumo-glosa" if a.mode == "sumo-glosa" else None, glosa=glosa,
+                 feed_delay=a.feed_delay, feed_dropout=a.feed_dropout,
                  extra_args=["--tripinfo-output", os.path.abspath(a.tripinfo)] if a.tripinfo else None)
 w.advisor.gap_aware = not a.no_gaps
 w.advisor.unknown_lights = a.unknown_lights
@@ -202,6 +207,7 @@ res["unequipped"] = w.stats[False].summary() if a.mode != "none" else None
 res["warmup_min"] = a.warmup
 res["unknown_lights"], res["unknown_kmh"], res["activation"] = a.unknown_lights, a.unknown_kmh, a.activation
 res["forecast_margin"], res["likely_margin"] = a.forecast_margin, a.likely_margin
+res["feed_delay"], res["feed_dropout"] = a.feed_delay, a.feed_dropout
 res["advice_notes"] = note_counts
 # N°11: recorded cycles left out of the forecast because of impossible colour sequences.
 disc = {str(ds): w.predictor.discarded_cycles(ds) for ds in w.predictor._discarded if w.predictor.discarded_cycles(ds)}

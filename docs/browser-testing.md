@@ -30,7 +30,8 @@ parametri della simulazione. Una seconda pagina avvia la guida autonoma
   del semaforo;
 - **qualità della previsione** (N°2): ai semafori viene aggiunta la qualità della
   previsione, come la manda lo scenario di Amburgo; il pannello deve scrivere
-  «previsione affidabile al 93%» o «previsione troppo incerta»;
+  «previsione affidabile al 93%» o «previsione troppo incerta»; con l'età del dato (N°12, sesto elemento
+  del gruppo) aggiunge «Dato di 8 s fa» da 1 s in su, e nulla a 0 o senza età;
 - **consiglio scaduto** (punto 50): la prova tiene il lock del server, che smette
   di produrre frame; dopo almeno 1,5 s il pannello deve essere grigio con
   «Collegamento perso», dopo almeno 4,5 s il consiglio nascosto

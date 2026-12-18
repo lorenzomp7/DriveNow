@@ -403,8 +403,17 @@ def check_forecast_quality():
                 assert 'previsione' not in page.locator('#light').text_content()   # the demo has plans, no quality
                 assert 'affidabile al 93%' in page.evaluate(inject, 0.93)
                 assert 'troppo incerta' in page.evaluate(inject, 0.3)
+                # N°12: the age of the datum (sixth element of the group) shows from 1 s on.
+                set_age = """(age) => {
+                    for (const groups of Object.values(frame.signals)) for (const g of Object.values(groups)) g[5] = age;
+                    updateHud(); draw();
+                    return document.querySelector('#light').textContent;
+                }"""
+                assert 'Dato di 8 s fa' in page.evaluate(set_age, 8)
+                assert 'Dato di' not in page.evaluate(set_age, 0)
+                assert 'Dato di' not in page.evaluate(set_age, None)
                 assert not errors, errors
-                print('PASS: live quality of the forecast in the panel')
+                print('PASS: live quality and age of the forecast in the panel')
             finally:
                 browser.close()
     finally:

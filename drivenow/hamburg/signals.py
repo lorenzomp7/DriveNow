@@ -31,6 +31,7 @@ import bisect
 import csv
 import gzip
 import math
+import random
 from collections import defaultdict, deque
 from dataclasses import dataclass
 from typing import Callable, Deque, Dict, List, Optional, Sequence, Tuple
@@ -74,6 +75,53 @@ def valid_cycle(changes: Sequence[Tuple[float, int]], end: Optional[float] = Non
         if (c0 == 4 or (c0 == 2 and _from_green(states, t0))) and end - t0 > MAX_TRANSITION_S:
             return False
     return True
+
+
+AGE_SHIFT_S = 5.0    # a datum older than this: shift the windows by its age and call them uncertain (N°12)
+AGE_MAX_S = 30.0     # older than this: no forecast at all
+
+
+def age_adjust(windows: Sequence[Window], age: float) -> Tuple[Optional[List[Window]], bool]:
+    """Windows seen from now, when the data they were made with are ``age`` seconds old.
+
+    Up to ``AGE_SHIFT_S``: unchanged and still allowed to be certain. Beyond: shifted by ``age``
+    (cut at 0, the gone ones dropped) and not certain. Beyond ``AGE_MAX_S``: ``None``, no forecast.
+    """
+    if age <= AGE_SHIFT_S:
+        return list(windows), True
+    if age > AGE_MAX_S:
+        return None, False
+    out: List[Window] = []
+    for a, b in windows:
+        if b - age > 0:
+            out.append((max(a - age, 0.0), b - age))
+    return out, False
+
+
+def observed_at(real: float, delay: float, gaps: Sequence[Window]) -> float:
+    """The moment of the newest datum the feed has delivered at ``real``.
+
+    The feed is ``delay`` seconds late and, during a gap, delivers nothing: the newest datum is
+    the one from just before the gap began.
+    """
+    for a, b in gaps:
+        if a <= real < b:
+            return a - delay
+    return real - delay
+
+
+def dropout_gaps(seed: int, per_hour: float, until: float) -> List[Window]:
+    """Reproducible gaps of 5 to 60 s in the feed, about ``per_hour`` an hour, within ``0..until`` s."""
+    if per_hour <= 0:
+        return []
+    rng = random.Random(f"{seed}:feed")
+    out: List[Window] = []
+    t = rng.expovariate(per_hour / 3600.0)
+    while t < until:
+        length = rng.uniform(5.0, 60.0)
+        out.append((t, t + length))
+        t += length + rng.expovariate(per_hour / 3600.0)
+    return out
 
 
 def _from_green(states: Sequence[Tuple[float, int]], t: float) -> bool:

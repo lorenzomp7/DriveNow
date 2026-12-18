@@ -34,7 +34,8 @@ from ..probe_reports import ProbeReports
 from ..simulation import GroupStats
 from ..sumo_world import SumoWorld
 from .detectors import LoopEmulator, place_loops, recorded_passages
-from .signals import GREEN, CyclePredictor, QualityMonitor, SignalHistory, merge_classes
+from .signals import (AGE_MAX_S, AGE_SHIFT_S, GREEN, CyclePredictor, QualityMonitor, SignalHistory, age_adjust,
+                      dropout_gaps, merge_classes, observed_at)
 
 DATA = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), "data", "hamburg")
 SCENARIOS = ("gaertnerstrasse", "willy-brandt")
@@ -58,12 +59,17 @@ class HamburgWorld(ProbeReports, SumoWorld):
                  p_probable: float = 0.5, unsure: Tuple[float, float] = (0.3, 0.7),
                  predictor: str = "profile", cluster_later: str = "profile",
                  baseline: Optional[str] = None, glosa: Optional[Dict[str, float]] = None,
+                 feed_delay: float = 0.0, feed_dropout: float = 0.0,
                  extra_args: Optional[List[str]] = None) -> None:
         data_dir = scenario_dir(scenario)
         scen = json.load(open(os.path.join(data_dir, "scenario.json")))
         self.scenario = scenario
         self.T0 = scen["start"]
         self.forecast = forecast
+        # N°12: the feed Hamburg publishes arrives ``feed_delay`` s late, with gaps (about
+        # ``feed_dropout`` an hour, 5-60 s each). 0 and 0: the simulation's data arrive at once.
+        self.feed_delay = feed_delay
+        self.feed_gaps = [(self.T0 + a, self.T0 + b) for a, b in dropout_gaps(seed, feed_dropout, 4 * 3600.0)]
         self.history = SignalHistory.load(os.path.join(data_dir, "signals.csv.gz"))
         lanes = json.load(open(os.path.join(data_dir, "lanes.json")))
         cycle_ds = {t["datastreams"]["primary_signal"]: t["datastreams"]["cycle_second"]
@@ -192,8 +198,10 @@ class HamburgWorld(ProbeReports, SumoWorld):
                 # Learned from the cars: a forecast ([5] of the windows_fn contract, see advisor.py).
                 return w, "probe:" + edge, self.probe.timing(edge, t).level == "confirmed", None, None, True
             return None
-        w, q, status, sure = self._forecast(ds, t)
+        w, q, status, sure, _, _ = self._forecast(ds, t)
         if w is None:
+            if status == "too_old":
+                self.forecast_calls["too_old"] += 1
             return None  # nothing known about this light: no advice for it, rather than "never green"
         if self.forecast == "oracle":
             return w, str(ds)   # the recorded future: an upper bound, not a forecast
@@ -219,25 +227,49 @@ class HamburgWorld(ProbeReports, SumoWorld):
         return merge_classes(cls)
 
     def _forecast(self, ds: int, t: float):
-        """(windows, quality, status, sure windows) for signal ``ds`` at simulation time ``t``."""
-        key = (ds, int(t * 2))
+        """(windows, quality, status, sure windows, observed_at, age) for signal ``ds`` at simulation time ``t``.
+
+        ``observed_at`` is the time (recording clock) of the newest datum the forecast was made
+        from, ``age`` how many seconds old it is (N°12). Older than 5 s the windows are shifted and
+        uncertain, older than 30 s there is no forecast (status "too_old"). Only the feed's forecast
+        ages: the oracle is the truth itself.
+        """
         real = self.T0 + t
+        obs = real
+        if self.forecast != "oracle" and (self.feed_delay or self.feed_gaps):
+            obs = observed_at(real, self.feed_delay, self.feed_gaps)
+        age = max(real - obs, 0.0)
+        if age > AGE_MAX_S:
+            return None, None, "too_old", None, obs, age
+        # Age 0: the key and the path are the ones of before. Otherwise the forecast is made at the
+        # moment of the datum, with a horizon that still covers 120 s from now.
+        at = t if age == 0.0 else obs - self.T0
+        horizon = 120 + (math.ceil(age) if age > 0 else 0)
+        key = (ds, int(at * 2)) if age == 0.0 else (ds, int(at * 2), horizon)
         if key in self._wcache:
             w, sure = self._wcache[key]
         else:
             if self.forecast == "oracle":
                 w, sure = (self.history.green_windows(ds, real, 120) if ds in self.history else None), None
             else:
-                w, sure = self._predict_full(ds, real, 120)
+                w, sure = self._predict_full(ds, obs, horizon)
             if len(self._wcache) > 20000:
                 self._wcache.clear()
             self._wcache[key] = (w, sure)
+        certain_ok = True
+        if age > 0.0 and w is not None:
+            w, certain_ok = age_adjust(w, age)
+            if sure is not None:
+                sure, _ = age_adjust(sure, age)
         if self.quality_monitor is None or w is None:
-            return w, None, "certain", sure
-        if self.quality_monitor.stale(real):
-            return w, None, "hidden", sure   # the feed stopped more than 10 min ago: data too old
-        q = self.quality_monitor.quality(ds, real)
-        return w, q, self.quality_monitor.status(q), sure
+            return w, None, "certain" if certain_ok else "uncertain", sure, obs, age
+        if self.quality_monitor.stale(obs):
+            return w, None, "hidden", sure, obs, age   # the feed stopped more than 10 min ago: data too old
+        q = self.quality_monitor.quality(ds, obs)
+        status = self.quality_monitor.status(q)
+        if status == "certain" and not certain_ok:
+            status = "uncertain"
+        return w, q, status, sure, obs, age
 
     def along_corridor(self, route) -> bool:
         """At least 60% of the trip's length is on the main road."""
@@ -421,7 +453,7 @@ class HamburgWorld(ProbeReports, SumoWorld):
                 continue
             groups = {}
             for ds_s in groups_wanted:
-                certain, quality = True, None
+                certain, quality, age = True, None, None
                 if ds_s.startswith("probe:"):
                     # Learnt from the cars: show the forecast, the only thing DriveNow knows.
                     w = self.probe.green_windows(ds_s[6:], self.t, 120)
@@ -431,7 +463,8 @@ class HamburgWorld(ProbeReports, SumoWorld):
                 else:
                     ds = int(ds_s)
                     st = UI_CHAR.get(self.history.code_at(ds, real), "r")
-                    w, quality, status, _ = self._forecast(ds, self.t)
+                    w, quality, status, _, _, age = self._forecast(ds, self.t)
+                    age = int(round(age))
                     certain = status == "certain"
                     if status == "hidden":
                         w = None   # not used by the advice: no countdown either
@@ -445,7 +478,7 @@ class HamburgWorld(ProbeReports, SumoWorld):
                         first = next((a for a, b in w if a > 0), None)
                         if first is not None:
                             change, nxt = first, "G"
-                groups[ds_s] = [st, None if change is None else round(change, 1), nxt, certain, quality]
+                groups[ds_s] = [st, None if change is None else round(change, 1), nxt, certain, quality, age]
             signals[node_id] = groups
         snap["signals"] = signals
         snap["clock"] = real

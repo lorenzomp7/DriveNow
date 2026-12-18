@@ -198,8 +198,9 @@ def test_sumo_runs_the_recorded_lights(scenario):
         # N°2: every group carries the live quality of its forecast (None until it is known).
         for groups in snap["signals"].values():
             for g in groups.values():
-                assert len(g) == 5
+                assert len(g) == 6
                 assert g[4] is None or 0.0 <= g[4] <= 1.0
+                assert g[5] is None or g[5] >= 0
         # The advice's source: (windows, group, certain, quality, sure windows), or None if hidden.
         seen = 0
         for e in list(w.edge_ds)[:20]:
