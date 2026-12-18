@@ -95,3 +95,51 @@ def test_demo_experiment_rounds_the_mean_car_counts():
     meta = {"demand": 220, "minutes": 30, "drain": 0, "seeds": [1, 2, 3], "old_count": True}
     text = de.markdown([row], meta)
     assert "| 1178 / 1258 |" in text and "1178.33" not in text
+
+
+# ---------------------------------------------------------------- voce 23: three controllers on the demo town
+def test_demo_experiment_runs_one_controller_and_records_everything():
+    de = _tool("demo_experiment")
+    row = de.run(2, 1.0, minutes=2, demand=220.0, drain=0, old_count=False, control="maxpressure")
+    assert row["control"] == "maxpressure" and row["seed"] == 2 and row["penetration"] == 1.0
+    assert row["minutes"] == 2 and row["demand"] == 220.0 and row["warmup_s"] == 0
+    assert row["trips"] > 0 and row["scenario"] == "demo_city"
+    assert de.run(2, 0.0, 2, 220.0, 0, False)["control"] == "fixed"        # the default is the fixed plan
+
+
+def test_demo_experiment_summary_keeps_controllers_apart():
+    de = _tool("demo_experiment")
+    rows = []
+    for control, base in (("fixed", 10.0), ("longest", 20.0)):
+        for seed, extra in ((1, 0.0), (2, 2.0)):
+            r = {"control": control, "penetration": 1.0, "seed": seed}
+            r.update({k: base + extra for k in de.KEYS})
+            rows.append(r)
+    out = de.summarise(rows)
+    assert [(r["control"], r["penetration"], r["seeds"]) for r in out] == [("fixed", 1.0, 2), ("longest", 1.0, 2)]
+    assert out[0]["stops"] == 11.0 and out[1]["stops"] == 21.0
+
+
+def test_demo_experiment_compares_the_three_controllers(tmp_path):
+    de = _tool("demo_experiment")
+    out = tmp_path / "confronto"
+    assert de.main(["--compare-controls", "--seeds", "1", "2", "--minutes", "1", "--drain", "0",
+                    "--out", str(out)]) == 0
+    data = json.loads((tmp_path / "confronto.json").read_text())
+    rows = data["runs"]
+    assert len(rows) == 3 * 2 * 2                                 # 3 controllers x (0 %, 100 %) x 2 seeds
+    assert {r["control"] for r in rows} == {"fixed", "maxpressure", "longest"}
+    assert {(r["seed"], r["penetration"]) for r in rows} == {(1, 0.0), (1, 1.0), (2, 0.0), (2, 1.0)}
+    assert all(r["warmup_s"] == 0 and r["minutes"] == 1 and r["demand"] == 220.0 for r in rows)
+    assert data["meta"]["seeds"] == [1, 2] and len(data["summary"]) == 6
+    text = (tmp_path / "confronto.md").read_text()
+    for word in ("maxpressure", "longest", "fixed", "riscaldamento", "Viaggi"):
+        assert word in text
+
+
+def test_demo_experiment_single_control_option(tmp_path):
+    de = _tool("demo_experiment")
+    assert de.main(["--control", "longest", "--seeds", "1", "--minutes", "1", "--drain", "0", "--penetrations", "0",
+                    "--out", str(tmp_path / "x")]) == 0
+    rows = json.loads((tmp_path / "x.json").read_text())["runs"]
+    assert [r["control"] for r in rows] == ["longest"]
