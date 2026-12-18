@@ -12,6 +12,7 @@
 # (chiavi-render.yml) lo sostituisce con quello del secret di GitHub, lo stesso della VM.
 # Nessun DRIVENOW_DATA_DIR: il piano Free non ha disco, quindi niente archivio dei tempi dei semafori (voce 77): ogni
 # semaforo resta «non conosciuto». L'archivio c'e' solo sulla VM (volume drivenow-data).
+# Nessun DRIVENOW_CELLE: senza archivio una cella non darebbe tempi; fuori dalla rete di Amburgo nessun consiglio, come prima.
 # Campi: https://render.com/docs/blueprint-spec
 services:
   - type: web

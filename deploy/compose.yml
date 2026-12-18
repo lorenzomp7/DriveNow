@@ -1,8 +1,9 @@
 # Demo di DriveNow sulla VM Oracle (Amburgo dal vivo con SUMO), separata da ogni altro progetto: container e indirizzo propri
 # (drivenow.<IP con i trattini>.sslip.io). Il Caddy della VM la raggiunge per nome sulla rete Docker
 # "web" (bootstrap.sh di GateVM; deploy con il cancello di GateVM, progetto «drivenow»).
-# Lo stato (simulazione, flotta) resta in memoria. Solo gli archivi SQLite (tempi dei semafori, voce 77: semafori.db; viaggi, voce 85: viaggi.db) stanno sul volume
-# drivenow-data (/data), che sopravvive agli aggiornamenti del container. Su Render (piano Free, senza disco) non c'e' volume.
+# Lo stato (simulazione, flotta) resta in memoria. Stanno sul volume drivenow-data (/data), che sopravvive agli aggiornamenti del container,
+# gli archivi SQLite (tempi dei semafori, voce 77: semafori.db; viaggi, voce 85: viaggi.db) e le mappe delle celle (voce 76:
+# /data/celle, al più DRIVENOW_CELLE_MAX_MB). Su Render (piano Free, senza disco) non c'e' volume.
 services:
   drivenow:
     build:
@@ -25,10 +26,14 @@ services:
       DRIVENOW_DATA_DIR: /data
       DRIVENOW_TZ: Europe/Berlin
       DRIVENOW_AMBURGO_LIVE: "1"
+      # rete stradale a celle di circa 2 x 2 km costruita da OpenStreetMap (Overpass pubblico, una alla volta) intorno a chi
+      # guida fuori dalla rete di Amburgo, salvata in /data/celle (docs/celle.md); oltre il tetto escono le meno usate
+      DRIVENOW_CELLE: "1"
+      DRIVENOW_CELLE_MAX_MB: "500"
     volumes: ["drivenow-data:/data"]
     # PID 1 è Python, che non gestisce SIGTERM: con init il container si ferma subito
     init: true
-    # Python e SUMO: circa 160 MB nell'ora più piena (misurato)
+    # Python e SUMO: circa 160 MB nell'ora più piena (misurato), più le celle in memoria (al più 6, da misurare)
     mem_limit: 512m
     # circa un terzo di CPU nell'ora più piena, solo con una diretta aperta: senza spettatori la simulazione è ferma. Al più una CPU della VM, il resto agli altri progetti
     cpus: 1

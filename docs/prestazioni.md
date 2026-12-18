@@ -45,4 +45,4 @@ risultano sani, il numero è solo un minimo: allargare i livelli con `--guidator
 
 ## `CELLE_MAX_MB`
 
-Non impostato: le celle in memoria sono della voce 76, che non è stata fatta (`/api/status` riporta `celle: 0`).
+Per la voce 76 (celle), è il tetto **su disco** delle mappe delle celle (`DRIVENOW_CELLE_MAX_MB`, 500 nel compose); in memoria al più `DRIVENOW_CELLE_MEMORIA` celle (6). Nessuna misura di memoria e tempi di costruzione ancora fatta.

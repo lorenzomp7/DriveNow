@@ -137,7 +137,7 @@ valori in memoria, aggiornati dal thread ogni minuto (lo spazio è la somma dei 
 - **CPU**: 3600 punti sono circa 3600 abbinamenti sul thread `viaggi` (~1 ms l'uno secondo `docs/prestazioni.md`), con
   `cpus: 1` condivisa con `/api/guida`. Non misurato con un lotto reale durante il carico: da fare con `tools/carico_guida.py`.
 - **Abbinamento sulla sola rete caricata**: Amburgo (corridoio). Fuori dalla rete i punti sono «incerti» e il lotto si scarta
-  senza dati.
+  senza dati; le celle della voce 76 non sono usate per i viaggi.
 - **Spazio**: circa 250 KB all'ora di guida di grezzi (stima), 30 giorni; il volume è sul disco della VM. Nessun tetto
   all'insieme dei grezzi, solo ai lotti (50 in coda) e ai lotti al minuto per token.
 - **Copia**: sullo stesso volume della VM, come quella di 77. Il `ProbeLearner` non è su disco: dopo un riavvio riparte vuoto.

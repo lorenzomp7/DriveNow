@@ -221,3 +221,16 @@ def test_progetto_firebase_dei_viaggi_dal_workflow_senza_valori_nel_codice():
     assert "DRIVENOW_FIREBASE_PROJECT" not in (ROOT / "render.yaml").read_text(encoding="utf-8")                  # Render: spento
     assert "COPY drivenow ./drivenow" in DOCKERFILE and (ROOT / "drivenow" / "trip_store.py").is_file()
     assert (ROOT / "drivenow" / "firebase_token.py").is_file()
+
+
+def test_celle_sul_volume_esistente():
+    # voce 76: le celle stanno nello stesso volume dell'archivio (/data/celle), mai in un secondo volume
+    assert re.search(r"^\s+DRIVENOW_CELLE: \"1\"$", COMPOSE, re.M)
+    assert re.search(r"^\s+DRIVENOW_CELLE_MAX_MB: \"\d+\"$", COMPOSE, re.M)
+    assert len(re.findall(r"drivenow-data:/data", COMPOSE)) == 1
+    assert len(re.findall(r"^volumes:$", COMPOSE, re.M)) == 1 and len(re.findall(r"^\s+volumes:", COMPOSE, re.M)) == 1
+    assert "/data/celle" in COMPOSE                                       # il commento lo dice
+    render = (ROOT / "render.yaml").read_text(encoding="utf-8")
+    assert "DRIVENOW_CELLE" not in render.split("envVars:")[1]            # Render: celle spente
+    assert "COPY drivenow ./drivenow" in DOCKERFILE
+    assert (ROOT / "drivenow" / "cells.py").is_file()

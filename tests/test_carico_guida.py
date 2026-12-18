@@ -117,7 +117,8 @@ def test_compose_tetto_dei_guidatori_provvisorio_finche_manca_la_misura_su_actio
     assert re.search(r'^\s+DRIVENOW_GUIDA_MAX: "50"$', compose, re.M)
     commento = compose.split("DRIVENOW_GUIDA_MAX")[0].rstrip().splitlines()[-1]
     assert "provvisori" in commento and "docs/prestazioni.md" in commento and "carico-guida.yml" in commento
-    assert "CELLE_MAX_MB" not in compose                         # voce 76 non fatta: non si inventa un tetto
+    # voce 76 fatta: il tetto su disco delle celle e' un valore dichiarato (500 MiB), non una misura di memoria
+    assert re.search(r'^\s+DRIVENOW_CELLE_MAX_MB: "500"$', compose, re.M)
 
 
 def _modulo():
