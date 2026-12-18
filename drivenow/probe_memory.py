@@ -112,6 +112,9 @@ def carica_orari(path: str, quando_unix: float, tz, festivi,
     for edge, bands in (orari.items() if isinstance(orari, dict) else ()):
         try:
             e = bands[fascia][tipo]
+            for chiave in ("ciclo", "verde", "fase"):
+                if isinstance(e[chiave], bool) or not isinstance(e[chiave], (int, float)):
+                    raise TypeError(chiave)
             ciclo, verde, fase = float(e["ciclo"]), float(e["verde"]), float(e["fase"])
             # A damaged or edited file must not become a promised green: the same limits as the fit of
             # ProbeLearner (cycle 30-150 s, green at least 5 s short of the whole cycle); nan and inf fail them.
@@ -120,6 +123,6 @@ def carica_orari(path: str, quando_unix: float, tz, festivi,
             anchor_unix = quando_unix - ((sod - fase) % ciclo)
             out[edge] = Timing(cycle=ciclo, anchor=t_sim_of(anchor_unix), green=verde, fit=0.0,
                                level="suspected", onsets=int(e.get("osservazioni", 0)))
-        except (KeyError, TypeError, ValueError):
+        except (KeyError, TypeError, ValueError, OverflowError):
             continue
     return out

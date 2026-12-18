@@ -282,9 +282,10 @@ fixed::none fixed::plan`, risultati in `docs/benchmarks/glosa-2x2.*` e
 caso le stesse auto (stessi semi e stesso file di rotte) nei due gruppi.
 
 Con il conteggio precedente la città demo dava 1,34 → 0,59 fermate, 99 → 25 kJ e
-108 → 112 s: le stesse conclusioni, ma su meno auto, perché il 7% circa delle auto
-generate trovava l'ingresso occupato e veniva scartato (1.188 viaggi finiti per
-seme contro 1.265 auto generate, media dei tre semi senza auto DriveNow, vedi `docs/benchmarks/demo-conteggio-vecchio.*`).
+108 → 112 s: le stesse conclusioni, ma su meno auto. Con il conteggio vecchio le auto davanti a un
+ingresso occupato non venivano generate (circa il 3%: 1.265 auto entrate per seme contro 1.306 del
+conteggio nuovo) e, senza svuotamento, 77 auto per seme (circa il 6%) erano ancora in strada alla fine
+(1.188 viaggi finiti). Medie dei tre semi senza auto DriveNow, vedi `docs/benchmarks/demo-conteggio-vecchio.*`.
 
 Auto della città demo (voce 9 del Piano): le auto che chiedono di entrare (istante, ingresso,
 percorso) sono ora generate in anticipo da seme e domanda, con un generatore casuale per ingresso e

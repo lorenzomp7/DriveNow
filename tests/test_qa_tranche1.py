@@ -283,3 +283,16 @@ def test_saving_over_a_file_of_another_version_is_refused_and_leaves_it_alone(tm
     with pytest.raises(ValueError, match="versione"):
         salva_orari(p, path, lambda t: t, end, TZ, NO_HOLIDAYS)
     assert open(path).read() == text and os.listdir(tmp_path) == [os.path.basename(path)]
+
+
+# -- voce 10 (giro 2): a number as text, a boolean phase and an infinite observation count -------
+
+@pytest.mark.parametrize("bad", [{"ciclo": "90"}, {"verde": "40"}, {"fase": "10"}, {"fase": True}, {"fase": False}])
+def test_text_and_boolean_values_are_not_loaded(tmp_path, bad):
+    assert _load(_file(tmp_path, json.dumps(_entry(**bad)))) == {}
+
+
+@pytest.mark.parametrize("token", ["Infinity", "-Infinity", "NaN"])
+def test_infinite_observation_count_does_not_stop_the_tool(tmp_path, token):
+    text = json.dumps(_entry(osservazioni=12345)).replace("12345", token)
+    _load(_file(tmp_path, text))     # must not raise (OverflowError / ValueError); the entry may or may not load
