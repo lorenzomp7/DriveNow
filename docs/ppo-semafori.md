@@ -199,29 +199,46 @@ certe.
 
 ### Punto 7, parti 2 e 3: `AdaptivePlan` e programmi con più di due verdi
 
-Il punto 7 è chiuso con le voci 23 e 61, con questi limiti.
+Stato: la 23 è fatta (con i limiti sotto). **La 61 e la 7 (punto 3) restano aperte** finché
+non c'è la prova `tools/libsignal_smoke.py` su una rete LibSignal con più di due verdi: non si
+può eseguire qui (LibSignal e SUMO assenti), quindi è **non verificata**.
 
 - **`AdaptivePlan` nel simulatore interno** (`drivenow/signals.py`, opzione `--control
-  maxpressure|longest`). Decide ogni 5 s, giallo 3 s, verde da 10 a 60 s. Le sue finestre sono
-  le *certe* di `committed_windows(..., between=None)`: dallo stato dell'ultimo aggiornamento fino
-  alla prossima decisione. Durante il giallo il verde in arrivo è già deciso (non è un dato
-  futuro) e conta dal suo inizio. **Non ci sono finestre probabili**: un rosso senza finestra certa
-  dà `[]`, cioè il consiglio di fermarsi. Le code che il controllore legge (auto sotto 2 m/s) sono
-  i suoi sensori e non entrano nella previsione. Prova nel simulatore (`tests/test_simulation.py`):
-  600 s con il 100 % di auto DriveNow, due semi e due controllori, 0 s di verde promesso falso.
+  maxpressure|longest`). Decide ogni 5 s; giallo 3 s più il tutto rosso del piano fisso di
+  partenza (`from_plan` lo copia, così il confronto con il piano fisso è alla pari); verde minimo
+  10 s e massimo 60 s **reali**: il cambio è forzato all'ultima decisione per cui il verde non
+  supera 60 s (se `elapsed + 5 > 60`), quindi un verde dura da 10 a 60 s (ma mai meno di 10 s).
+  Max Pressure somma per ogni movimento (arco in ingresso, arco in uscita) la coda ferma sul
+  ingresso diretta a quell'uscita meno la coda ferma sull'uscita; «coda più lunga» guarda solo
+  la coda in ingresso del gruppo.
+- **Solo finestre certe, per scelta esplicita.** `AdaptivePlan.green_windows` restituisce solo
+  le finestre *certe* di `committed_windows(..., between=None)`: dallo stato dell'ultimo
+  aggiornamento fino alla prossima decisione. Durante il giallo il verde in arrivo è già
+  deciso (non è un dato futuro) e conta dal suo inizio. **Non ci sono finestre probabili**: un
+  rosso senza finestra certa dà `[]`, cioè il consiglio di fermarsi. Le code che il controllore
+  legge (auto sotto 2 m/s) sono i suoi sensori e non entrano nella previsione. Prova nel
+  simulatore (`tests/test_simulation.py`): 600 s al 100 % di auto DriveNow, due semi e due
+  controllori, 0 s di verde promesso falso.
+- **Effetto sul consiglio** (`docs/benchmarks/demo-controllori.*`): con il controllo adattivo
+  l'uso di DriveNow al 100 % non migliora le fermate rispetto allo 0 %, vedi il README del
+  benchmark per i numeri; la causa probabile è la scelta di cui sopra (solo finestre certe,
+  rosso senza finestra = «fermati»).
 - **Più di due verdi** (`committed_windows(..., between=...)`, `CommittedSignalSource(order=...)`).
   I gialli si riconoscono dai colori (`y`/`Y`), non dall'indice. Con `order="free"` (default)
   l'agente può scegliere qualunque fase: con più di due verdi un movimento in rosso non ha
-  finestre certe, solo probabili. Con `order="fixed"` (ordine del programma, ogni fase mostrata
-  almeno `min_green`) si sommano i minimi e i massimi delle fasi intermedie; **una fase saltata
-  dall'agente non è coperta** (usare `free`). Con due verdi il risultato è quello di prima.
+  finestre certe. Con `order="fixed"` (ordine del programma, ogni fase mostrata almeno
+  `min_green`) si sommano i minimi e i massimi delle fasi intermedie. **Avviso: un agente che
+  salta una fase rompe `order="fixed"`** (la somma dei minimi è troppo tardi e una finestra
+  certa può essere falsa; esempio in `tests/test_committed.py`): per agenti che saltano fasi
+  usare `order="free"`. Con due verdi il risultato è quello di prima.
 - **Letture dai colori** (`state_from="colors"`, quello di LibSignal): con più di due verdi la
-  fonte non dà nulla (None); servono i due verdi di prima. Con `state_from="program"` le luci
-  con più di due verdi funzionano, se ogni verde è seguito da un solo giallo.
-- **Non verificato**: `tools/libsignal_smoke.py` su una rete LibSignal con più di due verdi non è
-  stato eseguito (LibSignal e SUMO non ci sono in questo ambiente); `tools/ppo_bench.py` con il
-  salto al primo giallo letto dal programma non è stato eseguito (serve SUMO), è provata solo
-  la funzione pura `yellow_after`.
+  fonte dà solo il verde in corso (certo, dopo aver visto le regole all'opera, come con due
+  verdi); per i movimenti in rosso o giallo nessuna finestra, qualunque `order`. Con
+  `state_from="program"` le luci con più di due verdi funzionano, se ogni verde è seguito da un
+  solo giallo.
+- **Non verificato**: `tools/libsignal_smoke.py` su una rete LibSignal con più di due verdi (vedi
+  sopra); `tools/ppo_bench.py` con il salto al primo giallo letto dal programma non è stato
+  eseguito (serve SUMO), è provata solo la funzione pura `yellow_after`.
 - Confronto dei tre controllori sulla città demo: `docs/benchmarks/demo-controllori.*`.
 
 ## Verifica

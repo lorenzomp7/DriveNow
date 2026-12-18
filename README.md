@@ -209,7 +209,7 @@ The server (`python -m drivenow.server`) does not need them.
 | `--sensors S` | camera+radar | `perfect`, `radar`, `camera`, `camera+radar`, `camera+radar+lidar` |
 | `--weather W` | clear | `clear`, `night`, `rain`, `fog` |
 | `--no-light-timing` | no | with `--autopilot`: traffic light timings unknown, only the camera reads them |
-| `--control C` | fixed | built-in simulator: `fixed` (the town's plans), `maxpressure` or `longest` (each light with two or more greens decides every 5 s: green 10–60 s, yellow 3 s); not with `--sumo` or `--hamburg`. Its advice uses only the certain green windows (no probable ones: a red without a certain window means "stop") |
+| `--control C` | fixed | built-in simulator: `fixed` (the town's plans), `maxpressure` or `longest` (each light with two or more greens decides every 5 s: green 10–60 s, yellow 3 s plus the plan's all red); not with `--sumo` or `--hamburg`. Its advice uses only the certain green windows (no probable ones: a red without a certain window means "stop") |
 | `--double-parking N` | 0 | N cars an hour stop in the lane for 15–40 s |
 | `--pedestrians N` | 0 | N pedestrians an hour per crossing (mid-street on the roads longer than 150 m) |
 

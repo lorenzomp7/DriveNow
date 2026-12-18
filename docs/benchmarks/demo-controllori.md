@@ -4,10 +4,10 @@ Città demo, simulatore interno, tre controllori dei semafori: domanda 220 auto/
 |---|---|---|---|---|---|
 | fixed | 0 % | 468 / 468 | 109.9 ± 1.15 | 1.39 ± 0.02 | 97.8 ± 1.51 |
 | fixed | 100 % | 468 / 468 | 115.27 ± 2.29 | 0.64 ± 0.06 | 25.7 ± 2.19 |
-| maxpressure | 0 % | 468 / 468 | 91.57 ± 0.85 | 1.17 ± 0.02 | 101.67 ± 2.24 |
-| maxpressure | 100 % | 468 / 468 | 103.63 ± 1.07 | 1.48 ± 0.03 | 43.17 ± 1.66 |
-| longest | 0 % | 468 / 468 | 91.57 ± 0.85 | 1.17 ± 0.02 | 101.67 ± 2.24 |
-| longest | 100 % | 468 / 468 | 103.63 ± 1.07 | 1.48 ± 0.03 | 43.17 ± 1.66 |
+| maxpressure | 0 % | 468 / 468 | 98.67 ± 1 | 1.42 ± 0.03 | 109.37 ± 1.66 |
+| maxpressure | 100 % | 468 / 468 | 113.07 ± 2.75 | 1.74 ± 0.1 | 47.83 ± 1.77 |
+| longest | 0 % | 468 / 468 | 97.9 ± 1.25 | 1.4 ± 0.02 | 107.6 ± 2.44 |
+| longest | 100 % | 468 / 468 | 111.57 ± 2.23 | 1.73 ± 0.04 | 47.4 ± 2.65 |
 
 Media ± deviazione standard tra i semi, per auto finita (viaggi: medie arrotondate). Ogni controllore è provato sulle stesse auto (stesso seme). Con pochi semi e poco tempo i numeri dicono la direzione, non una prova.
 

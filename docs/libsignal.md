@@ -135,7 +135,7 @@ bridge = LibSignalAdvisor(world, timing=AgentTiming(min_green=5, max_green=30, y
 - `timing`, `windows_fn` e `learn_signals` si escludono a vicenda; `mode` senza `timing` è
   un errore. Serve il file della rete (`world.net` o `net_path=`) per conoscere i movimenti.
   Dai colori (`state_from="colors"`) funziona con programmi a due verdi come le griglie di
-  `data/sumo/`; le luci con più di due verdi non danno finestre (None). Con
+  `data/sumo/`; con più di due verdi dà solo il verde in corso (certo), nessuna finestra per i rossi. Con
   `state_from="program"` e `order="free"|"fixed"` anche più di due verdi (punto 61, vedi
   `docs/ppo-semafori.md`); su una rete LibSignal con più verdi non è stato provato.
 
