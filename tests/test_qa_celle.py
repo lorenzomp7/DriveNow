@@ -446,3 +446,24 @@ def test_torino_misura_senza_ora_viene_scartata(tmp_path, server):
 
     assert giro("") == {}                                    # senza end_time: un dato senza ora non e' un dato
     assert giro(' end_time="2026-11-23T10:55:00Z"') != {}    # con l'ora: lo stesso dato arriva
+
+
+# -- tetto alla decompressione di NDW (giro 1, Reviewer 4) ---------------------------------------------------------
+
+def test_gzip_ndw_oltre_il_tetto_e_un_errore_della_fonte_senza_dati(tmp_path, server, monkeypatch):
+    from test_fonti import FonteFinta
+    from drivenow import fonti
+    monkeypatch.setattr(fonti, "CHIARO_MAX", 1000)
+    c = _celle(tmp_path, server)
+    c.mondo_per(52.3676, 4.9041)
+    c.lavora_una_volta()
+    m = c.mondo_per(52.3676, 4.9041)
+    assert m is not None
+    bomba = gzip.compress(b"<root>" + b" " * 50_000 + b"</root>")      # piccolo compresso, 50 kB in chiaro
+    assert len(bomba) < 1000
+    lettore = LettoreFonti(c, scarica=FonteFinta({"opendata.ndw.nu": bomba}), orologio=Orologio())
+    lettore.giro()
+    assert lettore._pausa.get("ndw", 0) > 1000.0            # errore della fonte: lasciata in pace
+    assert not m.flotta.events and ("ndw", m.codice) not in lettore._ultimo_ok
+    with pytest.raises(ValueError):
+        fonti._decomprimi(bomba)
