@@ -31,7 +31,7 @@ import sys
 import threading
 import time
 import zlib
-from collections import deque
+from collections import OrderedDict, deque
 from typing import Callable, Dict, List, Optional, Tuple
 
 from .firebase_token import ChiaviNonDisponibili, TokenNonValido
@@ -157,12 +157,19 @@ def valida_lotto(body, ora: float) -> Optional[Tuple[str, List[tuple], float]]:
 
 class LimiteMinuto:
     """At most ``massimo`` batches a minute per token. The key is a keyed hash of the user (the key is random per process): the
-    user is never kept in clear, the entries live in memory and last 60 s."""
+    user is never kept in clear, the entries live in memory and last 60 s.
+    ``quando_pieno``: what a new key meets when ``chiavi_max`` keys are active. ``"rifiuta"`` (default, ``/api/viaggi``) answers
+    «wait 60 s»; ``"sfratta"`` (``/api/dati/*``, public) drops the key unused for longest, so a flood of addresses cannot lock
+    everyone else out. The keys are kept ordered by last use: expired ones leave from the front, so a request costs the keys it
+    removes and not all the keys held."""
 
-    def __init__(self, massimo: int = LOTTI_MINUTO, now: Callable[[], float] = time.time, chiavi_max: int = CHIAVI_MAX) -> None:
-        self.massimo, self.now, self.chiavi_max = massimo, now, chiavi_max
+    def __init__(self, massimo: int = LOTTI_MINUTO, now: Callable[[], float] = time.time, chiavi_max: int = CHIAVI_MAX,
+                 quando_pieno: str = "rifiuta") -> None:
+        if quando_pieno not in ("rifiuta", "sfratta"):
+            raise ValueError("quando_pieno: rifiuta o sfratta")
+        self.massimo, self.now, self.chiavi_max, self.quando_pieno = massimo, now, chiavi_max, quando_pieno
         self._chiave = secrets.token_bytes(32)
-        self._voci: Dict[str, deque] = {}
+        self._voci: "OrderedDict[str, deque]" = OrderedDict()          # oldest last use first
         self._lock = threading.Lock()
 
     def consenti(self, sub: str) -> Optional[int]:
@@ -170,18 +177,25 @@ class LimiteMinuto:
         ora = self.now()
         k = hmac.new(self._chiave, sub.encode(), hashlib.sha256).hexdigest()
         with self._lock:
-            for kk in [kk for kk, d in self._voci.items() if not d or ora - d[-1] >= 60.0]:
-                del self._voci[kk]
+            while self._voci:
+                primo = next(iter(self._voci))
+                d = self._voci[primo]
+                if d and ora - d[-1] < 60.0:
+                    break
+                del self._voci[primo]
             d = self._voci.get(k)
             if d is None:
                 if len(self._voci) >= self.chiavi_max:
-                    return 60
+                    if self.quando_pieno == "rifiuta":
+                        return 60
+                    self._voci.popitem(last=False)
                 d = self._voci[k] = deque()
             while d and ora - d[0] >= 60.0:
                 d.popleft()
             if len(d) >= self.massimo:
                 return max(1, int(math.ceil(60.0 - (ora - d[0]))))
             d.append(ora)
+            self._voci.move_to_end(k)
             return None
 
 
