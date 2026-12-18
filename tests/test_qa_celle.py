@@ -467,3 +467,45 @@ def test_gzip_ndw_oltre_il_tetto_e_un_errore_della_fonte_senza_dati(tmp_path, se
     assert not m.flotta.events and ("ndw", m.codice) not in lettore._ultimo_ok
     with pytest.raises(ValueError):
         fonti._decomprimi(bomba)
+
+
+# -- i dizionari non crescono per sempre (giro 1, Reviewer 6) ------------------------------------------------------
+
+def test_fonti_prossima_pausa_e_cache_si_svuotano(tmp_path, server):
+    from test_fonti import FonteFinta, RISPOSTE_VUOTE
+    c = _celle(tmp_path, server)
+    c.mondo_per(45.0703, 7.6869)
+    c.lavora_una_volta()
+    ora = Orologio()
+    lettore = LettoreFonti(c, scarica=FonteFinta(RISPOSTE_VUOTE), orologio=ora)
+    lettore.giro()
+    assert lettore._prossima and lettore._cache                      # Torino letta: ci sono voci
+    ora.t += 10 ** 6                                                  # tutto scaduto, ma la cella e' ancora in memoria
+    lettore._pausa["x"] = ora.t - 1
+    lettore._pulisci({m.codice: m for m in c.pronte()})
+    assert not lettore._cache and "x" not in lettore._pausa
+    assert all(t > ora.t for t in lettore._prossima.values())
+    lettore.giro()
+    assert lettore._prossima                                          # la cella attiva viene riletta
+    c._memoria.clear()                                                # la cella esce dalla memoria
+    lettore.giro()
+    assert not lettore._prossima and not lettore._ultimo_ok
+
+
+def test_non_prima_si_svuota_alla_scadenza(tmp_path):
+    ora = Orologio()
+
+    def scarica(url, dati=None, headers=None, timeout=1, max_byte=1):
+        raise OSError("giu'")
+
+    c = Celle(str(tmp_path / "c"), scarica=scarica, orologio=ora, adesso=lambda: 20805 * 86400.0)
+    c.intervallo = 0.0
+    c.mondo_per(45.0, 9.0)
+    for _ in range(cells.ERRORI_PER_CELLA):
+        ora.t += 4000.0
+        assert c.lavora_una_volta()
+    codice = codice_cella(45.0, 9.0)
+    assert codice in c._non_prima
+    ora.t += 3601.0
+    c.lavora_una_volta()
+    assert codice not in c._non_prima

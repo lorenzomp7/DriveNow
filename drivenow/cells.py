@@ -637,6 +637,8 @@ class Celle:
         lavoro = self._tocca_file()
         with self._lock:
             ora = self.orologio()
+            for c in [c for c, t in self._non_prima.items() if t <= ora]:
+                del self._non_prima[c]                  # the ban is over: the dictionary does not grow for ever
             codice, da_costruire = None, False
             if self._da_caricare:
                 codice = self._da_caricare.popleft()

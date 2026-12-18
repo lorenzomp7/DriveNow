@@ -87,7 +87,7 @@ class LettoreFonti:
         self._prossima: Dict[Tuple[str, str], float] = {}
         self._pausa: Dict[str, float] = {}
         self._ultimo_ok: Dict[Tuple[str, str], float] = {}
-        self._cache: Dict[str, Tuple[float, object]] = {}
+        self._cache: Dict[str, Tuple[float, object, float]] = {}      # URL -> (clock, value, ritmo)
         self._richieste = 0
         self._fermo = threading.Event()
         self._thread: Optional[threading.Thread] = None
@@ -126,7 +126,18 @@ class LettoreFonti:
                 self._prossima[(fonte.nome, m.codice)] = ora + fonte.ritmo
                 self._ultimo_ok[(fonte.nome, m.codice)] = ora
         self._invecchia(mondi)
+        self._pulisci(mondi)
         return self._richieste
+
+    def _pulisci(self, mondi: Dict[str, MondoCella]) -> None:
+        """Nothing grows for ever: the entries of cells that left the memory and the expired ones are dropped."""
+        ora = self.orologio()
+        for chiave in [k for k, t in self._prossima.items() if k[1] not in mondi or t <= ora]:
+            del self._prossima[chiave]
+        for nome in [n for n, t in self._pausa.items() if t <= ora]:
+            del self._pausa[nome]
+        for url in [u for u, (t, _, ritmo) in self._cache.items() if ora - t >= ritmo]:
+            del self._cache[url]
 
     def _invecchia(self, mondi: Dict[str, MondoCella]) -> None:
         ora = self.orologio()
@@ -176,7 +187,7 @@ class LettoreFonti:
         self._richieste += 1
         dati = self.scarica(url, headers=headers, timeout=self.timeout, max_byte=RISPOSTA_MAX)
         valore = leggi(dati)
-        self._cache[url] = (ora, valore)
+        self._cache[url] = (ora, valore, ritmo)
         return valore
 
     def _senza_cache(self, url: str) -> bytes:
