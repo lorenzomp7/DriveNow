@@ -222,7 +222,8 @@ class CyclePredictor:
                  threshold: float = 0.8, window: float = 1800.0, p_certain: float = 0.95,
                  p_probable: float = 0.5, unsure: Tuple[float, float] = (0.3, 0.7),
                  method: str = "profile", cluster_dist: int = 20, cluster_min: int = 1,
-                 cluster_later: str = "profile", validate_cycles: bool = True) -> None:
+                 cluster_later: str = "profile", validate_cycles: bool = True,
+                 program_ds: Optional[Dict[int, int]] = None) -> None:
         if method not in ("profile", "cluster"):
             raise ValueError("method: profile or cluster")
         if cluster_later not in ("largest", "profile"):
@@ -230,15 +231,18 @@ class CyclePredictor:
         self.method, self.cluster_dist, self.cluster_min, self.cluster_later = \
             method, cluster_dist, cluster_min, cluster_later
         self.validate_cycles = validate_cycles
+        # signal datastream -> the datastream that says which programme it runs (N°10). With data for
+        # it, only the cycles that ran the same programme as the current one make the profile.
+        self.program_ds = program_ds or {}
         self._discarded: Dict[int, set] = defaultdict(set)   # signal -> starts of the cycles left out (N°11)
-        self._ccache: Dict[Tuple[int, int, str], List[Tuple[int, List[float], int]]] = {}
+        self._ccache: Dict[Tuple[int, int, str, Optional[int]], List[Tuple[int, List[float], int]]] = {}
         self.h = history
         self.cycle_ds = cycle_ds          # signal datastream -> its cycle-second datastream
         self.lookback = lookback_cycles
         self.threshold = threshold
         self.p_certain, self.p_probable, self.unsure = p_certain, p_probable, unsure
         self.window = window              # seconds of the past used when inferring
-        self._cache: Dict[Tuple[int, int, str], List[float]] = {}
+        self._cache: Dict[Tuple[int, int, str, Optional[int]], List[float]] = {}
 
     # -- where are we in the cycle ------------------------------------------------
 
@@ -293,7 +297,7 @@ class CyclePredictor:
         info = self.cycle(ds, t)
         if info is None:
             return self._flat(ds, t)
-        key = (ds, int(info.start), info.source)
+        key = (ds, int(info.start), info.source, self._program(ds, info.start))
         if key in self._cache:
             return info, self._cache[key]
         C = int(round(info.length))
@@ -325,9 +329,20 @@ class CyclePredictor:
         first = self.h.times[ds][0]
         return [info.start - k * C for k in range(1, self.lookback + 1) if info.start - k * C >= first]
 
+    def _program(self, ds: int, t: float) -> Optional[int]:
+        """The programme signal ``ds`` runs at ``t``, or None when the feed does not say."""
+        pds = self.program_ds.get(ds)
+        if pds is None or pds not in self.h or self.h.times[pds][0] > t:
+            return None
+        return self.h.code_at(pds, t)
+
     def _valid_starts(self, ds: int, info: CycleInfo, C: int) -> List[float]:
-        """The recent cycle starts whose colours follow the order of a real signal (N°11)."""
+        """The recent cycle starts of the programme now running, whose colours follow the order of a real signal
+        (N°11)."""
         starts = self._cycle_starts(ds, info)
+        now = self._program(ds, info.start)
+        if now is not None:
+            starts = [a for a in starts if self._program(ds, a + 0.5) == now]
         if not self.validate_cycles:
             return starts
         good = []
@@ -345,7 +360,7 @@ class CyclePredictor:
 
     def _clusters(self, ds: int, info: CycleInfo) -> List[Tuple[int, List[float], int]]:
         """Groups of similar past cycles: (size, green share per second, order; 0 = most recent)."""
-        key = (ds, int(info.start), info.source)
+        key = (ds, int(info.start), info.source, self._program(ds, info.start))
         if key in self._ccache:
             return self._ccache[key]
         C = int(round(info.length))

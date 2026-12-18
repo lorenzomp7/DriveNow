@@ -153,6 +153,39 @@ def test_all_cycles_invalid_gives_no_forecast_never_green():
     assert p.discarded_cycles(1) > 0
 
 
+# -- N°10: the cycles are kept apart by the signal programme, when the feed gives it ------------
+
+def with_programs(split=15, cycles=30):
+    """Signal 1 turns green at 10-35 s under programme 1 (cycles before ``split``) and at 20-45 s under programme 2."""
+    rows = [(1000, 1, 3), (1000 + split * 60, 2, 3)]
+    for k in range(cycles):
+        t0 = 1000 + k * 60
+        g0, g1 = (10, 35) if k < split else (20, 45)
+        rows += [(t0, 0, 2), (t0 + g0, 3, 1), (t0 + g1, 2, 1), (t0 + g1 + 3, 1, 1)]
+    return SignalHistory(rows)
+
+
+def test_program_ds_splits_the_cycles_by_programme():
+    h = with_programs()
+    t = 1000 + 25 * 60 + 5
+    mixed = CyclePredictor(h, {1: 2}, lookback_cycles=20).profile(1, t)[1]
+    split = CyclePredictor(h, {1: 2}, lookback_cycles=20, program_ds={1: 3}).profile(1, t)[1]
+    assert split[20:45] == [1.0] * 25 and split[:20] == [0.0] * 20      # programme 2 only
+    assert mixed != split and 0.0 < mixed[12] < 1.0                     # the old programme blurred the profile
+    # The cluster method takes the programme into account too.
+    c = CyclePredictor(h, {1: 2}, lookback_cycles=20, program_ds={1: 3}, method="cluster")
+    assert c.green_windows(1, t, 60)[0] == pytest.approx((15, 40))
+
+
+def test_program_ds_without_data_changes_nothing():
+    h = synthetic()
+    t = 1000 + 25 * 60 + 5
+    plain = CyclePredictor(h, {1: 2}, lookback_cycles=10)
+    keyed = CyclePredictor(h, {1: 2}, lookback_cycles=10, program_ds={1: 99})   # a programme stream nobody recorded
+    assert plain.profile(1, t)[1] == keyed.profile(1, t)[1]
+    assert plain.green_windows(1, t, 120) == keyed.green_windows(1, t, 120)
+
+
 @pytest.mark.parametrize("scenario", SCENARIOS)
 def test_built_files_are_consistent(scenario):
     data = os.path.join(DATA_ROOT, scenario)

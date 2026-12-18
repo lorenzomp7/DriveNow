@@ -7,6 +7,11 @@ light without Hamburg data, it notes what the learnt timing forecasts for the
 movement that car will take, 5 to 60 s ahead, and later compares it with what
 SUMO actually showed. Yellow counts as not green, as in the advice.
 
+With ``--orari-salva FILE`` the confirmed timings are saved at the end, by time band and kind of day
+(Piano N°10, ``drivenow/probe_memory.py``); with ``--orari-carica FILE`` the run starts from those saved for
+its own band and day (use ``--learner levels`` to let the suspected ones act before the cars confirm them).
+The report always shows the first 15 minutes on their own (``first_15min``).
+
 With ``--replan M`` the lights without data switch to another plan after M
 minutes (see ``HamburgWorld.replan``), and the report also shows the first 15
 minutes after the switch on their own.
@@ -30,6 +35,10 @@ ap.add_argument("--seed", type=int, default=1)
 ap.add_argument("--scale", type=float, default=1.0)
 ap.add_argument("--learner", choices=["old", "check", "levels"], default="check",
                 help="lights learnt from the cars: as before, + check of recent reports, + suspected level")
+ap.add_argument("--orari-salva", default=None, metavar="FILE",
+                help="at the end save the confirmed timings learnt from the cars to this JSON, by band and kind of day (N°10)")
+ap.add_argument("--orari-carica", default=None, metavar="FILE",
+                help="start from the timings saved here for the scenario's band and day, as suspected ones (N°10)")
 ap.add_argument("--out", default=None)
 a = ap.parse_args()
 
@@ -40,6 +49,15 @@ if a.learner == "levels":   # also suspected timings, used for small changes onl
     w.probe.levels, w.probe.confirm_cycles, w.probe.confirm_clean = True, 8.0, True
 if a.learner == "old":      # timings never dropped, as before the check of recent reports
     w.probe.check = False
+
+orari_loaded = 0
+if a.orari_carica:
+    from drivenow.probe_memory import carica_orari, fuso_e_festivi
+    tz, festivi = fuso_e_festivi()
+    priors = carica_orari(a.orari_carica, w.T0, tz, festivi, lambda u: u - w.T0)
+    for edge, tm in priors.items():
+        w.probe.seed_timing(edge, tm)
+    orari_loaded = len(priors)
 
 # (from edge, to edge) -> (light id, link index), from the network's connections
 link_of = {}
@@ -85,6 +103,11 @@ for i in range(int(a.minutes * 60 / w.dt)):
             preds.append((sec, tls, idx, h, green, level))
     if i % 3000 == 0:
         print(round(w.t), "s, vehicles", len(w.vehicles), "wall", round(time.time() - t0), flush=True)
+orari_saved = 0
+if a.orari_salva:
+    from drivenow.probe_memory import fuso_e_festivi, salva_orari
+    tz, festivi = fuso_e_festivi()
+    orari_saved = salva_orari(w.probe, a.orari_salva, lambda t: w.T0 + t, w.T0 + w.t, tz, festivi)
 w.close()
 
 
@@ -120,9 +143,13 @@ res = {"scenario": a.scenario, "minutes": a.minutes, "replan": a.replan, "seed":
        "evaluations": counts(asked),
        "approaches_with_forecast": len({(r[1], r[2]) for r in preds}),
        "timings_dropped": [round(t) for t, _ in getattr(w.probe, "drops", [])],
+       "orari_loaded": orari_loaded, "orari_saved": orari_saved,
        "all": score(preds)}
 for level in sorted({r[5] for r in preds}):
     res[level] = score([r for r in preds if r[5] == level])
+# The first 15 minutes on their own: what a remembered timing (--orari-carica) is for.
+res["first_15min"] = score([r for r in preds if r[0] < 15 * 60])
+res["first_15min_evaluations"] = counts([r for r in asked if r[0] < 15 * 60])
 if a.replan is not None:
     lo, hi = a.replan * 60, a.replan * 60 + 15 * 60
     res["after_replan_15min"] = score([r for r in preds if lo <= r[0] < hi])

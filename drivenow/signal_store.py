@@ -143,6 +143,27 @@ def _festivi_da_env(testo: str):
     return ogni_anno, una_volta
 
 
+def festivo(d: datetime.date, festivi) -> bool:
+    """Whether ``d`` is a holiday: the Italian national ones, Easter Monday and ``festivi`` (see ``_festivi_da_env``)."""
+    ogni_anno, una_volta = festivi
+    if (d.month, d.day) in FESTIVI_FISSI or (d.month, d.day) in ogni_anno or d in una_volta:
+        return True
+    p = pasqua(d.year)
+    return d in (p, p + datetime.timedelta(days=1))
+
+
+def classifica(t: float, tz, festivi) -> Tuple[str, str, int, float]:
+    """(band, kind of day, day number, seconds since local midnight) of the Unix time ``t`` in ``tz``."""
+    dt = datetime.datetime.fromtimestamp(t, tz)
+    sod = dt.hour * 3600 + dt.minute * 60 + dt.second + dt.microsecond / 1e6
+    h = dt.hour
+    fascia = "6-9" if 6 <= h < 9 else "9-16" if 9 <= h < 16 else "16-19" if 16 <= h < 19 \
+        else "19-22" if 19 <= h < 22 else "notte"
+    d = dt.date()
+    tipo = "festivo" if d.weekday() == 6 or festivo(d, festivi) else "sabato" if d.weekday() == 5 else "feriale"
+    return fascia, tipo, d.toordinal() - EPOCA_GIORNO, sod
+
+
 def _probabilita(righe: Dict[int, list], ciclo: int, giorno: int, eta_max_giorni: int,
                  campioni_min: int) -> Optional[List[float]]:
     """P(green) of every second of the cycle from the rows of one key, or None when nothing tells where the green ends."""
@@ -292,22 +313,11 @@ class SignalStore:
     # -- local time ----------------------------------------------------------------------------------
 
     def _festivo(self, d: datetime.date) -> bool:
-        ogni_anno, una_volta = self._festivi
-        if (d.month, d.day) in FESTIVI_FISSI or (d.month, d.day) in ogni_anno or d in una_volta:
-            return True
-        p = pasqua(d.year)
-        return d in (p, p + datetime.timedelta(days=1))
+        return festivo(d, self._festivi)
 
     def classifica(self, t: float) -> Tuple[str, str, int, float]:
         """(band, kind of day, day number, seconds since local midnight) of the Unix time ``t``."""
-        dt = datetime.datetime.fromtimestamp(t, self.tz)
-        sod = dt.hour * 3600 + dt.minute * 60 + dt.second + dt.microsecond / 1e6
-        h = dt.hour
-        fascia = "6-9" if 6 <= h < 9 else "9-16" if 9 <= h < 16 else "16-19" if 16 <= h < 19 \
-            else "19-22" if 19 <= h < 22 else "notte"
-        d = dt.date()
-        tipo = "festivo" if d.weekday() == 6 or self._festivo(d) else "sabato" if d.weekday() == 5 else "feriale"
-        return fascia, tipo, d.toordinal() - EPOCA_GIORNO, sod
+        return classifica(t, self.tz, self._festivi)
 
     # -- writing -------------------------------------------------------------------------------------
 

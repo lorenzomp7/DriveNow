@@ -905,6 +905,11 @@ whoever follows it sometimes slows down for a green that would have lasted. The
 measurement is also pessimistic: the cars start knowing nothing and in the first
 10–15 minutes no traffic light is learned yet, whereas in a real service the
 learned timing stays from one day to the next.
+To measure that, the experiments can keep the learned timings: `--orari-salva FILE` saves them at the end
+(JSON, by time band and kind of day), `--orari-carica FILE` starts the next run from those of its own band
+and day, as suspected timings that the first cars confirm or drop (`tools/probe_accuracy.py`,
+`tools/hamburg_experiment.py`; with `--learner levels` they act before being confirmed). It is for experiments
+only: the server does not save them. These runs need SUMO and have not been done yet.
 
 Compared with no advice (table further above), at Willy-Brandt-Straße DriveNow
 now removes 8% of stops and 36% of the energy in the brakes, for 6% more time.

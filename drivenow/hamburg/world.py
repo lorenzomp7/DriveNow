@@ -74,9 +74,12 @@ class HamburgWorld(ProbeReports, SumoWorld):
         lanes = json.load(open(os.path.join(data_dir, "lanes.json")))
         cycle_ds = {t["datastreams"]["primary_signal"]: t["datastreams"]["cycle_second"]
                     for t in lanes if "primary_signal" in t["datastreams"] and "cycle_second" in t["datastreams"]}
+        # N°10: the programme each signal runs, when the feed has it (the recordings of today do not).
+        program_ds = {t["datastreams"]["primary_signal"]: t["datastreams"]["signal_program"]
+                      for t in lanes if "primary_signal" in t["datastreams"] and "signal_program" in t["datastreams"]}
         self.predictor = CyclePredictor(self.history, cycle_ds, threshold=threshold, p_certain=p_certain,
                                         p_probable=p_probable, unsure=unsure, method=predictor,
-                                        cluster_later=cluster_later)
+                                        cluster_later=cluster_later, program_ds=program_ds)
         # N°36: certain and probable stretches instead of one threshold (off by default).
         self.classes = classes
         # Live quality of the forecast (not for the oracle, which is the truth).

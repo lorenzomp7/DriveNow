@@ -1,4 +1,8 @@
+import datetime
+import json
+import os
 import random
+from zoneinfo import ZoneInfo
 
 import pytest
 
@@ -161,3 +165,115 @@ def test_add_ordinato_report_in_disordine_come_quelli_in_ordine():
     for t in (100.0, 100.4, 99.7, 101.5):
         p.attraversamento("e", t)
     assert p.green["e"] == [100.0, 101.5]         # 100.4 e 99.7 sono a meno di 1 s da 100.0: scartati
+
+
+# -- voce 10: timings kept for the band and the kind of day --------------------------------------
+
+TZ = ZoneInfo("Europe/Berlin")
+NO_HOLIDAYS = (set(), set())
+
+
+def local(y, m, d, h, mi=0):
+    return datetime.datetime(y, m, d, h, mi, tzinfo=TZ).timestamp()
+
+
+WED = local(2026, 12, 16, 16, 30)       # Wednesday, band 16-19, a working day
+
+
+def learned(path, minutes=30):
+    """A learner that has seen the light at 16:30-17:00 on a Wednesday, and its timing saved to ``path``."""
+    from drivenow.probe_memory import salva_orari
+
+    p = ProbeLearner()
+    end = drive(p, anchor=WED, start=WED, minutes=minutes)
+    assert p.timing("A", end).level == "confirmed"
+    salva_orari(p, str(path), lambda t: t, end, TZ, NO_HOLIDAYS)
+    return p, end
+
+
+def test_saved_timing_starts_suspected_and_is_confirmed(tmp_path):
+    from drivenow.probe_memory import carica_orari
+
+    path = tmp_path / "orari.json"
+    _, end = learned(path)
+    now = end + 60
+    priors = carica_orari(str(path), now, TZ, NO_HOLIDAYS, lambda u: u)
+    assert set(priors) == {"A"} and priors["A"].level == "suspected"
+    assert priors["A"].cycle == pytest.approx(90) and priors["A"].green == pytest.approx(40, abs=4)
+    # With the suspected level on, it is used at once, for small changes, and it is right.
+    q = levels_learner()
+    q.seed_timing("A", priors["A"])
+    tm = q.timing("A", now)
+    assert tm is not None and tm.level == "suspected"
+    w = q.green_windows("A", now, 200)
+    true_next = 90 - ((now - WED) % 90)
+    assert [s for s, _ in w if s > 0][0] == pytest.approx(true_next, abs=3)
+    # The default learner (suspected levels off) does not use it before the cars confirm it.
+    d = ProbeLearner()
+    d.seed_timing("A", priors["A"])
+    assert d.green_windows("A", now, 120) is None
+    # Five minutes of cars that agree with it: confirmed, the default learner uses it too.
+    later = drive(q, anchor=WED, start=now, minutes=6, seed=5, ask=True)
+    assert q.timing("A", later).level == "confirmed" and q.drops == []
+    drive(d, anchor=WED, start=now, minutes=6, seed=5, ask=True)
+    assert d.green_windows("A", later, 120) is not None
+
+
+def test_saved_timing_dropped_when_contradicted(tmp_path):
+    from drivenow.probe_memory import carica_orari
+
+    path = tmp_path / "orari.json"
+    _, end = learned(path)
+    now = end + 60
+    q = ProbeLearner()
+    q.seed_timing("A", carica_orari(str(path), now, TZ, NO_HOLIDAYS, lambda u: u)["A"])
+    assert "A" in q.priors
+    # The light now runs a 60 s cycle, not the saved 90 s.
+    later = drive(q, cycle=60, green=30, anchor=WED + 17.0, start=now, minutes=8, seed=2, ask=True)
+    assert "A" not in q.priors
+    assert [e for _, e in q.drops].count("A") >= 1
+    tm = q.timing("A", later)
+    assert tm is not None and tm.cycle == pytest.approx(60)    # learnt again from the cars
+
+
+def test_saved_by_band_and_day(tmp_path):
+    from drivenow.probe_memory import carica_orari
+
+    path = tmp_path / "orari.json"
+    learned(path)
+    load = lambda when: carica_orari(str(path), when, TZ, NO_HOLIDAYS, lambda u: u)
+    assert set(load(local(2026, 12, 17, 17, 0))) == {"A"}      # Thursday, 17:00: same band, same kind of day
+    assert load(local(2026, 12, 19, 17, 0)) == {}              # Saturday
+    assert load(local(2026, 12, 20, 17, 0)) == {}              # Sunday
+    assert load(local(2026, 12, 17, 10, 0)) == {}              # band 9-16
+    assert load(local(2026, 12, 25, 17, 0)) == {}              # a holiday counts as a day off
+    assert carica_orari(str(tmp_path / "nothing.json"), WED, TZ, NO_HOLIDAYS, lambda u: u) == {}
+
+
+def test_json_roundtrip_atomic(tmp_path):
+    from drivenow.probe_memory import salva_orari
+
+    path = tmp_path / "orari.json"
+    path.write_text(json.dumps({"altro": [1, 2], "versione": 1,
+                                "orari": {"X": {"6-9": {"feriale": {"ciclo": 80, "fase": 3, "verde": 30,
+                                                                   "livello": "confirmed", "osservazioni": 9,
+                                                                   "giorno": 20000}}}}}))
+    p = ProbeLearner()
+    end = drive(p, anchor=WED, start=WED, minutes=30)
+    salva_orari(p, str(path), lambda t: t, end, TZ, NO_HOLIDAYS)
+    data = json.loads(path.read_text())
+    assert data["altro"] == [1, 2] and data["versione"] == 1
+    assert data["orari"]["X"]["6-9"]["feriale"]["ciclo"] == 80          # the other light is intact
+    e = data["orari"]["A"]["16-19"]["feriale"]
+    assert e["ciclo"] == 90 and 0 <= e["fase"] < 90 and 36 <= e["verde"] <= 44
+    assert e["livello"] == "confirmed" and e["osservazioni"] >= 5 and isinstance(e["giorno"], int)
+    assert os.listdir(tmp_path) == ["orari.json"]                       # no temporary file left behind
+
+
+def test_time_zone_and_holidays_are_read_as_the_archive_does():
+    from drivenow.probe_memory import fuso_e_festivi
+
+    tz, festivi = fuso_e_festivi({})
+    assert str(tz) == "Europe/Berlin" and festivi == (set(), set())
+    tz, festivi = fuso_e_festivi({"DRIVENOW_TZ": "Europe/Rome", "DRIVENOW_FESTIVI": "10-03,2026-12-24"})
+    assert str(tz) == "Europe/Rome" and (10, 3) in festivi[0] and datetime.date(2026, 12, 24) in festivi[1]

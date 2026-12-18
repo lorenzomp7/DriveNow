@@ -84,6 +84,10 @@ ap.add_argument("--feed-delay", type=float, default=0.0,
                 help="s: Hamburg's feed is this late (N°12): older than 5 s the windows are shifted and uncertain, older than 30 s absent")
 ap.add_argument("--feed-dropout", type=float, default=0.0,
                 help="gaps of 5-60 s in the feed, about this many an hour (N°12; same gaps for the same seed)")
+ap.add_argument("--orari-salva", default=None, metavar="FILE",
+                help="at the end save the confirmed timings learnt from the cars to this JSON, by band and kind of day (N°10)")
+ap.add_argument("--orari-carica", default=None, metavar="FILE",
+                help="start the lights learnt from the cars from the timings saved here, for this band and day (N°10)")
 ap.add_argument("--drain", type=float, default=0.0,
                 help="minutes at most to empty the network after --minutes, with no new cars (0: stop at once)")
 ap.add_argument("--glosa-range", type=float, default=100.0, help="sumo-glosa: m before the line where the device acts")
@@ -103,6 +107,15 @@ w = HamburgWorld(scenario=a.scenario, penetration=0.0 if a.mode == "none" else a
                  baseline="sumo-glosa" if a.mode == "sumo-glosa" else None, glosa=glosa,
                  feed_delay=a.feed_delay, feed_dropout=a.feed_dropout,
                  extra_args=["--tripinfo-output", os.path.abspath(a.tripinfo)] if a.tripinfo else None)
+orari_loaded = 0
+if a.orari_carica:
+    # The timings saved for the band and the kind of day of the scenario's start, as suspected ones.
+    from drivenow.probe_memory import carica_orari, fuso_e_festivi
+    tz, festivi = fuso_e_festivi()
+    priors = carica_orari(a.orari_carica, w.T0, tz, festivi, lambda u: u - w.T0)
+    for edge, tm in priors.items():
+        w.probe.seed_timing(edge, tm)
+    orari_loaded = len(priors)
 w.advisor.gap_aware = not a.no_gaps
 w.advisor.unknown_lights = a.unknown_lights
 w.advisor.unknown_entry = None if a.unknown_kmh is None else a.unknown_kmh / 3.6
@@ -210,6 +223,12 @@ res["forecast_margin"], res["likely_margin"] = a.forecast_margin, a.likely_margi
 # The cars of the run: the hash of the routes file (the same for every case with this scenario, demand and scale).
 import hashlib
 res["routes_sha256"] = hashlib.sha256(open(w._route_file, "rb").read()).hexdigest()
+orari_saved = 0
+if a.orari_salva:
+    from drivenow.probe_memory import fuso_e_festivi, salva_orari
+    tz, festivi = fuso_e_festivi()
+    orari_saved = salva_orari(w.probe, a.orari_salva, lambda t: w.T0 + t, w.T0 + w.t, tz, festivi)
+res["orari_loaded"], res["orari_saved"] = orari_loaded, orari_saved
 res["feed_delay"], res["feed_dropout"] = a.feed_delay, a.feed_dropout
 res["advice_notes"] = note_counts
 # N°11: recorded cycles left out of the forecast because of impossible colour sequences.

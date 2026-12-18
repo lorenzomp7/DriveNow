@@ -878,6 +878,11 @@ prudente e chi la segue a volte rallenta per un verde che sarebbe durato.
 La misura è anche pessimista: le auto partono senza sapere nulla e nei primi
 10–15 minuti nessun semaforo è ancora imparato, mentre in un servizio reale
 l'orario imparato resta da un giorno all'altro.
+Per misurarlo gli esperimenti possono ricordare gli orari imparati: `--orari-salva FILE` li salva alla fine
+(JSON, per fascia oraria e tipo di giorno), `--orari-carica FILE` fa partire la corsa seguente da quelli
+della sua fascia e del suo giorno, come orari sospetti che le prime auto confermano o scartano
+(`tools/probe_accuracy.py`, `tools/hamburg_experiment.py`; con `--learner levels` agiscono prima di essere
+confermati). Solo per esperimenti: il server non li salva. Queste corse richiedono SUMO e non sono ancora state fatte.
 
 Rispetto a nessun consiglio (tabella più sopra), a Willy-Brandt-Straße
 DriveNow ora toglie l'8% delle fermate e il 36% dell'energia nei freni, per

@@ -33,7 +33,7 @@ from __future__ import annotations
 import bisect
 import math
 from collections import defaultdict
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Dict, List, Optional, Tuple
 
 Window = Tuple[float, float]
@@ -80,6 +80,7 @@ class ProbeLearner:
         self.onsets: Dict[str, List[float]] = defaultdict(list)  # approach -> green starts seen
         self.green: Dict[str, List[float]] = defaultdict(list)   # approach -> times a car crossed
         self.red: Dict[str, List[float]] = defaultdict(list)     # approach -> times a car stood at the line
+        self.priors: Dict[str, Timing] = {}   # timings remembered from before (probe_memory), see seed_timing
         self._waiting: Dict[object, str] = {}
         self._fits: Dict[str, Tuple[float, Optional[Timing]]] = {}
 
@@ -99,6 +100,15 @@ class ProbeLearner:
         elif to_line < WAIT_DIST and v < WAIT_SPEED:
             self._waiting[vid] = edge
             self._add(self.red[edge], t, 1.0)
+
+    def seed_timing(self, edge: str, tm: Timing) -> None:
+        """Start ``edge`` from a timing remembered from an earlier run (probe_memory.carica_orari).
+
+        It counts as suspected, so with ``levels`` it is used for small changes at once and otherwise not at all,
+        until the reports of the last ``recent`` seconds confirm it (at least two green starts where it puts them,
+        nothing doubtful). If those reports contradict it, it is dropped (and noted in ``drops``)."""
+        self.priors[edge] = replace(tm, level="suspected")
+        self._fits.pop(edge, None)
 
     def forget(self, vid: object) -> None:
         self._waiting.pop(vid, None)
@@ -125,6 +135,15 @@ class ProbeLearner:
         cached = self._fits.get(edge)
         if cached is not None and t - cached[0] < 10.0:
             return cached[1]
+        prior = self.priors.get(edge)
+        prior_check = None
+        if prior is not None:
+            prior_check = self._recent_check(edge, prior, t)
+            if prior_check == "wrong" and self.check:
+                # What was remembered no longer fits what the cars do: forget it.
+                del self.priors[edge]
+                self.drops.append((t, edge))
+                prior = None
         fit = self._fit(edge, t)
         recent = "ok" if fit is None else self._recent_check(edge, fit, t)
         if recent == "wrong" and self.check:
@@ -142,6 +161,15 @@ class ProbeLearner:
             fit.level = "confirmed" if confirmed else "suspected"
             if not confirmed and not self.levels:
                 fit = None
+            if confirmed and prior is not None:
+                del self.priors[edge]       # learnt again from the cars: the memory is no longer needed
+                prior = None
+        if prior is not None and (fit is None or fit.level != "confirmed"):
+            # No confirmed timing of its own: the remembered one, confirmed by the last minutes' green starts.
+            starts = sum(1 for x in self.onsets.get(edge, []) if x >= t - self.recent)
+            tm = replace(prior, level="confirmed" if prior_check == "ok" and starts >= 2 else "suspected")
+            if tm.level == "confirmed" or self.levels:
+                fit = tm
         self._fits[edge] = (t, fit)
         return fit
 
