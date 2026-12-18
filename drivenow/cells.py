@@ -36,7 +36,7 @@ LAT_PASSO_U = 18_000        # micro-degrees of latitude of a row (0.018 degrees,
 MARGINE_M = 300.0           # m: the data of a cell reach this far beyond its edges, so that roads stay whole
 _MU = 1_000_000
 _RIGHE = 10_000             # rows from -90 to 90 (the last one is a little taller)
-_CODICE = re.compile(r"^(\d{1,4})_(\d{1,9})$")
+_CODICE = re.compile(r"(\d{1,4})_(\d{1,9})")
 
 
 def _riga(j: int) -> Tuple[int, int]:
@@ -56,7 +56,7 @@ def codice_cella(lat: float, lon: float) -> str:
 
 
 def _indici(codice: str) -> Tuple[int, int, int]:
-    m = _CODICE.match(codice) if isinstance(codice, str) else None
+    m = _CODICE.fullmatch(codice) if isinstance(codice, str) else None
     if m is None:
         raise ValueError("codice di cella non valido")
     j, i = int(m.group(1)), int(m.group(2))
@@ -78,11 +78,12 @@ def riquadro(codice: str) -> Tuple[float, float, float, float]:
 
 
 def riquadro_dati(codice: str, margine_m: float = MARGINE_M) -> Tuple[float, float, float, float]:
-    """The box of the cell widened by ``margine_m`` on every side."""
+    """The box of the cell widened by ``margine_m`` on every side, cut at the poles (latitude +-90) and at the antimeridian
+    (longitude +-180): it is not split in two, so near the antimeridian the margin is missing on the far side."""
     sud, ovest, nord, est = riquadro(codice)
     dlat = margine_m / 111320.0
     dlon = margine_m / (111320.0 * math.cos(math.radians((sud + nord) / 2)))
-    return sud - dlat, ovest - dlon, nord + dlat, est + dlon
+    return max(sud - dlat, -90.0), max(ovest - dlon, -180.0), min(nord + dlat, 90.0), min(est + dlon, 180.0)
 
 
 def celle_intorno(lat: float, lon: float, raggio_m: float = 200.0) -> List[str]:

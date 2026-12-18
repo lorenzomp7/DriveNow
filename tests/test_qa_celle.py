@@ -77,20 +77,21 @@ def test_ogni_codice_vicino_ha_celle_adiacenti_senza_buchi_in_longitudine():
         assert precedente_est == pytest.approx(180.0, abs=1e-9)
 
 
-@pytest.mark.parametrize("cattivo", ["", "a_b", "1_", "_1", "-1_0", "10000_0", "0_4", "0_99999999999", "1_2_3", None, 5,
-                                     pytest.param("0_0\n", marks=pytest.mark.xfail(strict=True, reason="BUG basso: la regex con $ accetta il newline finale"))])
+@pytest.mark.parametrize("cattivo", ["", "a_b", "1_", "_1", "-1_0", "10000_0", "0_4", "0_99999999999", "1_2_3", None, 5, "0_0\n"])
 def test_codice_non_valido_alza_valueerror(cattivo):
     with pytest.raises(ValueError):
         riquadro(cattivo)
 
 
-@pytest.mark.xfail(strict=True, reason="BUG basso: riquadro_dati non limita lat a +-90 (poli)")
 def test_riquadro_dati_resta_dentro_i_limiti_geografici():
     # Il riquadro di una cella al polo o all'antimeridiano finisce in una query Overpass: lat > 90 e' una richiesta
     # sbagliata. Segnalato come bug di gravita' bassa se fallisce (solo ai poli, nessun guidatore reale).
     for lat, lon in ((89.99, 0.0), (-89.99, 0.0)):
         s, o, n, e = riquadro_dati(codice_cella(lat, lon))
         assert -90 <= s and n <= 90, (lat, lon, s, n)
+    for lat, lon in ((0.0, 179.99), (0.0, -179.99), (89.99, 179.99), (-89.99, -179.99)):
+        s, o, n, e = riquadro_dati(codice_cella(lat, lon))
+        assert -180 <= o < e <= 180 and -90 <= s < n <= 90, (lat, lon, o, e)
 
 
 def test_celle_intorno_ai_poli_non_solleva():
