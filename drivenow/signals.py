@@ -158,7 +158,8 @@ class AdaptivePlan:
     ``max_green``: the change is forced at the last decision for which the green does not pass the
     maximum (when ``elapsed + delta > max_green``), to the best of the other phases. A change goes
     through ``yellow`` seconds of yellow and ``all_red`` of all red, then the new green begins
-    (``since`` is its exact start). With the defaults a green lasts from 10 s (never less) to 60 s.
+    (``since`` is its exact start). With the defaults a green lasts from 10 s (never less) to 60 s when the plan has a 2 s all-red
+    (the demo's); with no all-red the green starts 3 s after a decision, so it lasts from 12 s to 57 s.
 
     The future is not known, only what the rules commit the plan to: ``green_windows`` gives the
     *certain* windows only (``committed.committed_windows`` with a free choice of phase, as for any

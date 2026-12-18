@@ -220,7 +220,7 @@ può eseguire qui (LibSignal e SUMO assenti), quindi è **non verificata**.
   simulatore (`tests/test_simulation.py`): 600 s al 100 % di auto DriveNow, due semi e due
   controllori, 0 s di verde promesso falso.
 - **Effetto sul consiglio** (`docs/benchmarks/demo-controllori.*`): con il controllo adattivo
-  l'uso di DriveNow al 100 % non migliora le fermate rispetto allo 0 %, vedi il README del
+  l'uso di DriveNow al 100 % peggiora fermate e tempo di viaggio rispetto allo 0 %, vedi il README del
   benchmark per i numeri; la causa probabile è la scelta di cui sopra (solo finestre certe,
   rosso senza finestra = «fermati»).
 - **Più di due verdi** (`committed_windows(..., between=...)`, `CommittedSignalSource(order=...)`).

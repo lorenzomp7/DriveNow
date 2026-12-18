@@ -743,3 +743,26 @@ def test_fixed_order_is_wrong_for_an_agent_that_skips_a_phase_use_free():
     # free choice: no certain window at all, the promise cannot be wrong
     free = committed_windows("conflict_green", since=100.0, now=100.0, timing=T6, between=None)
     assert free.certain == []
+
+
+def test_yellow_after_is_the_first_yellow_after_the_green_read_from_the_program():
+    assert yellow_after(["GGrr", "yyrr", "rrGG", "rryy"], 0) == 1       # the classic program
+    assert yellow_after(THREE, 3) == 4                                   # a green at an odd index
+    assert yellow_after(THREE, 5) == 0                                   # the yellow wraps round
+    assert yellow_after(["GGrr", "rrrr", "yyrr", "rrGG", "rryy"], 0) == 2   # an all-red first: no phase + 1
+    assert yellow_after(THREE, 2) is None                                # not a green phase
+    assert yellow_after(["GGrr", "rrGG"], 0) is None                    # no yellow at all
+
+
+# --- Regression found by QA (bug fixed in 2d7c590) ---
+
+def test_qa_free_order_during_another_yellow_promises_no_certain_green(tmp_path):
+    """Free choice with three greens: while a's yellow is on, who follows is not known to this
+    source (the program order is only an assumption), so b, which is next IN THE PROGRAM, must
+    have no certain window. Regression found by QA: state() returns CONFLICT_YELLOW with between=0."""
+    short = AgentTiming(min_green=5, max_green=8, yellow=3)
+    net = _net(tmp_path, {"J": THREE}, {"J": THREE_LINKS})
+    src = CommittedSignalSource(SimpleNamespace(trafficlight=Program(2, 1.0, 50.0)), net, short,
+                                state_from="program", order="free")
+    w = src.windows("b", None, 50.0)
+    assert w.certain == [], w
