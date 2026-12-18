@@ -335,3 +335,10 @@ def test_dati_vecchi_tolti_dopo_tre_ritmi(tmp_path, chiudere):
     lettore.giro()
     assert fonti_eventi() == {"hamburg-baustellen"}                           # ritmo 3600: non e' ancora vecchio
     assert m.flotta.segments == {}
+def test_attribuzioni_nella_pagina_guida():
+    from pathlib import Path
+    pagina = " ".join((Path(__file__).resolve().parent.parent / "web" / "guida.html").read_text(encoding="utf-8").split())
+    for f in REGISTRO:
+        if f.automatica:
+            assert f.attribuzione in pagina and f.licenza in pagina, f.nome
+    assert "OpenStreetMap" in pagina and "ODbL" in pagina and "openstreetmap.org/copyright" in pagina

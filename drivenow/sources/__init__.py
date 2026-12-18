@@ -43,16 +43,16 @@ _BVM = "Freie und Hansestadt Hamburg, Behörde für Verkehr und Mobilitätswende
 # (key, commercial) is listed to say it is out: ``automatica=False``. Licences marked "licenza da verificare" could not be
 # read on the provider's page when this was written: the attribution is shown all the same.
 REGISTRO: Tuple[Fonte, ...] = (
-    Fonte("torino", "torino", (44.85, 7.35, 45.30, 8.00), "licenza da verificare (open data 5T)",
+    Fonte("torino", "torino", (44.85, 7.35, 45.30, 8.00), "licenza da verificare",
           "5T S.r.l., Torino — opendata.5t.torino.it", 300),
     Fonte("digitraffic", "digitraffic", (59.45, 19.00, 70.10, 31.60), "CC BY 4.0",
-          "Fintraffic / digitraffic.fi, CC BY 4.0", 300),
+          "Fintraffic / digitraffic.fi", 300),
     Fonte("autobahn", "autobahn", (47.27, 5.87, 55.06, 15.04), "licenza da verificare",
           "Die Autobahn GmbH des Bundes — verkehr.autobahn.de", 600),
     Fonte("hamburg-polizei", "hamburg_police", _HAMBURG, _DL_DE,
           "Freie und Hansestadt Hamburg, Polizei Hamburg", 300),
     Fonte("hamburg-baustellen", "hamburg_roadworks", _HAMBURG, _DL_DE, _BVM, 3600),
-    Fonte("hamburg-verkehrslage", "hamburg_traffic", _HAMBURG, _DL_DE + " (licenza da verificare)", _BVM, 300),
+    Fonte("hamburg-verkehrslage", "hamburg_traffic", _HAMBURG, _DL_DE + ", licenza da confermare", _BVM, 300),
     Fonte("ndw", "datex2", (50.75, 3.35, 53.56, 7.23), "licenza da verificare",
           "Nationaal Dataportaal Wegverkeer (NDW)", 300),
     Fonte("here", "here", (-90.0, -180.0, 90.0, 180.0), "commerciale, serve una chiave", "HERE", 300, automatica=False),
