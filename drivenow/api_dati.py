@@ -4,7 +4,7 @@ Anyone can read them, no key (decision of 18/12/2026): only a cache of 60 s, a c
 box. They answer with what the server has *derived* and nothing else: the green windows of the lights (``signal_store``) and
 the average speed per road (table ``traffico`` of ``trip_store``). Never a raw point, a trip id, a user or a pseudonym; dates are
 days only, coordinates are those of the infrastructure (light nodes, road shapes) with 5 decimals. Unknown stays unknown: a light
-without a profile has ``verde: null`` and a road with fewer than 5 passages is not in the answer. Format: docs/api-dati.md.
+without a profile has ``verde: null`` (a light learned from trips with no profile is left out) and a road with fewer than 5 passages is not in the answer. Format: docs/api-dati.md.
 """
 
 from __future__ import annotations
