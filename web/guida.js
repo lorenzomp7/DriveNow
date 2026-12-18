@@ -43,6 +43,9 @@
 
   // Cio' che il pannello mostra, dato l'ultimo consiglio valido e la sua eta' in ms.
   function pannello(r, etaMs) {
+    if (r && r.mappa === "in preparazione" && etaMs <= VALIDA_MS) {
+      return Object.assign({}, NESSUNO, { tipo: "preparazione", messaggio: "Mappa in preparazione" });
+    }
     if (!r || r.abbinamento !== "certo" || !(etaMs <= VALIDA_MS)) return Object.assign({}, NESSUNO);
     const km = (x) => String(Math.round(x));
     const s = r.semaforo;

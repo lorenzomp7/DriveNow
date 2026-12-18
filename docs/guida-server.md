@@ -20,6 +20,20 @@ Risposta: `consiglio` (`kind`, `target` in km/h), `fascia` (`low`, `high` in km/
 semaforo è sconosciuto: `kind` è `unknown`, mai `go`, e `target` e `fascia` (`low`, `high`) sono `null`: il limite di velocità non è un consiglio.
 La forma B aggiunge `abbinamento` (`"certo"` o `"incerto"`) e `stato`.
 
+**Forma B: rete base, poi cella (voce 76).** Il server abbina prima la posizione alla rete base (Willy-Brandt sulla VM). Solo se
+questa non trova strade (`nessuna_strada`) o non ha coordinate (`senza_mappa`) e le celle sono accese (`DRIVENOW_CELLE=1`, vedi
+[celle.md](celle.md)), cerca la cella di circa 2 × 2 km della posizione: se è in memoria abbina lì e dà il consiglio come
+sempre; altrimenti la mette in coda e risponde subito, senza aspettare, **«mappa in preparazione»**:
+
+```json
+{"consiglio": {"kind": "nessuno", "target": null}, "fascia": {"low": null, "high": null}, "semaforo": null,
+ "secondi": null, "affidabilita": "nessuna", "abbinamento": "incerto", "stato": null, "mappa": "in preparazione"}
+```
+
+Il campo `mappa` c'è solo in questa risposta; la pagina Guida mostra «Mappa in preparazione». Gli altri motivi di incertezza
+della rete base (precisione, strade ambigue, filtro) restano «nessun consiglio» come prima. Nelle celle ogni semaforo è
+«non conosciuto» finché nessuno scrive nell'archivio con le strade delle celle (mai un verde).
+
 **Abbinamento incerto = nessun consiglio.** Se la precisione è oltre 30 m, nessuna strada è nel raggio, i candidati
 plausibili portano a semafori diversi (strade parallele vicine, fermo senza direzione su una strada a doppio senso), il
 filtro è troppo incerto (σ > 20 m) o la rete non ha coordinate (la demo `demo_city`), la risposta è 200 con
@@ -40,7 +54,8 @@ una matrice non valida è ignorato (200) e il filtro riparte da capo: il telefon
 
 Memoria: la posizione (`lat`/`lon`, strada, punto, velocità) e lo stato del filtro servono solo a rispondere e non viene conservata; per ogni pseudonimo
 resta soltanto l'istante dell'ultima richiesta, al massimo `GUIDA_MAX` pseudonimi, dimenticati dopo 10 s (la pulizia
-avviene a ogni richiesta e a ogni `/api/status`; non c'è un thread di pulizia). La posizione non entra nella flotta.
+avviene a ogni richiesta e a ogni `/api/status`; non c'è un thread di pulizia). La posizione non entra nella flotta. Resta sul volume solo la mappa della zona (circa 2 × 2 km) con il giorno dell'ultimo uso,
+vedi [celle.md](celle.md).
 La coda verso l'archivio dei semafori tiene solo aggregati `{semaforo, accesso, secondo, conteggio}` (al più
 `GUIDA_MAX`), senza pseudonimo o posizione: `accesso` è la strada che arriva al semaforo (la risposta la dà come
 `semaforo.accesso` e il telefono la rimanda con il passaggio), `secondo` è il secondo sull'orologio del server. Sono scartati i
@@ -49,7 +64,7 @@ aggregati la coda perde i più vecchi (`deque` con `maxlen`). Con `DRIVENOW_DATA
 (`signal_store.consuma_coda`) e la porta al solo `ProbeLearner`, non all'archivio dei tempi ([archivio.md](archivio.md)); senza archivio la coda si
 svuota solo con il riavvio.
 
-`GET /api/status`: `{"guidatori", "celle" (0: le celle non ci sono ancora), "risposta_ms": {"p50", "p95", "n"}}`;
+`GET /api/status`: `{"guidatori", "celle" (le celle pronte in memoria, 0 senza celle), "risposta_ms": {"p50", "p95", "n"}}`;
 i tempi sono quelli degli ultimi 200 consigli (`CAMPIONI_MAX`, indipendente da `GUIDA_MAX`). `risposta_ms` misura l'abbinamento, il passo di Kalman e il calcolo del consiglio: esclude
 la lettura del corpo e l'attesa del lock.
 

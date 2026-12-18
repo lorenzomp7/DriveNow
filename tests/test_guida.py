@@ -709,3 +709,117 @@ def test_http_la_risposta_non_contiene_nan(monkeypatch):
         monkeypatch.setattr(guida, "rispondi", original)
     finally:
         srv.shutdown()
+
+
+# -- voce 76: le celle ----------------------------------------------------------------------------------------------
+
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from overpass_finto import ServerFinto  # noqa: E402
+
+from drivenow import cells  # noqa: E402
+from drivenow.cells import Celle  # noqa: E402
+
+BS_LAT, BS_LON = 45.5416, 10.2118          # Brescia: lontano dalla rete di Amburgo
+TEMPI_VERDI = lambda edge, nxt, t: ([(0.0, 99.0)], "g")
+
+
+def _gps_cella(**over):
+    b = {"p": "c1", "lat": BS_LAT, "lon": BS_LON, "v": 8.0, "dir": 0.0, "prec": 5.0}
+    b.update(over)
+    return b
+
+
+def _celle_brescia(tmp_path, **kw):
+    s = ServerFinto(centro=(BS_LAT, BS_LON))
+    c = Celle(str(tmp_path / "celle"), tempi_fn=kw.pop("tempi_fn", TEMPI_VERDI), url=s.url, **kw)
+    c.intervallo = 0.0
+    return s, c
+
+
+def test_mappa_in_preparazione_poi_consiglio_dalla_cella(tmp_path):
+    s, c = _celle_brescia(tmp_path)
+    try:
+        g = Guida(demo_city(), TEMPI_VERDI, 50, now=lambda: 1000.0, celle=c)
+        code, r = g.rispondi(_gps_cella())
+        assert code == 200 and r["mappa"] == "in preparazione"
+        assert r["consiglio"] == {"kind": "nessuno", "target": None} and r["stato"] is None
+        assert r["abbinamento"] == "incerto" and r["semaforo"] is None and r["affidabilita"] == "nessuna"
+        assert c.lavora_una_volta() is True
+        code, r = g.rispondi(_gps_cella(p="c2"))
+        assert code == 200 and r["abbinamento"] == "certo" and "mappa" not in r
+        assert r["semaforo"]["nodo"] == "103" and r["semaforo"]["accesso"] == "w2000:201:103"
+        assert 90 < r["semaforo"]["distanza"] < 110 and r["stato"]["edge"] == "w2000:201:103"
+        assert r["affidabilita"] == "certa" and r["consiglio"]["kind"] != "nessuno"
+        assert g.stato()["celle"] == 1
+    finally:
+        s.chiudi()
+
+
+def test_senza_celle_fuori_rete_nessun_consiglio_senza_il_campo_mappa():
+    g = Guida(demo_city(), None, 50, now=lambda: 1000.0)
+    code, r = g.rispondi(_gps_cella())
+    assert code == 200 and r == INCERTO
+
+
+def test_la_rete_base_ha_la_precedenza(tmp_path):
+    s, c = _celle_brescia(tmp_path)
+    try:
+        net, proj, e, pos, dir_ = _approccio_wb()
+        g = Guida(net, None, 50, now=lambda: 1000.0, celle=c)
+        code, r = g.rispondi(_gps_body(net, proj, e, pos))
+        assert code == 200 and r["abbinamento"] == "certo" and r["semaforo"]["nodo"] == e.to_node and "mappa" not in r
+        assert s.n_richieste == 0 and c.n_pronte() == 0
+        # un altro motivo di incertezza della rete base (precisione) non chiama le celle
+        code, r = g.rispondi(_gps_body(net, proj, e, pos, p="a2", prec=31.0))
+        assert r == INCERTO and "mappa" not in r and s.n_richieste == 0
+        # fuori dalla rete base: la cella
+        code, r = g.rispondi(_gps_cella(p="a3"))
+        assert r["mappa"] == "in preparazione"
+    finally:
+        s.chiudi()
+
+
+def test_passaggi_di_una_cella_in_coda_e_quelli_sbagliati_scartati(tmp_path):
+    s, c = _celle_brescia(tmp_path)
+    try:
+        g = Guida(demo_city(), TEMPI_VERDI, 50, now=lambda: 1000.0, celle=c)
+        g.rispondi(_gps_cella())
+        c.lavora_una_volta()
+        buono = {"nodo": "103", "accesso": "w2000:201:103", "t": 995.0}
+        sbagliati = [{"nodo": "103", "accesso": "w1000:101:102", "t": 995.0},     # la strada non arriva al semaforo
+                     {"nodo": "101", "accesso": "w1000:103:101", "t": 995.0},     # non e' un semaforo
+                     {"nodo": "999", "accesso": "w2000:201:103", "t": 995.0},     # nodo sconosciuto
+                     {"nodo": "103", "accesso": "w2000:201:103", "t": 100.0}]     # troppo vecchio
+        code, _ = g.rispondi(_gps_cella(p="c2", passaggi=[buono] + sbagliati))
+        assert code == 200
+        assert list(g.coda) == [{"semaforo": "103", "accesso": "w2000:201:103", "secondo": 995, "conteggio": 1}]
+        # la cella e' uscita dalla memoria: il suo passaggio si scarta
+        g.coda.clear()
+        c._memoria.clear()
+        g.rispondi(_gps_cella(p="c3", passaggi=[buono]))
+        assert list(g.coda) == []
+    finally:
+        s.chiudi()
+
+
+def test_status_conta_le_celle_pronte(tmp_path):
+    s, c = _celle_brescia(tmp_path)
+    try:
+        g = Guida(demo_city(), None, 50, celle=c)
+        sim, runner, srv, base = _server(g)
+        try:
+            assert json.load(urllib.request.urlopen(base + "/api/status"))["celle"] == 0
+            code, r = _post(base, _gps_cella())
+            assert code == 200 and r["mappa"] == "in preparazione"
+            c.lavora_una_volta()
+            st = json.load(urllib.request.urlopen(base + "/api/status"))
+            assert st["celle"] == 1 and isinstance(st["celle"], int)
+            code, r = _post(base, _gps_cella(p="c2"))
+            assert code == 200 and r["abbinamento"] == "certo"
+        finally:
+            srv.shutdown()
+    finally:
+        s.chiudi()

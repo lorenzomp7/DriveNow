@@ -57,7 +57,8 @@ class ServerFinto:
     al riquadro chiesto: ``("429", "120")`` (Retry-After; ``None`` = senza), ``("remark",)`` (errore di runtime),
     ``("dorme", secondi)`` (si interrompe con ``chiudi``), ``("blocca", Event)`` (aspetta l'evento), ``("ok",)``."""
 
-    def __init__(self, copione=None, autostrada=False):
+    def __init__(self, copione=None, autostrada=False, centro=None):
+        self.centro = centro               # (lat0, lon0): la croce intorno a questo punto, non al riquadro chiesto
         self.copione = list(copione or [])
         self.autostrada = autostrada
         self.richieste = []
@@ -124,6 +125,8 @@ class ServerFinto:
                 self.attive -= 1
 
     def _risposta(self, corpo):
+        if self.centro is not None:
+            return risposta_overpass(*self.centro, self.autostrada)
         query = urllib.parse.parse_qs(corpo).get("data", [""])[0]
         m = re.search(r"\(([-\d.]+),([-\d.]+),([-\d.]+),([-\d.]+)\);\n\(\._;", query)
         if m is None:

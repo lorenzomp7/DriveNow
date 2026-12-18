@@ -22,7 +22,7 @@ Endpoints:
                       header X-Admin-Token equal to it change them, the others get 401
 The page can also be served from another site (GitHub Pages): DRIVENOW_ALLOWED_ORIGINS lists the
 origins, comma separated, allowed to read the API and the stream and to send the settings (CORS).
-  GET  /api/status    {"guidatori": active drivers, "celle": 0, "risposta_ms": {"p50", "p95", "n"},
+  GET  /api/status    {"guidatori": active drivers, "celle": map cells ready in memory (voce 76), "risposta_ms": {"p50", "p95", "n"},
                        "viaggi": {"lotti_ricevuti", "lotti_in_coda", "punti_in_archivio", "spazio_mb"} or null}
   POST /api/guida     {"p": "pseudonym", "edge": "...", "pos": 12.5, "v": 8.3} or, from a phone,
                       {"p", "lat", "lon", "v", "dir", "prec", "stato"?}: advice for a real driver
@@ -503,7 +503,14 @@ def main(argv=None) -> None:
     if data_dir:
         from .signal_store import SignalStore
         archivio = SignalStore.apri(data_dir)
-    guida = Guida(runner.world.net, archivio.tempi if archivio is not None else None, guida_max_da_env())
+    # Cells of about 2 x 2 km built from OpenStreetMap around drivers outside the base network (voce 76): only with
+    # DRIVENOW_CELLE=1 (the VM). Off: nothing asks Overpass.
+    celle = None
+    if os.environ.get("DRIVENOW_CELLE", "").strip() == "1":
+        from .cells import Celle
+        celle = Celle.da_env(data_dir or None, archivio.tempi if archivio is not None else None)
+        celle.avvia_thread()
+    guida = Guida(runner.world.net, archivio.tempi if archivio is not None else None, guida_max_da_env(), celle=celle)
     if archivio is not None:
         from .probe import ProbeLearner
         from .signal_store import consuma_coda
@@ -526,6 +533,8 @@ def main(argv=None) -> None:
     except KeyboardInterrupt:
         pass
     finally:
+        if celle is not None:
+            celle.ferma()
         fermo_live.set()
         if elaboratore is not None:
             elaboratore.ferma()

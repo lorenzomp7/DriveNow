@@ -118,3 +118,15 @@ def test_decisione_di_invio_ogni_uno_o_due_secondi():
         d({posizioneNuova: false, ultimoInvio: 8000, etaPosizione: null}),   // nessuna posizione
         d({posizioneNuova: true, etaPosizione: null})]));""")
     assert r == ["invia", "attendi", "invia", "attendi", "attendi", "invia", "attendi", "attendi", "attendi"]
+
+
+def test_pannello_mappa_in_preparazione():
+    r = _node("""
+      const prep = {mappa: "in preparazione", abbinamento: "incerto", consiglio: {kind: "nessuno", target: null}, semaforo: null,
+                    stato: null};
+      console.log(JSON.stringify([G.pannello(prep, 100), G.pannello(prep, 2000), G.pannello(prep, 2001),
+                                  G.pannello({abbinamento: "incerto", semaforo: null}, 100)]));""")
+    assert r[0] == {"tipo": "preparazione", "messaggio": "Mappa in preparazione", "velocita": "—", "fascia": "—",
+                    "semaforo": "—", "distanza": "—", "secondi": "—"}
+    assert r[1] == r[0]
+    assert r[2]["messaggio"] == r[3]["messaggio"] == "Nessun consiglio"          # vecchia, o senza il campo: come prima

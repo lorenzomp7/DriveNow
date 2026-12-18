@@ -14,6 +14,10 @@ high in km/h), ``semaforo`` (node, distance in m), ``secondi`` and ``affidabilit
   step; the answer adds ``abbinamento`` ("certo" or "incerto") and the new filter ``stato``, which the phone sends back
   with its next request. When the matching is uncertain there is *no advice* (``kind`` "nessuno"): a wrong light is
   worse than none.
+- Outside the base network (the corridor of Hamburg on the VM, or any network with coordinates) the cells of voce 76 serve
+  the form B (``celle.py``): the base network is asked first, and only when it finds no road (``nessuna_strada``,
+  ``senza_mappa``) the cell of the point, which is never built while the request waits. A cell not ready answers
+  ``"mappa": "in preparazione"`` (no advice, uncertain matching); the field exists in that answer only.
 - The position (lat, lon, edge, pos, v) and the filter state are used for the answer and not kept at all: only the
   instant of the last request of each pseudonym is remembered, for 10 s, to apply the limits.
 """
@@ -28,6 +32,7 @@ from collections import deque
 from typing import Callable, Dict, Optional, Tuple
 
 from .advisor import Advisor
+from .cells import Celle, MondoCella
 from .matching import Abbinatore
 from .network import Network
 
@@ -71,8 +76,9 @@ def _numero(x) -> Optional[float]:
 
 class Guida:
     def __init__(self, net: Network, tempi_fn=None, guida_max: int = GUIDA_MAX_DEFAULT,
-                 now: Callable[[], float] = time.time) -> None:
+                 now: Callable[[], float] = time.time, celle: Optional[Celle] = None) -> None:
         self.net = net
+        self.celle = celle
         self.guida_max = guida_max
         self.now = now
         # An advisor of its own: with no windows source the nodes' fixed plans are not used either
@@ -165,24 +171,32 @@ class Guida:
         return lat, lon, v, dir_, prec, stato
 
     def _da_gps(self, lat, lon, v, dir_, prec, stato, t: float) -> Dict:
-        a = self.abbinatore.abbina(lat, lon, v, dir_, prec, stato, t)
+        a = self.abbinatore.abbina(lat, lon, v, dir_, prec, stato, t)           # the base network first
+        mondo: Optional[MondoCella] = None
+        if not a.certo and a.motivo in ("nessuna_strada", "senza_mappa") and self.celle is not None:
+            mondo = self.celle.mondo_per(lat, lon)
+            if mondo is None:
+                return {"consiglio": {"kind": "nessuno", "target": None}, "fascia": {"low": None, "high": None},
+                        "semaforo": None, "secondi": None, "affidabilita": "nessuna",
+                        "abbinamento": "incerto", "stato": None, "mappa": "in preparazione"}
+            a = mondo.abbinatore.abbina(lat, lon, v, dir_, prec, stato, t)
         if not a.certo:
             return {"consiglio": {"kind": "nessuno", "target": None}, "fascia": {"low": None, "high": None},
                     "semaforo": None, "secondi": None, "affidabilita": "nessuna",
                     "abbinamento": "incerto", "stato": None}
-        risposta = self._consiglio(a.edge, a.pos, a.v, t)
+        risposta = self._consiglio(a.edge, a.pos, a.v, t, mondo)
         risposta["abbinamento"] = "certo"
         risposta["stato"] = a.stato
         return risposta
 
     def stato(self) -> Dict:
-        """For /api/status: active drivers, cells in memory (none yet: voce 76), answer times in ms."""
+        """For /api/status: active drivers, cells ready in memory (voce 76), answer times in ms."""
         with self.lock:
             self._scadenze(self.now())
             d = sorted(self.durate)
             n = len(d)
             ms = (lambda q: round(d[min(int(q * n), n - 1)] * 1000, 3)) if n else (lambda q: None)
-            return {"guidatori": len(self.attivi), "celle": 0,
+            return {"guidatori": len(self.attivi), "celle": self.celle.n_pronte() if self.celle is not None else 0,
                     "risposta_ms": {"p50": ms(0.50), "p95": ms(0.95), "n": n}}
 
     def _in_coda(self, passaggi, t: float, ora_invio: Optional[float] = None) -> None:
@@ -199,6 +213,9 @@ class Guida:
             nodo, accesso, ts = x.get("nodo"), x.get("accesso"), _numero(x.get("t"))
             node = self.net.nodes.get(nodo) if isinstance(nodo, str) else None
             strada = self.net.edges.get(accesso) if isinstance(accesso, str) else None
+            if (node is None or strada is None) and self.celle is not None and isinstance(nodo, str) \
+                    and isinstance(accesso, str):
+                node, strada = self.celle.trova(nodo, accesso)         # a cell that left the memory: dropped
             if node is None or node.kind != "signal" or ts is None or strada is None or strada.to_node != nodo:
                 continue                     # not a light, or an approach that does not reach it: dropped
             ts += correzione
@@ -212,8 +229,9 @@ class Guida:
             else:
                 self.coda.append({"semaforo": nodo, "accesso": accesso, "secondo": secondo, "conteggio": 1})
 
-    def _consiglio(self, edge: str, pos: float, v: float, t: float) -> Dict:
-        adv, first = self.advisor.advise([edge], 0, pos, v, t, {})
+    def _consiglio(self, edge: str, pos: float, v: float, t: float, mondo: Optional[MondoCella] = None) -> Dict:
+        advisor, net = (self.advisor, self.net) if mondo is None else (mondo.advisor, mondo.rete)
+        adv, first = advisor.advise([edge], 0, pos, v, t, {})
         ok = affidabilita(adv.notes)
         kind, target = adv.kind, _kmh(adv.target)
         fascia = {"low": _kmh(adv.low), "high": _kmh(adv.high)}
@@ -224,7 +242,7 @@ class Guida:
         if first is not None and first.kind in ("signal", "unknown"):
             semaforo = {"nodo": first.node, "distanza": round(first.distance, 1)}
             # the road that reaches the light (the route is this edge alone): the phone sends it back with the passage
-            if first.node == self.net.edges[edge].to_node:
+            if first.node == net.edges[edge].to_node:
                 semaforo["accesso"] = edge
         return {"consiglio": {"kind": kind, "target": target},
                 "fascia": fascia,

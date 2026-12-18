@@ -142,6 +142,7 @@ def test_nota_privacy_e_script_dei_viaggi_sul_sito():
     assert "non ancora usata" not in nota                      # la pagina del guidatore la usa (voce 75)
     assert "coordinate GPS" in nota and "guida.html" in nota
     assert "non tiene lo stato del filtro" in nota
+    assert "mappa stradale" in nota and "senza il percorso" in nota          # voce 76: le mappe delle zone
     index = (ROOT / "web" / "index.html").read_text(encoding="utf-8")
     assert 'href="privacy.html"' in index
     js = (ROOT / "web" / "privacy.js").read_text(encoding="utf-8")
