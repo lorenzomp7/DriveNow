@@ -695,3 +695,18 @@ def test_yellow_after_is_the_first_yellow_after_the_green_read_from_the_program(
     assert yellow_after(["GGrr", "rrrr", "yyrr", "rrGG", "rryy"], 0) == 2   # an all-red first: no phase + 1
     assert yellow_after(THREE, 2) is None                                # not a green phase
     assert yellow_after(["GGrr", "rrGG"], 0) is None                    # no yellow at all
+
+
+# --- QA ---------------------------------------------------------------------------------
+
+@pytest.mark.xfail(strict=True, reason="QA bug: state() gives CONFLICT_YELLOW/between=0 with order='free' and 3+ greens")
+def test_qa_free_order_during_another_yellow_promises_no_certain_green(tmp_path):
+    """Free choice with three greens: while a's yellow is on, who follows is not known to this
+    source (the program order is only an assumption), so b, which is next IN THE PROGRAM, must
+    have no certain window. Regression found by QA: state() returns CONFLICT_YELLOW with between=0."""
+    short = AgentTiming(min_green=5, max_green=8, yellow=3)
+    net = _net(tmp_path, {"J": THREE}, {"J": THREE_LINKS})
+    src = CommittedSignalSource(SimpleNamespace(trafficlight=Program(2, 1.0, 50.0)), net, short,
+                                state_from="program", order="free")
+    w = src.windows("b", None, 50.0)
+    assert w.certain == [], w
