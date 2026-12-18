@@ -29,6 +29,9 @@ origins, comma separated, allowed to read the API and the stream and to send the
                       (guida.py, matching.py), answered at once; the position is not kept in the fleet
   POST /api/viaggi    a gzip batch of points of a piece of a trip, only with a Firebase ID token obtained after sign-in
                       (header Authorization: Bearer; checked and never kept): trip_store.py, docs/viaggi.md
+  GET  /api/dati/semafori?bbox=ovest,sud,est,nord  and  GET /api/dati/traffico?bbox=...: derived data only (green windows of
+                      the lights, average speed per road), public, no key, cache 60 s, at most 30 requests a minute per
+                      address, boxes up to 5 km a side (api_dati.py, docs/api-dati.md)
   POST /api/report    {"car": "pseudonym", "edge": "...", "pos": 12.5, "v": 8.3}: a phone's
                       position into the fleet database (fleet.py); GET /api/fleet counts it
 """
@@ -46,6 +49,7 @@ import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Optional
 
+from .api_dati import DatiRicavati, ip_cliente
 from .fleet import FleetDB
 from .guida import Guida, guida_max_da_env
 from .network import demo_city, load_sumo_net
@@ -195,10 +199,11 @@ class Runner:
 
 
 def make_handler(runner: Runner, admin_token: Optional[str] = None, allowed_origins=(), guida: Optional[Guida] = None,
-                 viaggi: Optional[Ricezione] = None):
+                 viaggi: Optional[Ricezione] = None, dati: Optional[DatiRicavati] = None):
     """``admin_token``: if set, only requests carrying it in X-Admin-Token change the settings.
     ``allowed_origins``: other sites (e.g. https://lorenzomp7.github.io) whose pages may use the API.
-    ``viaggi``: the reception of the phones' trips (voce 85); without it ``/api/viaggi`` answers 503."""
+    ``viaggi``: the reception of the phones' trips (voce 85); without it ``/api/viaggi`` answers 503.
+    ``dati``: the public derived data (voce 86); without it ``/api/dati/*`` answers 503."""
     origins = tuple(allowed_origins)
     # advice for real drivers (guida.py): its own advisor and lock, never the demo's
     guida = guida or Guida(runner.world.net, None, guida_max_da_env())
@@ -222,13 +227,18 @@ def make_handler(runner: Runner, admin_token: Optional[str] = None, allowed_orig
                 self.send_header("Access-Control-Allow-Origin", origin)
 
         def _send(self, code: int, body: bytes, ctype: str, extra=None) -> None:
+            extra = extra or {}
             self.send_response(code)
             self.send_header("Content-Type", ctype)
             self.send_header("Content-Length", str(len(body)))
-            self.send_header("Cache-Control", "no-store")
-            for k, v in (extra or {}).items():
+            if "Cache-Control" not in extra:
+                self.send_header("Cache-Control", "no-store")
+            for k, v in extra.items():
                 self.send_header(k, v)
-            self._cors()
+            if "Access-Control-Allow-Origin" in extra:        # the public data already carry theirs: never two
+                self.send_header("Vary", "Origin")
+            else:
+                self._cors()
             self.end_headers()
             self.wfile.write(body)
 
@@ -256,6 +266,8 @@ def make_handler(runner: Runner, admin_token: Optional[str] = None, allowed_orig
                 stato = dict(guida.stato())
                 stato["viaggi"] = viaggi.stato() if viaggi is not None else None      # numbers in memory, no database read
                 return self._send(200, json.dumps(stato).encode(), "application/json")
+            if path in ("/api/dati/traffico", "/api/dati/semafori"):
+                return self._dati(path)
             if path == "/api/fleet":
                 with runner.fleet_lock:
                     occ = runner.fleet.occupancy(time.time())
@@ -272,6 +284,16 @@ def make_handler(runner: Runner, admin_token: Optional[str] = None, allowed_orig
                                                                                     "application/octet-stream")
             with open(file, "rb") as f:
                 self._send(200, f.read(), ctype)
+
+        def _dati(self, path: str) -> None:
+            if dati is None:
+                return self._send(503, json.dumps({"errore": "dati non disponibili su questo server"}).encode(),
+                                  "application/json")
+            codice, corpo, intestazioni = dati.rispondi(
+                path.rsplit("/", 1)[1], self.path.partition("?")[2],
+                ip_cliente(self.client_address[0], self.headers.get("X-Forwarded-For")))
+            ctype = intestazioni.pop("Content-Type")
+            self._send(codice, corpo, ctype, intestazioni)
 
         def do_POST(self) -> None:
             if self.path == "/api/report":
@@ -532,9 +554,10 @@ def main(argv=None) -> None:
             _avvia_amburgo(archivio, net, args.hamburg, fermo_live)
     admin_token = os.environ.get("DRIVENOW_ADMIN_TOKEN", "").strip() or None
     allowed = tuple(o.strip().rstrip("/") for o in os.environ.get("DRIVENOW_ALLOWED_ORIGINS", "").split(",") if o.strip())
+    dati = DatiRicavati(runner.world.net, archivio, elaboratore.archivio if elaboratore is not None else None)
     server = ThreadingHTTPServer((args.host, args.port),
                                  make_handler(runner, admin_token=admin_token, allowed_origins=allowed, guida=guida,
-                                              viaggi=viaggi))
+                                              viaggi=viaggi, dati=dati))
     lock = "  settings: administrator only" if admin_token else ""
     print(f"DriveNow: http://{args.host}:{args.port}  ({runner.world.net.name}){lock}")
     try:

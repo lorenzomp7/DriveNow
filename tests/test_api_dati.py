@@ -288,12 +288,12 @@ def test_profili_senza_dati_sufficienti(tmp_path):
     poco = SignalStore.apri(tmp_path / "poco", environ={"DRIVENOW_TZ": "Europe/Berlin"})
     poco.registra_semaforo(SEM, 53.55, 10.01, "prova")
     ciclo_di_60(poco, poco.cicli_min - 1)
-    (p,) = poco.profili(9.99, 53.54, 10.02, 53.56, ADESSO)
-    assert p["classi"] is None
+    ((p,),) = [s["accessi"] for s in poco.profili(9.99, 53.54, 10.02, 53.56, ADESSO)]
+    assert p["classi"] is None and p["cicli"] == poco.cicli_min - 1
     verdi = SignalStore.apri(tmp_path / "verdi", environ={"DRIVENOW_TZ": "Europe/Berlin"})
     verdi.registra_semaforo(SEM, 53.55, 10.01, "prova")
     ciclo_di_60(verdi, verdi.cicli_min + 5, solo_verdi=True)
-    (p,) = verdi.profili(9.99, 53.54, 10.02, 53.56, ADESSO)
+    ((p,),) = [s["accessi"] for s in verdi.profili(9.99, 53.54, 10.02, 53.56, ADESSO)]
     assert p["classi"] is None
     poco.chiudi()
     verdi.chiudi()
