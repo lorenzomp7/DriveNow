@@ -211,8 +211,8 @@ class LettoreFonti:
             per_nome.setdefault(_norma(ed.name), []).append(ed)
         nuovi = FleetDB({})
         for r in righe:
-            if not (s <= r["lat"] <= n and o <= r["lon"] <= e) or r["speed"] <= 0:
-                continue                                # outside the cell, or no measurement (0 km/h is not a speed)
+            if not (s <= r["lat"] <= n and o <= r["lon"] <= e) or r["speed"] <= 0 or r["time"] is None:
+                continue                                # outside the cell, no measurement (0 km/h is not a speed) or no time
             x, y = proj.xy(r["lon"], r["lat"])
             vicine = [ed for ed in per_nome.get(_norma(r["road"]), ()) if ed.shape and _distanza(ed.shape, x, y) <= TORINO_DISTANZA_M]
             if not vicine:
@@ -221,7 +221,7 @@ class LettoreFonti:
             if any(_delta(a, b) > TORINO_VERSI_GRADI for a in rotte for b in rotte):
                 continue                                # two directions of the road: the measure does not say which
             for ed in vicine:
-                nuovi.segment(ed.id, r["speed"] / 3.6, ed.speed, r["time"] or self.adesso(), fonte.nome)
+                nuovi.segment(ed.id, r["speed"] / 3.6, ed.speed, r["time"], fonte.nome)
         self._metti_segmenti(fonte, m, nuovi)
 
     def _digitraffic(self, fonte: Fonte, m: MondoCella) -> None:

@@ -12,6 +12,7 @@ import pytest
 from drivenow import cells
 from drivenow.cells import Celle, attesa_da, codice_cella, riquadro, riquadro_dati, celle_intorno
 from drivenow.fonti import LettoreFonti
+from drivenow.matching import Proiezione
 from drivenow.sources import REGISTRO, fonti_per_riquadro
 from overpass_finto import ServerFinto, risposta_overpass
 
@@ -418,3 +419,30 @@ def test_un_file_di_cella_con_autostrade_cattive_non_arriva_all_url():
     m = cells.mondo_da_dati(dati)
     assert len(m.autostrade) == 8 and "A1/../x" not in m.autostrade
     assert all(cells._REF_AUTOSTRADA.fullmatch(a) for a in m.autostrade)
+
+
+# -- Torino senza ora della misura (giro 1, Reviewer 5) ------------------------------------------------------------
+
+def test_torino_misura_senza_ora_viene_scartata(tmp_path, server):
+    from test_fonti import FonteFinta
+    c = _celle(tmp_path, server)
+    c.mondo_per(45.0703, 7.6869)
+    c.lavora_una_volta()
+    m = c.mondo_per(45.0703, 7.6869)
+    assert m is not None
+    ed = next(e for e in m.rete.edges.values() if e.shape)
+    for altro in m.rete.edges.values():
+        altro.name = "Altro"
+    ed.name = "Hauptstrasse"                                 # un solo verso vicino: il verso e' certo
+    x, y = ed.shape[0]
+    lon, lat = Proiezione(m.rete.geo).lonlat(x, y)
+    riga = (f'<FDT_data lng="{lon}" lat="{lat}" Road_name="HAUPTSTRASSE (TO)" direction="positive" offset="1">'
+            f'<speedflow flow="100" speed="12"/></FDT_data>')
+
+    def giro(attributo):
+        xml = f'<traffic_data{attributo}><FDT_DATA>{riga}</FDT_DATA></traffic_data>'.encode()
+        LettoreFonti(c, scarica=FonteFinta({"5t.torino.it": xml}), orologio=Orologio()).giro()
+        return dict(m.flotta.segments)
+
+    assert giro("") == {}                                    # senza end_time: un dato senza ora non e' un dato
+    assert giro(' end_time="2026-11-23T10:55:00Z"') != {}    # con l'ora: lo stesso dato arriva
