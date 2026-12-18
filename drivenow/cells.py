@@ -20,6 +20,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+import zlib
 from collections import OrderedDict, deque
 from dataclasses import dataclass
 from email.utils import parsedate_to_datetime
@@ -334,8 +335,8 @@ def leggi_file(percorso: str) -> dict:
                 or nome != f"{dati.get('cella')}.json.gz"):
             raise ValueError("file di cella non valido")
         rete_da_dati(dati)                        # the shape too must be usable
-    except (OSError, EOFError, ValueError, KeyError, TypeError, AttributeError, UnicodeDecodeError):
-        try:
+    except (OSError, EOFError, zlib.error, ValueError, KeyError, IndexError, TypeError, AttributeError, RecursionError):
+        try:                                      # UnicodeDecodeError and gzip.BadGzipFile are subclasses of these
             os.remove(percorso)
         except OSError:
             pass

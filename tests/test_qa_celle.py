@@ -195,7 +195,7 @@ def _riavvia(tmp_path, server):
 
 @pytest.mark.parametrize("come", ["troncato", "non_gzip", "json_rotto", "versione", "cella_sbagliata", "nodi_malformati",
                                   "vuoto", "strade_malformate",
-                                  pytest.param("deflate_corrotto", marks=pytest.mark.xfail(strict=True, reason="BUG medio: zlib.error non gestito, cella mai ricostruita"))])
+                                  "deflate_corrotto"])
 def test_file_corrotto_di_ogni_tipo_viene_ricostruito_senza_uccidere_il_thread(tmp_path, server, come):
     c = _celle(tmp_path, server)
     c.mondo_per(45.0, 9.0)
