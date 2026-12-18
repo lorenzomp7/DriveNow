@@ -39,6 +39,47 @@ GREEN = {3, 6}
 KNOWN = {1, 2, 3, 4, 6}   # states a forecast can be checked against (0 dark, 5 flashing amber, 9 unknown: no)
 Window = Tuple[float, float]
 
+# Colour order of a real signal (N°11, as PrioBike's validator): which state may follow which.
+# 1 red, 2 amber, 3 green, 4 red-amber, 6 green flashing. Red may turn green directly (the
+# recordings do it), amber only to red, red-amber only to green.
+_NEXT = {1: {3, 4, 6}, 2: {1}, 3: {1, 2, 6}, 4: {3, 6}, 6: {1, 2, 3}}
+MAX_TRANSITION_S = 10.0   # red-amber, or amber after green, longer than this: not a real cycle
+
+
+def valid_cycle(changes: Sequence[Tuple[float, int]], end: Optional[float] = None) -> bool:
+    """True when the colours of one cycle follow the order of a real signal.
+
+    ``changes``: ``(time, code)`` with the state at the start of the cycle first, then each
+    change. Dark (0), flashing amber (5) and unknown (9) are missing data: the cycle is
+    discarded. Red-amber and amber after green last at most 10 s. The first and the last
+    state are cut by the edge of the window, so their length counts as a lower bound; the
+    last one only when ``end`` (the end of the window) is given.
+    """
+    if not changes:
+        return False
+    states: List[Tuple[float, int]] = []
+    for t, code in changes:
+        if code not in _NEXT:
+            return False
+        if not states or states[-1][1] != code:
+            states.append((t, code))
+    for (t0, c0), (t1, c1) in zip(states, states[1:]):
+        if c1 not in _NEXT[c0]:
+            return False
+        if c0 == 4 or (c0 == 2 and _from_green(states, t0)):
+            if t1 - t0 > MAX_TRANSITION_S:
+                return False
+    if end is not None:
+        t0, c0 = states[-1]
+        if (c0 == 4 or (c0 == 2 and _from_green(states, t0))) and end - t0 > MAX_TRANSITION_S:
+            return False
+    return True
+
+
+def _from_green(states: Sequence[Tuple[float, int]], t: float) -> bool:
+    prev = [c for tt, c in states if tt < t]
+    return bool(prev) and prev[-1] in GREEN
+
 
 class SignalHistory:
     """State changes per datastream, as recorded."""
@@ -133,13 +174,15 @@ class CyclePredictor:
                  threshold: float = 0.8, window: float = 1800.0, p_certain: float = 0.95,
                  p_probable: float = 0.5, unsure: Tuple[float, float] = (0.3, 0.7),
                  method: str = "profile", cluster_dist: int = 20, cluster_min: int = 1,
-                 cluster_later: str = "profile") -> None:
+                 cluster_later: str = "profile", validate_cycles: bool = True) -> None:
         if method not in ("profile", "cluster"):
             raise ValueError("method: profile or cluster")
         if cluster_later not in ("largest", "profile"):
             raise ValueError("cluster_later: largest or profile")
         self.method, self.cluster_dist, self.cluster_min, self.cluster_later = \
             method, cluster_dist, cluster_min, cluster_later
+        self.validate_cycles = validate_cycles
+        self._discarded: Dict[int, set] = defaultdict(set)   # signal -> starts of the cycles left out (N°11)
         self._ccache: Dict[Tuple[int, int, str], List[Tuple[int, List[float], int]]] = {}
         self.h = history
         self.cycle_ds = cycle_ds          # signal datastream -> its cycle-second datastream
@@ -206,9 +249,12 @@ class CyclePredictor:
         if key in self._cache:
             return info, self._cache[key]
         C = int(round(info.length))
-        starts = self._cycle_starts(ds, info)
-        if not starts:
+        raw = self._cycle_starts(ds, info)
+        if not raw:
             return self._flat(ds, t)
+        starts = self._valid_starts(ds, info, C)
+        if not starts:
+            return None   # every recent cycle had impossible colours: no forecast, never "green"
         hits = [0] * C
         for a in starts:
             for s in range(C):
@@ -231,6 +277,24 @@ class CyclePredictor:
         first = self.h.times[ds][0]
         return [info.start - k * C for k in range(1, self.lookback + 1) if info.start - k * C >= first]
 
+    def _valid_starts(self, ds: int, info: CycleInfo, C: int) -> List[float]:
+        """The recent cycle starts whose colours follow the order of a real signal (N°11)."""
+        starts = self._cycle_starts(ds, info)
+        if not self.validate_cycles:
+            return starts
+        good = []
+        for a in starts:
+            changes = [(a, self.h.code_at(ds, a))] + [(float(tc), c) for tc, c in self.h.changes(ds, a + 1e-6, a + C - 1e-6)]
+            if valid_cycle(changes, end=a + C):
+                good.append(a)
+            else:
+                self._discarded[ds].add(a)
+        return good
+
+    def discarded_cycles(self, ds: int) -> int:
+        """How many cycles of signal ``ds`` were left out because of impossible colours so far."""
+        return len(self._discarded.get(ds, ()))
+
     def _clusters(self, ds: int, info: CycleInfo) -> List[Tuple[int, List[float], int]]:
         """Groups of similar past cycles: (size, green share per second, order; 0 = most recent)."""
         key = (ds, int(info.start), info.source)
@@ -238,7 +302,7 @@ class CyclePredictor:
             return self._ccache[key]
         C = int(round(info.length))
         vectors = [[self.h.code_at(ds, a + s + 0.5) in GREEN for s in range(C)]
-                   for a in sorted(self._cycle_starts(ds, info), reverse=True)]
+                   for a in sorted(self._valid_starts(ds, info, C), reverse=True)]
         groups: List[Tuple[List[bool], List[List[bool]]]] = []   # (lead = most recent member, members)
         for v in vectors:
             for lead, members in groups:

@@ -203,6 +203,9 @@ res["warmup_min"] = a.warmup
 res["unknown_lights"], res["unknown_kmh"], res["activation"] = a.unknown_lights, a.unknown_kmh, a.activation
 res["forecast_margin"], res["likely_margin"] = a.forecast_margin, a.likely_margin
 res["advice_notes"] = note_counts
+# N°11: recorded cycles left out of the forecast because of impossible colour sequences.
+disc = {str(ds): w.predictor.discarded_cycles(ds) for ds in w.predictor._discarded if w.predictor.discarded_cycles(ds)}
+res["discarded_cycles"] = {"total": sum(disc.values()), "per_signal": disc}
 res["measured"] = {"drivenow": w.measured[True].summary() if a.mode != "none" else None,
                    "others": w.measured[False].summary()}
 res["road_events"] = a.road_events

@@ -68,8 +68,9 @@ def table(counts) -> Dict[str, dict]:
     return out
 
 
-def make_predictor(history, cycle_ds, predictor, later, threshold):
-    return CyclePredictor(history, cycle_ds, threshold=threshold, method=predictor, cluster_later=later)
+def make_predictor(history, cycle_ds, predictor, later, threshold, validate=True):
+    return CyclePredictor(history, cycle_ds, threshold=threshold, method=predictor, cluster_later=later,
+                          validate_cycles=validate)
 
 
 def forecast(p: CyclePredictor, classes: bool, ds: int, t: float, horizon: float):
@@ -93,6 +94,8 @@ def main(argv=None) -> dict:
     ap.add_argument("--cluster-later", nargs="+", choices=["largest", "profile"], default=["largest", "profile"])
     ap.add_argument("--classes", nargs="+", choices=["off", "on"], default=["off", "on"])
     ap.add_argument("--threshold", type=float, default=0.8)
+    ap.add_argument("--no-validate", action="store_true",
+                    help="keep the cycles with impossible colour sequences (N°11: they are left out by default)")
     ap.add_argument("--check-past", type=int, default=0, help="origins at which the forecast is redone on the truncated history")
     ap.add_argument("--out", default=None)
     a = ap.parse_args(argv)
@@ -114,9 +117,9 @@ def main(argv=None) -> dict:
             variants.append((pred, later, classes == "on"))
 
     res = {"scenario": a.scenario, "start": T0, "minutes": a.minutes, "stride": a.stride, "threshold": a.threshold,
-           "signals": signals, "horizons": list(HORIZONS), "variants": []}
+           "validate_cycles": not a.no_validate, "signals": signals, "horizons": list(HORIZONS), "variants": []}
     for pred, later, classes in variants:
-        p = make_predictor(history, cycle_ds, pred, later, a.threshold)
+        p = make_predictor(history, cycle_ds, pred, later, a.threshold, not a.no_validate)
         qm = QualityMonitor(history, lambda ds, s, hz, p=p, c=classes: forecast(p, c, ds, s, hz)[0])
         all_c, sure_c = new_counts(), new_counts()
         bands = {b: new_counts() for b in ("certain", "uncertain", "hidden", "unknown")}
@@ -147,7 +150,9 @@ def main(argv=None) -> dict:
         v = {"predictor": pred, "cluster_later": later if pred == "cluster" else None, "classes": classes,
              "all": table(all_c), "by_quality": {b: table(c) for b, c in bands.items()},
              "coverage": round(100 * shown / moments, 1) if moments else None, "moments": moments,
-             "stale_moments": stale}
+             "stale_moments": stale,
+             "discarded_cycles": {str(ds): p.discarded_cycles(ds) for ds in signals if p.discarded_cycles(ds)},
+             "discarded_cycles_total": sum(p.discarded_cycles(ds) for ds in signals)}
         if classes:
             v["certain_only"] = table(sure_c)
         if a.check_past:
@@ -157,7 +162,7 @@ def main(argv=None) -> dict:
                 ds = rng.choice(signals)
                 past = SignalHistory([(tt, c, d) for d in history.times
                                       for tt, c in zip(history.times[d], history.codes[d]) if tt <= t])
-                q = make_predictor(past, cycle_ds, pred, later, a.threshold)
+                q = make_predictor(past, cycle_ds, pred, later, a.threshold, not a.no_validate)
                 assert forecast(p, classes, ds, t, 91) == forecast(q, classes, ds, t, 91), (pred, later, classes, ds, t)
                 checked += 1
             v["checked_past_only"] = checked
@@ -165,7 +170,7 @@ def main(argv=None) -> dict:
         name = f"{pred}{'/' + later if pred == 'cluster' else ''}{' +classi' if classes else ''}"
         row = " · ".join(f"{h}s {v['all'][str(h)]['correct']}/{v['all'][str(h)]['promised_green_was_red']}/"
                          f"{v['all'][str(h)]['green_not_forecast']}" for h in HORIZONS)
-        print(f"{name:28s} {row}  copertura {v['coverage']}%", flush=True)
+        print(f"{name:28s} {row}  copertura {v['coverage']}%  cicli scartati {v['discarded_cycles_total']}", flush=True)
     if a.out:
         os.makedirs(os.path.dirname(os.path.abspath(a.out)), exist_ok=True)
         json.dump(res, open(a.out, "w"), indent=1)

@@ -3,7 +3,7 @@ import os
 
 import pytest
 
-from drivenow.hamburg.signals import GREEN, CyclePredictor, SignalHistory
+from drivenow.hamburg.signals import GREEN, CyclePredictor, SignalHistory, valid_cycle
 
 DATA_ROOT = os.path.join(os.path.dirname(__file__), "..", "data", "hamburg")
 SCENARIOS = [s for s in ("willy-brandt", "gaertnerstrasse") if os.path.exists(os.path.join(DATA_ROOT, s, "routes.rou.xml"))]
@@ -71,6 +71,86 @@ def test_predictor_without_cycle_uses_green_share():
     p = CyclePredictor(SignalHistory(rows), {}, threshold=0.8)
     w = p.green_windows(1, 2400, 60)
     assert w == [(0.0, 61.0)]
+
+
+# -- N°11: cycles with impossible colour sequences are left out ---------------------------
+
+@pytest.mark.parametrize("changes, ok", [
+    ([(0, 1), (10, 4), (12, 3), (40, 2), (43, 1)], True),             # red, red-amber, green, amber, red
+    ([(0, 1), (10, 4), (12, 6), (40, 2), (43, 1)], True),             # 6 counts as green
+    ([(0, 1), (10, 3), (40, 2), (43, 1)], True),                      # red straight to green (as in the recordings)
+    ([(0, 1), (10, 4), (20, 3), (40, 2), (43, 1)], True),             # red-amber of exactly 10 s
+    ([(0, 3), (30, 2), (33, 1), (60, 4)], True),                      # a cycle can start anywhere
+    ([(0, 3)], True),
+    ([(0, 1), (10, 2)], False),                                       # red -> amber
+    ([(0, 2), (3, 3)], False),                                        # amber -> green
+    ([(0, 2), (3, 4)], False),                                        # amber -> red-amber
+    ([(0, 3), (30, 4)], False),                                       # green -> red-amber
+    ([(0, 4), (2, 1)], False),                                        # red-amber -> red
+    ([(0, 4), (2, 2)], False),                                        # red-amber -> amber
+    ([(0, 1), (10, 4), (21, 3), (40, 2), (43, 1)], False),            # red-amber 11 s
+    ([(0, 1), (10, 3), (40, 2), (51, 1)], False),                     # amber after green 11 s
+    ([(0, 1), (10, 0), (20, 3)], False),                              # dark
+    ([(0, 1), (10, 9), (20, 3)], False),                              # unknown
+    ([(0, 1), (10, 5), (20, 3)], False),                              # flashing amber
+    ([(0, 9), (10, 3)], False),                                       # unknown at the start
+    ([], False),
+])
+def test_valid_cycle(changes, ok):
+    assert valid_cycle(changes) is ok
+
+
+def test_valid_cycle_edges_count_as_lower_bounds():
+    # The last state's length is only known up to the end of the window.
+    assert valid_cycle([(0, 3), (30, 2)], end=50) is False       # amber already 20 s
+    assert valid_cycle([(0, 3), (30, 2)], end=38) is True
+    assert valid_cycle([(0, 3), (30, 2)]) is True                # no end given: nothing to say
+
+
+def test_profile_skips_invalid_cycles_and_counts_them():
+    rows = []
+    for k in range(30):
+        t0 = 1000 + k * 60
+        rows += [(t0, 0, 2), (t0 + 10, 3, 1), (t0 + 35, 2, 1), (t0 + 38, 1, 1)]
+    # Cycle 20 goes green -> red-amber -> red: impossible. The state is green most of it.
+    bad = 20
+    rows = [r for r in rows if not (r[2] == 1 and 1000 + bad * 60 <= r[0] < 1000 + (bad + 1) * 60)]
+    rows += [(1000 + bad * 60 + 5, 3, 1), (1000 + bad * 60 + 50, 4, 1), (1000 + bad * 60 + 52, 1, 1)]
+    h = SignalHistory(rows)
+    t = 1000 + 25 * 60 + 5
+    checked = CyclePredictor(h, {1: 2}, lookback_cycles=10)
+    plain = CyclePredictor(h, {1: 2}, lookback_cycles=10, validate_cycles=False)
+    only_good = SignalHistory([r for r in rows if not (r[2] == 1 and 1000 + bad * 60 <= r[0] < 1000 + (bad + 1) * 60)]
+                              + [(1000 + bad * 60 + 10, 3, 1), (1000 + bad * 60 + 35, 2, 1), (1000 + bad * 60 + 38, 1, 1)])
+    good = CyclePredictor(only_good, {1: 2}, lookback_cycles=10)
+    prof_checked = checked.profile(1, t)[1]
+    assert checked.discarded_cycles(1) == 1
+    assert plain.profile(1, t)[1] != prof_checked
+    assert plain.discarded_cycles(1) == 0
+    # The same profile as the one built from valid cycles alone.
+    assert prof_checked == good.profile(1, t)[1]
+    assert prof_checked[10:35] == [1.0] * 25
+
+
+def test_cluster_method_also_skips_invalid_cycles():
+    rows = []
+    for k in range(30):
+        t0 = 1000 + k * 60
+        rows += [(t0, 0, 2), (t0 + 10, 3, 1), (t0 + 35, 2, 1), (t0 + 38, 1, 1)]
+    h = SignalHistory(rows + [(1000 + 20 * 60 + 40, 4, 1), (1000 + 20 * 60 + 41, 1, 1)])
+    p = CyclePredictor(h, {1: 2}, lookback_cycles=10, method="cluster")
+    p.green_windows(1, 1000 + 25 * 60 + 5, 60)
+    assert p.discarded_cycles(1) >= 1
+
+
+def test_all_cycles_invalid_gives_no_forecast_never_green():
+    rows = []
+    for k in range(30):
+        t0 = 1000 + k * 60
+        rows += [(t0, 0, 2), (t0 + 10, 3, 1), (t0 + 20, 4, 1)]   # green -> red-amber every cycle
+    p = CyclePredictor(SignalHistory(rows), {1: 2}, lookback_cycles=10)
+    assert p.green_windows(1, 1000 + 25 * 60 + 5, 60) is None
+    assert p.discarded_cycles(1) > 0
 
 
 @pytest.mark.parametrize("scenario", SCENARIOS)
