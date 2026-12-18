@@ -21,6 +21,21 @@ from ..road_events import RoadEvent
 
 URL = "https://overpass-api.de/api/interpreter"
 
+# Road types for cars: the same list as ``KEEP_TYPES`` of tools/hamburg_build.py (a test compares them).
+STRADE = ("motorway", "trunk", "trunk_link", "primary", "primary_link", "secondary", "secondary_link", "tertiary",
+          "tertiary_link", "residential", "unclassified")
+
+
+def query_rete(riquadro: Tuple[float, float, float, float]) -> str:
+    """Overpass QL: the roads for cars in (south, west, north, east), with their nodes (coordinates and tags)."""
+    sud, ovest, nord, est = riquadro
+    b = f"{sud:.6f},{ovest:.6f},{nord:.6f},{est:.6f}"
+    return ("[out:json][timeout:60];\n"
+            f'way["highway"~"^({"|".join(STRADE)})$"]["area"!="yes"]["access"!~"^(no|private)$"]'
+            f'["motor_vehicle"!~"^(no|private)$"]({b});\n'
+            "(._;>;);\n"
+            "out body qt;")
+
 
 def query(bbox: Tuple[float, float, float, float]) -> str:
     """Overpass QL for (min lon, min lat, max lon, max lat)."""
