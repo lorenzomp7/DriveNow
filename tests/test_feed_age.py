@@ -150,3 +150,21 @@ def test_offline_forecast_with_small_delay_keeps_the_certain_windows():
     assert sure == [(10.0, 20.0)]      # not "all": the probable stretch stays out of certain_only
     w0, sure0 = fa.forecast(_ClassedStub(), True, 1, 100.0, 120.0, 0.0)
     assert (w, sure) == (w0, sure0)
+
+
+def test_offline_forecast_over_five_seconds_has_no_certain_windows():
+    fa = _load_forecast_accuracy()
+    w, sure = fa.forecast(_ClassedStub(), True, 1, 100.0, 120.0, 8.0)
+    assert w == [(2.0, 27.0)]
+    assert sure == []
+
+
+def test_world_over_five_seconds_has_no_certain_windows_with_classes():
+    w = make_world(delay=8.0)
+    w._predict_full = lambda ds, real, horizon: ([(10.0, 35.0)], [(10.0, 20.0)])
+    wins, _, status, sure, _, _ = w._forecast(1, 5.0)
+    assert status == "uncertain" and wins == [(2.0, 27.0)]
+    assert sure == []                 # beyond 5 s nothing is certain any more, as in forecast_accuracy
+    w = make_world(delay=4.0)
+    w._predict_full = lambda ds, real, horizon: ([(10.0, 35.0)], [(10.0, 20.0)])
+    assert w._forecast(1, 5.0)[3] == [(10.0, 20.0)]   # up to 5 s they stay

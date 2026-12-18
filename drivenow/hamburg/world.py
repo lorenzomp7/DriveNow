@@ -264,6 +264,8 @@ class HamburgWorld(ProbeReports, SumoWorld):
             w, certain_ok = age_adjust(w, age)
             if sure is not None:
                 sure, _ = age_adjust(sure, age)
+                if not certain_ok:
+                    sure = []   # beyond 5 s of age nothing is certain any more (same rule as forecast_accuracy)
         if self.quality_monitor is None or w is None:
             return w, None, "certain" if certain_ok else "uncertain", sure, obs, age
         if self.quality_monitor.stale(obs):

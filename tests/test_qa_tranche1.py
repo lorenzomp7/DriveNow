@@ -186,13 +186,13 @@ def test_a_remembered_timing_needs_two_green_starts_to_be_confirmed():
 
 # -- voce 12: the safe windows age too ------------------------------------------------------------
 
-def test_world_sure_windows_are_shifted_by_the_age_too():
+def test_world_sure_windows_are_not_certain_beyond_five_seconds():
     from tests.test_feed_age import make_world
     w = make_world(delay=8.0)
     w._predict_full = lambda ds, real, horizon: ([(10.0, 35.0)], [(10.0, 20.0)])
     wins, _, status, sure, _, age = w._forecast(1, 5.0)
     assert status == "uncertain" and age == pytest.approx(8.0)
-    assert wins == [(2.0, 27.0)] and sure == [(2.0, 12.0)]
+    assert wins == [(2.0, 27.0)] and sure == []   # beyond 5 s: shifted windows, none certain
 
 
 def test_world_cache_does_not_mix_ages():
