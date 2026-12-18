@@ -356,7 +356,7 @@ class CommittedSignalSource:
                 nxt = m.order[(m.order.index(g) + 1) % n]
                 if g == m.green:
                     return YELLOW, since, (n - 2 if (n == 2 or self.order == "fixed") else None)
-                if nxt == m.green:
+                if nxt == m.green and (n == 2 or self.order == "fixed"):
                     return CONFLICT_YELLOW, since, 0
                 return CONFLICT_GREEN, since + change, between(nxt)
         raise ValueError(f"{m.tl}: phase {phase} is not part of its program")

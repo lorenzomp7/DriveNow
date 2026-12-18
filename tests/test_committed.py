@@ -699,7 +699,6 @@ def test_yellow_after_is_the_first_yellow_after_the_green_read_from_the_program(
 
 # --- QA ---------------------------------------------------------------------------------
 
-@pytest.mark.xfail(strict=True, reason="QA bug: state() gives CONFLICT_YELLOW/between=0 with order='free' and 3+ greens")
 def test_qa_free_order_during_another_yellow_promises_no_certain_green(tmp_path):
     """Free choice with three greens: while a's yellow is on, who follows is not known to this
     source (the program order is only an assumption), so b, which is next IN THE PROGRAM, must
