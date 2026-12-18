@@ -32,7 +32,9 @@ nell'inventario prima di usarlo.
   `trip_store.py:175-178`); il token non si salva; i claim come l'email non si leggono.
 - **D4 dati ricavati**: tabella `traffico` (`trip_store.py:56`), `semafori.db` (`signal_store.py`), cartella `backup/` senza
   punti grezzi (`trip_store.py:337`, `signal_store.py:502`) e, dopo la voce 86, `/api/dati/*` (`drivenow/api_dati.py`). Mai
-  l'istante esatto `ultima_osservazione.t` (`signal_store.py:90-94`) in una risposta.
+  l'istante esatto `ultima_osservazione.t` (`signal_store.py:90-94`) in una risposta. I profili `auto` dei semafori derivano
+  dai viaggi (D1): la loro freschezza (`aggiornato`, differenza tra due letture) è un rischio di reidentificazione, per questo
+  escono da una copia giornaliera (regola delle 20 h / 24 h di `docs/api-dati.md`).
 - **D5 indirizzi IP dei client**: solo un HMAC in memoria per il tetto (`trip_store.py:158`, `LimiteMinuto`); i log HTTP sono
   spenti (`server.py:212-213`).
 - **D6 log**: `_log` in `signal_store.py:103`, `trip_store.py:87`, `fonti.py:45`, `cells.py:374`: mai percorsi, posizioni,
@@ -114,6 +116,12 @@ davvero un'uscita seguendo il codice del diff; (c) nessun controllo già present
 
 Per i CWE di risorse e di ingresso (es. 770, 409, 22, 78) i tre fatti sono: (a) l'ingresso è raggiungibile dall'esterno;
 (b) il difetto è nel diff; (c) nessun controllo già presente lo blocca. Stessa scala: 1,0, 0,8, 0,5.
+
+Per i CWE «Accesso» (306, 862, 348) i tre fatti sono: (a) la risorsa o l'azione richiede un'identità o un permesso (o si fida
+di un'intestazione); (b) nel diff il controllo manca, o dipende da un valore che il client può scrivere; (c) nessun altro
+controllo a monte (token, proxy, rete privata) lo blocca. Per i CWE «Rete» (319, 942, 829) sono: (a) il dato, l'origine o il
+contenuto esterno passa davvero da quel canale; (b) il difetto (chiaro, origine troppo larga, risorsa non verificata) è nel
+diff; (c) nessuna configurazione (TLS del proxy, elenco delle origini, hash o firma) lo blocca. Stessa scala.
 
 - **1,0**: tutti e tre verificati leggendo il codice.
 - **0,8**: (a) e (b) verificati, (c) cercato e non trovato.

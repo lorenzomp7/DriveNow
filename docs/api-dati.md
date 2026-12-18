@@ -37,6 +37,14 @@ Unità: gradi WGS84 a 5 decimali, secondi interi, date `AAAA-MM-GG` nel fuso dei
 è almeno 0,95, `"probabile"` se almeno 0,7. La fascia e il tipo di giorno sono quelli del momento della richiesta (letto
 una volta sola per risposta: intestazione e profili hanno la stessa fascia e lo stesso `calcolato`).
 
+**Ritardo fino a 24 h per gli accessi `auto`.** Gli accessi `fonte: "auto"` derivano dai viaggi: escono da una copia per
+(fascia, tipo di giorno), come il traffico, e non dal calcolo del momento. Il profilo, `cicli_classe` e `aggiornato` possono
+quindi essere in ritardo fino a 24 h (anche più se l'orologio torna indietro); un passaggio singolo non cambia la risposta di
+quel giorno. Gli accessi `amburgo` (feed pubblico) restano dal vivo. Un accesso `auto` che ottiene un profilo dopo la copia
+compare solo al rinnovo. La copia si rinnova solo se il giorno locale è cambiato **e** sono passate almeno 20 ore
+dall'ultima lettura, oppure dopo 24 ore; un orologio che torna indietro non la rinnova. Il riavvio del server azzera tutte le
+copie (la prima richiesta dopo il riavvio rilegge i dati).
+
 `cicli_classe` dice quanti cicli sostengono il profilo, mai il numero esatto: `"10-29"` o `"30+"` (da `cicli_min` a
 `3 * cicli_min - 1`, poi da `3 * cicli_min` in su; con il valore predefinito 10, quindi 30).
 
@@ -63,9 +71,9 @@ riquadro. Un tratto senza dati o con meno di 5 passaggi **non compare**: l'assen
 `passaggi_classe` è `"5-9"`, `"10-29"` o `"30+"`: il numero esatto non si pubblica. La velocità media ha un decimale.
 
 **Ritardo dei dati di traffico.** La cache delle risposte è di 60 s, ma i dati del traffico sono una copia della tabella
-`traffico` rinnovata **al più una volta al giorno locale** (al cambio di giorno nel fuso dei semafori, o alla prima richiesta
-dopo 24 h dall'ultima lettura), per ogni coppia fascia/tipo di giorno: possono avere fino a 24 h di ritardo. Così la
-differenza tra due letture consecutive è un giorno intero di passaggi aggregati e non un passaggio solo. `calcolato` è
+`traffico` rinnovata **al cambio di giorno locale (fuso dei semafori) se sono passate almeno 20 h dall'ultima lettura, o dopo 24 h**,
+per ogni coppia fascia/tipo di giorno: possono avere fino a 24 h di ritardo. Così la differenza tra due letture consecutive
+è di almeno 20 ore di passaggi aggregati e non un passaggio solo. `calcolato` è
 l'istante della risposta, `aggiornato` il giorno dell'ultimo passaggio del tratto; un riavvio del server azzera la copia.
 
 ## 5. Affidabilità
@@ -90,7 +98,7 @@ Ordine dei controlli: tetto, riquadro, disponibilità, cache.
 ## 7. Cache, tetto, indirizzo dietro un proxy
 
 - Cache di 60 s in memoria per (tipo, riquadro agganciato), al massimo 256 voci (si tolgono prima le scadute, poi le più
-  vecchie). La lettura della tabella `traffico` è rinnovata al più una volta al giorno locale (vedi 4).
+  vecchie). La copia del traffico e quella dei semafori `auto` si rinnovano con la regola delle 20 h / 24 h (vedi 3 e 4).
 - Risposta 200: `Cache-Control: public, max-age=60`, `Access-Control-Allow-Origin: *`,
   `Content-Type: application/json; charset=utf-8`.
 - Tetto: 30 richieste al minuto per indirizzo, contate con la stessa `LimiteMinuto` dei viaggi (chiave HMAC casuale per
@@ -119,14 +127,20 @@ della Freie und Hansestadt Hamburg, LSBG, licenza dl-de/by-2-0. Le due righe di 
 ## 11. Rischi rimasti
 
 - Senza chiave chiunque può leggere e il tetto per indirizzo non ferma chi ha molti indirizzi: la difesa è la cache. Con lo
-  sfratto, chi ha migliaia di indirizzi può far uscire dalla tabella un indirizzo già al tetto e azzerarne il conto: accettato,
-  costa all'attaccante più indirizzi di quanti ne servano per leggere comunque.
+  sfratto, chi ha migliaia di indirizzi può far uscire dalla tabella un indirizzo già al tetto e azzerarne il conto: **da
+  confermare** da Lorenzo (non è un rischio accettato, vedi 12); costa all'attaccante più indirizzi di quanti ne servano per
+  leggere comunque.
 - Un'area con pochi viaggi può far risalire a un percorso abituale anche con 5 passaggi: la soglia è una scelta, non una
   garanzia di anonimato. **Il tetto di 5 conta passaggi e non persone distinte**: 5 passaggi possono essere una sola persona
   che fa lo stesso tratto 5 volte. Rischio **da confermare** da Lorenzo: finché non lo conferma per iscritto non è un
   rischio accettato.
-- Con le classi e la copia al giorno la differenza tra due letture è un giorno di passaggi aggregati; su un tratto con pochi
-  passaggi al giorno resta un'informazione sui singoli. Il riavvio del server azzera la copia.
+- Con le classi e la copia (traffico **e** semafori `auto`) la differenza tra due letture è almeno 20 ore di passaggi
+  aggregati, mai un singolo passaggio; su un tratto con pochi passaggi al giorno resta un'informazione sui singoli. Il
+  riavvio azzera le copie. Le copie hanno un ritardo fino a 24 h (vedi 3 e 4).
+- `aggiornato` è il giorno dell'ultimo passaggio: su un tratto percorso da una persona sola dice in che giorno è passata.
+  Il tetto di 5 passaggi non lo protegge (passaggi, non persone).
+- Costo per richiesta con molti riquadri (CWE-770): ogni riquadro nuovo costa un filtro delle forme o dei profili; il tetto per
+  indirizzo e la cache lo limitano, ma con molti indirizzi **non è stato misurato**.
 - Le informative (`web/privacy.html`) non parlano ancora di questi dati pubblici.
 
 ## 12. Rischi accettati
