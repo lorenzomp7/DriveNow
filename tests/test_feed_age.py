@@ -168,3 +168,20 @@ def test_world_over_five_seconds_has_no_certain_windows_with_classes():
     w = make_world(delay=4.0)
     w._predict_full = lambda ds, real, horizon: ([(10.0, 35.0)], [(10.0, 20.0)])
     assert w._forecast(1, 5.0)[3] == [(10.0, 20.0)]   # up to 5 s they stay
+
+
+def test_world_feed_gaps_go_on_beyond_the_first_four_hours():
+    w = make_world()
+    w.feed_dropout, w.feed_seed, w._gaps_until, w.feed_gaps = 12.0, 3, 0.0, []
+    w._extend_gaps(0.0)
+    early = list(w.feed_gaps)
+    assert early and max(b for _, b in early) - w.T0 <= 4 * 3600 + 60
+    w._extend_gaps(6 * 3600.0)                 # six hours into the run
+    assert any(a - w.T0 > 5 * 3600 for a, _ in w.feed_gaps)
+    assert w.feed_gaps[:len(early)] == early   # the early gaps do not change
+    flat = [x - w.T0 for g in w.feed_gaps for x in g]
+    assert flat == pytest.approx([x for g in dropout_gaps(3, 12.0, w._gaps_until) for x in g])
+    w.feed_delay = 0.0
+    a, _ = w.feed_gaps[-1]
+    t = a - w.T0 + 1.0                         # inside the last gap: the datum is the one from before it
+    assert w._forecast(1, t)[5] == pytest.approx(1.0, abs=0.01)

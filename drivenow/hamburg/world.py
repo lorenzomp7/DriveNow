@@ -69,7 +69,10 @@ class HamburgWorld(ProbeReports, SumoWorld):
         # N°12: the feed Hamburg publishes arrives ``feed_delay`` s late, with gaps (about
         # ``feed_dropout`` an hour, 5-60 s each). 0 and 0: the simulation's data arrive at once.
         self.feed_delay = feed_delay
-        self.feed_gaps = [(self.T0 + a, self.T0 + b) for a, b in dropout_gaps(seed, feed_dropout, 4 * 3600.0)]
+        self.feed_dropout, self.feed_seed = feed_dropout, seed
+        self._gaps_until = 0.0
+        self.feed_gaps: List[Tuple[float, float]] = []
+        self._extend_gaps(0.0)
         self.history = SignalHistory.load(os.path.join(data_dir, "signals.csv.gz"))
         lanes = json.load(open(os.path.join(data_dir, "lanes.json")))
         cycle_ds = {t["datastreams"]["primary_signal"]: t["datastreams"]["cycle_second"]
@@ -229,6 +232,15 @@ class HamburgWorld(ProbeReports, SumoWorld):
             return None, None
         return merge_classes(cls)
 
+    def _extend_gaps(self, t: float) -> None:
+        """Make the feed's gaps as the run goes on (the same list whatever the length: the generator
+        is a stream, a longer ``until`` only adds the later gaps)."""
+        if getattr(self, "feed_dropout", 0.0) <= 0 or t + 3600.0 < getattr(self, "_gaps_until", 0.0):
+            return
+        self._gaps_until = max(t + 4 * 3600.0, 2 * self._gaps_until)
+        self.feed_gaps = [(self.T0 + a, self.T0 + b)
+                          for a, b in dropout_gaps(self.feed_seed, self.feed_dropout, self._gaps_until)]
+
     def _forecast(self, ds: int, t: float):
         """(windows, quality, status, sure windows, observed_at, age) for signal ``ds`` at simulation time ``t``.
 
@@ -239,6 +251,7 @@ class HamburgWorld(ProbeReports, SumoWorld):
         """
         real = self.T0 + t
         obs = real
+        self._extend_gaps(t)
         if self.forecast != "oracle" and (self.feed_delay or self.feed_gaps):
             obs = observed_at(real, self.feed_delay, self.feed_gaps)
         age = max(real - obs, 0.0)
