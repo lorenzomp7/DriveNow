@@ -2,6 +2,7 @@
 import datetime
 import json
 import math
+import os
 from collections import Counter
 from zoneinfo import ZoneInfo
 
@@ -211,3 +212,74 @@ def test_world_cache_does_not_mix_ages():
     w.feed_delay = 8.0
     wins, _, status, _, _, age = w._forecast(1, 5.0)
     assert age == pytest.approx(8.0) and status == "uncertain" and calls[128] == 1
+
+
+# -- without SUMO: the programme streams, the age in the snapshot, a file of another version -------------
+
+def test_hamburg_world_reads_program_ds_from_lanes_json(monkeypatch):
+    import json as _json
+    import os as _os
+
+    from drivenow.hamburg import world as hw
+
+    class Stop(Exception):
+        pass
+
+    def stop(self, *a, **k):
+        raise Stop
+
+    monkeypatch.setattr(hw.SumoWorld, "__init__", stop)     # everything before the SUMO start is read
+    with pytest.raises(Stop):
+        hw.HamburgWorld(scenario="willy-brandt")
+    lanes = _json.load(open(_os.path.join(hw.scenario_dir("willy-brandt"), "lanes.json")))
+    expected = {t["datastreams"]["primary_signal"]: t["datastreams"]["signal_program"]
+                for t in lanes if "primary_signal" in t["datastreams"] and "signal_program" in t["datastreams"]}
+    assert expected, "the recording has programme streams"
+    # the predictor of the world is built before the SUMO start; get it through the failing constructor
+    captured = {}
+    orig = hw.CyclePredictor
+
+    def spy(*a, **k):
+        captured["program_ds"] = k.get("program_ds")
+        return orig(*a, **k)
+
+    monkeypatch.setattr(hw, "CyclePredictor", spy)
+    with pytest.raises(Stop):
+        hw.HamburgWorld(scenario="willy-brandt")
+    assert captured["program_ds"] == expected
+
+
+def test_snapshot_group_has_the_age_as_sixth_element(monkeypatch):
+    from types import SimpleNamespace
+
+    from drivenow.hamburg import world as hw
+    from drivenow.network import SIGNAL
+    from tests.test_feed_age import make_world
+
+    w = make_world(delay=8.0)
+    w.net = SimpleNamespace(nodes={"J": SimpleNamespace(kind=SIGNAL, id="J", group_of={"x": "1", "y": "probe:E"})})
+    w.vehicles, w.t = {}, 5.0
+    w.probe = ProbeLearner()
+    w.history.code_at = lambda ds, real: 3
+    monkeypatch.setattr(hw.SumoWorld, "snapshot", lambda self: {})
+    snap = w.snapshot()
+    g = snap["signals"]["J"]
+    assert len(g["1"]) == 6 and g["1"][5] == 8 and g["1"][3] is False     # age 8 s, not certain
+    probe_group = g.get("probe:E")
+    assert probe_group is None or probe_group[5] is None                   # learnt from the cars: no age
+    w0 = make_world(delay=0.0)
+    w0.net, w0.vehicles, w0.t, w0.probe = w.net, {}, 5.0, ProbeLearner()
+    w0.history.code_at = lambda ds, real: 3
+    assert w0.snapshot()["signals"]["J"]["1"][5] == 0
+
+
+def test_saving_over_a_file_of_another_version_is_refused_and_leaves_it_alone(tmp_path):
+    from drivenow.probe_memory import salva_orari
+    from tests.test_probe import drive
+    text = '{"versione": 2, "orari": {"Z": 1}}'
+    path = _file(tmp_path, text)
+    p = ProbeLearner()
+    end = drive(p, anchor=WED, start=WED, minutes=30)
+    with pytest.raises(ValueError, match="versione"):
+        salva_orari(p, path, lambda t: t, end, TZ, NO_HOLIDAYS)
+    assert open(path).read() == text and os.listdir(tmp_path) == [os.path.basename(path)]

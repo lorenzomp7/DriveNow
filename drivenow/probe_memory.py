@@ -11,7 +11,7 @@ Sunday and holiday), and loaded as *suspected* timings that the first reports co
 
 ``fase`` is the second of the cycle at which the green starts, with the archive's convention (whole
 seconds since local midnight, modulo the cycle); ``giorno`` the day number of the saving. Standard
-library only; the file is written whole to a temporary file and moved into place.
+library only; a file with another ``versione`` is never overwritten (``ValueError``); the file is written whole to a temporary file and moved into place.
 """
 
 from __future__ import annotations
@@ -46,6 +46,19 @@ def _leggi(path: str) -> dict:
     return data if isinstance(data, dict) and data.get("versione") == VERSIONE else {}
 
 
+def _rifiuta_altra_versione(path: str) -> None:
+    """A readable file written with another ``versione`` is not ours to overwrite: error, file untouched.
+    (A missing, unreadable or damaged file is started again, as before.)"""
+    try:
+        with open(path) as f:
+            data = json.load(f)
+    except (OSError, ValueError):
+        return
+    if isinstance(data, dict) and "versione" in data and data["versione"] != VERSIONE:
+        raise ValueError(f"{path}: versione {data['versione']!r} del file, questo codice scrive la {VERSIONE}: "
+                         "non lo sovrascrivo (usa un altro file)")
+
+
 def salva_orari(probe: ProbeLearner, path: str, t_unix_of: Callable[[float], float], quando_unix: float,
                 tz, festivi) -> int:
     """Save the confirmed timings of ``probe`` as of the Unix time ``quando_unix`` (the band and the kind of day
@@ -53,6 +66,7 @@ def salva_orari(probe: ProbeLearner, path: str, t_unix_of: Callable[[float], flo
     entries of the file stay as they are. Returns how many timings were saved."""
     fascia, tipo, giorno, _ = classifica(quando_unix, tz, festivi)
     t_probe = quando_unix - t_unix_of(0.0)
+    _rifiuta_altra_versione(path)
     data = _leggi(path)
     data.setdefault("versione", VERSIONE)
     if not isinstance(data.get("orari"), dict):

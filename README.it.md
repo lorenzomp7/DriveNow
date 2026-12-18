@@ -882,7 +882,9 @@ Per misurarlo gli esperimenti possono ricordare gli orari imparati: `--orari-sal
 (JSON, per fascia oraria e tipo di giorno), `--orari-carica FILE` fa partire la corsa seguente da quelli
 della sua fascia e del suo giorno, come orari sospetti che le prime auto confermano o scartano
 (`tools/probe_accuracy.py`, `tools/hamburg_experiment.py`; con `--learner levels` agiscono prima di essere
-confermati). Solo per esperimenti: il server non li salva. Queste corse richiedono SUMO e non sono ancora state fatte.
+confermati). Solo per esperimenti: il server non li salva. Se FILE contiene già un'altra `versione`, il salvataggio si ferma con un errore e
+lascia il file com'era (usa un altro file); un file mancante o rovinato si riparte da capo. Queste corse
+richiedono SUMO e non sono ancora state fatte.
 
 Rispetto a nessun consiglio (tabella più sopra), a Willy-Brandt-Straße
 DriveNow ora toglie l'8% delle fermate e il 36% dell'energia nei freni, per
