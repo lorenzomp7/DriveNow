@@ -185,3 +185,25 @@ def test_sumo_glosa_long_range_reduces_stops():
         finally:
             w.close()
     assert stops["glosa"] < 0.6 * stops["none"]
+
+
+def test_sumo_equipped_ids_same_across_cases():
+    """The DriveNow cars depend on seed and id only: with 30 % they are among those of 60 %."""
+    from drivenow.sumo_world import SumoWorld
+
+    marked = {}
+    for pen in (0.3, 0.6):
+        try:
+            w = SumoWorld(NET, demand=300, penetration=pen, seed=3, label=f"drivenow_equipped_{pen}")
+        except RuntimeError as exc:
+            pytest.skip(str(exc))
+        try:
+            for _ in range(int(120 / w.dt)):
+                w.step()
+            marked[pen] = {vid for vid, v in w.vehicles.items() if v.equipped}
+            marked[(pen, "all")] = set(w.vehicles)
+        finally:
+            w.close()
+    common = marked[(0.3, "all")] & marked[(0.6, "all")]
+    assert common and marked[0.3] & common <= marked[0.6]
+    assert all((vid in marked[0.3]) <= (vid in marked[0.6]) for vid in common)

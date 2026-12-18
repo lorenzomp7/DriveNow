@@ -15,6 +15,10 @@ the penetrations given (0 % and 100 % by default), and writes both the summary a
 
     python tools/demo_experiment.py --compare-controls --seeds 1 2 3 --minutes 10 --drain 10 --out docs/benchmarks/demo-controllori
 
+Every run records its seed, demand, penetration, minutes, warm-up (none) and ``arrivals_sha256``, the hash
+of the cars asked for: the same in every case with the same seed and demand, and the DriveNow cars are
+chosen from seed and car id (``simulation.equipped``), so the cases compare the same cars.
+
 Prints JSON lines per run and a Markdown table (mean ± standard deviation over the seeds).
 Standard library only.
 """
@@ -34,7 +38,7 @@ if REPO not in sys.path:
     sys.path.insert(0, REPO)
 
 from drivenow.network import demo_city  # noqa: E402
-from drivenow.simulation import SimConfig, Simulation  # noqa: E402
+from drivenow.simulation import SimConfig, Simulation, arrivals_sha256  # noqa: E402
 
 KEYS = ("vehicles_total", "trips", "unfinished", "travel_time", "travel_time_on_road", "insertion_delay",
         "stops", "brake_events", "brake_energy_kj")
@@ -54,8 +58,12 @@ def run(seed: int, penetration: float, minutes: float, demand: float, drain: flo
     else:
         sim.finish()
     g = sim.stats[penetration > 0.5].summary()
+    # The cars asked for (time, entry, route, id): the same for every case with this seed and demand.
+    # None with --old-count, which draws them as before (a random stream shared with everything else).
+    arrivals = None if old_count else arrivals_sha256(
+        [a for a in sim._arrivals[:sim._arrivals_next] if a.t <= minutes * 60 + 1e-6])
     return {"seed": seed, "scenario": "demo_city", "control": control, "penetration": penetration,
-            "minutes": minutes, "warmup_s": 0, "demand": demand, "drain_min": drain, "old_count": old_count, "generated": sim.generated, "end_s": round(sim.t, 1),
+            "minutes": minutes, "warmup_s": 0, "demand": demand, "drain_min": drain, "old_count": old_count, "arrivals_sha256": arrivals, "generated": sim.generated, "end_s": round(sim.t, 1),
             **{k: g[k] for k in KEYS}, "wall_s": round(time.time() - t0, 1)}
 
 

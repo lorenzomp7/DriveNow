@@ -207,6 +207,9 @@ res["unequipped"] = w.stats[False].summary() if a.mode != "none" else None
 res["warmup_min"] = a.warmup
 res["unknown_lights"], res["unknown_kmh"], res["activation"] = a.unknown_lights, a.unknown_kmh, a.activation
 res["forecast_margin"], res["likely_margin"] = a.forecast_margin, a.likely_margin
+# The cars of the run: the hash of the routes file (the same for every case with this scenario, demand and scale).
+import hashlib
+res["routes_sha256"] = hashlib.sha256(open(w._route_file, "rb").read()).hexdigest()
 res["feed_delay"], res["feed_dropout"] = a.feed_delay, a.feed_dropout
 res["advice_notes"] = note_counts
 # N°11: recorded cycles left out of the forecast because of impossible colour sequences.

@@ -266,7 +266,7 @@ auto finita, **ogni auto contata** (vedi [Come si conta](#come-si-conta-ogni-aut
 
 | Rete | Fermate | Frenate | Energia nei freni | Tempo di viaggio | Auto finite / totali |
 |---|---|---|---|---|---|
-| Città demo (simulatore interno) | 1,38 → 0,63 | 2,81 → 1,65 | 99 → 27 kJ | 110 → 115 s (+5%) | 1.357 / 1.357 |
+| Città demo (simulatore interno) | 1,34 → 0,59 | 2,73 → 1,55 | 98 → 25 kJ | 108 → 113 s (+5%) | 1.306 / 1.306 |
 | Griglia 2×2 della repo base (SUMO) | 1,43 → 0,23 | – | 152 → 20 kJ | 95 → 99 s (+4%) | 1.177 / 1.177 |
 | Griglia 3×3 della repo base (SUMO) | 2,26 → 0,30 | – | 232 → 30 kJ | 134 → 138 s (+3%) | 1.776 / 1.776 |
 
@@ -284,7 +284,19 @@ caso le stesse auto (stessi semi e stesso file di rotte) nei due gruppi.
 Con il conteggio precedente la città demo dava 1,34 → 0,59 fermate, 99 → 25 kJ e
 108 → 112 s: le stesse conclusioni, ma su meno auto, perché il 7% circa delle auto
 generate trovava l'ingresso occupato e veniva scartato (1.188 viaggi finiti per
-seme contro 1.357 auto, vedi `docs/benchmarks/demo-conteggio-vecchio.*`).
+seme contro 1.306 auto, vedi `docs/benchmarks/demo-conteggio-vecchio.*`).
+
+Auto della città demo (voce 9 del Piano): le auto che chiedono di entrare (istante, ingresso,
+percorso) sono ora generate in anticipo da seme e domanda, con un generatore casuale per ingresso e
+per blocco di 10 minuti, e se un'auto segue DriveNow dipende solo da seme e numero dell'auto
+(`simulation.equipped`, la stessa regola di SUMO). Quindi i casi confrontati ricevono le stesse auto,
+e con una quota tra 0% e 100% le auto al 30% sono tra quelle al 60%. Ogni corsa registra seme,
+domanda, quota, minuti, riscaldamento e `arrivals_sha256` (uguale a 0% e 100%). I numeri si sono
+mossi perché sono cambiate le estrazioni casuali: prima 1,38 → 0,63 fermate, 2,81 → 1,65 frenate,
+99 → 27 kJ, 110 → 115 s, 1.357 auto per seme (conservato in
+`docs/benchmarks/demo-conteggio-prima-arrivi.*`); dopo, quelli della tabella sopra. Stesse conclusioni.
+Anche il confronto dei tre controllori (`docs/benchmarks/demo-controllori.*`) è rifatto così (il
+precedente è in `demo-controllori-prima-arrivi.*`).
 
 Il piccolo aumento del tempo di viaggio ha due cause. Chi segue DriveNow
 rallenta prima delle rotonde invece di frenare all'ultimo. E non sfrutta mai

@@ -292,7 +292,7 @@ finished car, **every car counted** (see
 
 | Network | Stops | Brakings | Energy in the brakes | Travel time | Cars finished / total |
 |---|---|---|---|---|---|
-| Demo town (built-in simulator) | 1.38 → 0.63 | 2.81 → 1.65 | 99 → 27 kJ | 110 → 115 s (+5%) | 1,357 / 1,357 |
+| Demo town (built-in simulator) | 1.34 → 0.59 | 2.73 → 1.55 | 98 → 25 kJ | 108 → 113 s (+5%) | 1,306 / 1,306 |
 | 2×2 grid of the base repo (SUMO) | 1.43 → 0.23 | – | 152 → 20 kJ | 95 → 99 s (+4%) | 1,177 / 1,177 |
 | 3×3 grid of the base repo (SUMO) | 2.26 → 0.30 | – | 232 → 30 kJ | 134 → 138 s (+3%) | 1,776 / 1,776 |
 
@@ -310,7 +310,18 @@ case the same cars (same seeds and same routes file) in the two groups.
 With the previous counting the demo town gave 1.34 → 0.59 stops, 99 → 25 kJ and
 108 → 112 s: the same conclusions, but on fewer cars, because about 7% of the
 generated cars found the entrance occupied and were discarded (1,188 finished
-trips per seed against 1,357 cars, see `docs/benchmarks/demo-conteggio-vecchio.*`).
+trips per seed against 1,306 cars, see `docs/benchmarks/demo-conteggio-vecchio.*`).
+
+Demo-town cars (Piano item 9): the cars that ask to enter (time, entry, route) are now made in
+advance from seed and demand, with a random stream per entry and 10-minute block, and whether a car
+follows DriveNow depends only on seed and car number (`simulation.equipped`, the same rule as in SUMO).
+So the cases compared get the same cars, and with a share between 0% and 100% the cars at 30% are among
+those at 60%. Each run records seed, demand, share, minutes, warm-up and `arrivals_sha256` (the same for
+0% and 100%). The numbers moved because the random draws changed: before, 1.38 → 0.63 stops,
+2.81 → 1.65 brakings, 99 → 27 kJ, 110 → 115 s, 1,357 cars per seed (kept in
+`docs/benchmarks/demo-conteggio-prima-arrivi.*`); after, those of the table above. Same conclusions.
+The three-controller comparison (`docs/benchmarks/demo-controllori.*`) was redone the same way (the
+previous one is in `demo-controllori-prima-arrivi.*`).
 
 The small increase in travel time has two causes. Whoever follows DriveNow
 slows down before roundabouts instead of braking at the last moment. And never

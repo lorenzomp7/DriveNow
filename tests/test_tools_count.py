@@ -143,3 +143,14 @@ def test_demo_experiment_single_control_option(tmp_path):
                     "--out", str(tmp_path / "x")]) == 0
     rows = json.loads((tmp_path / "x.json").read_text())["runs"]
     assert [r["control"] for r in rows] == ["longest"]
+
+
+# ---------------------------------------------------------------- voce 9: the same cars in every case
+def test_demo_experiment_records_the_hash_of_the_arrivals():
+    de = _tool("demo_experiment")
+    rows = [de.run(4, pen, minutes=1, demand=300.0, drain=0, old_count=False) for pen in (0.0, 1.0)]
+    assert all(len(r["arrivals_sha256"]) == 64 for r in rows)
+    assert rows[0]["arrivals_sha256"] == rows[1]["arrivals_sha256"]
+    assert rows[0]["demand"] == 300.0 and rows[0]["seed"] == 4 and rows[0]["warmup_s"] == 0
+    other = de.run(5, 0.0, minutes=1, demand=300.0, drain=0, old_count=False)
+    assert other["arrivals_sha256"] != rows[0]["arrivals_sha256"]

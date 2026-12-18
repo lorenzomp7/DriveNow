@@ -308,3 +308,93 @@ def test_the_controller_reads_each_movement_with_its_own_downstream_queue():
     sim._control(sim._by_edge())
     assert seen["q"]["A"][0] == 2.0 and seen["q"]["B"][0] == 3.0
     assert seen["m"]["A"] == [(2.0, 4.0)] and seen["m"]["B"] == [(3.0, 0.0)]
+
+
+# -- voce 9: the same cars and the same DriveNow cars in every case compared ----------------
+
+def test_equipped_hash_is_stable_and_nested():
+    from drivenow.simulation import equipped
+
+    assert equipped(3, 17, 0.4) == equipped(3, 17, 0.4)
+    assert not any(equipped(1, i, 0.0) for i in range(500))
+    assert all(equipped(1, i, 1.0) for i in range(500))
+    low = {i for i in range(2000) if equipped(5, i, 0.3)}
+    high = {i for i in range(2000) if equipped(5, i, 0.6)}
+    assert low <= high and low != high
+    share = sum(equipped(7, i, 0.5) for i in range(10000)) / 10000
+    assert 0.48 <= share <= 0.52
+    # Another seed picks other cars.
+    assert {i for i in range(200) if equipped(1, i, 0.5)} != {i for i in range(200) if equipped(2, i, 0.5)}
+
+
+def _collect(sim, seconds):
+    """(id, time asked, entry, equipped) of every car generated, whatever the advice did."""
+    seen = {}
+    for _ in range(int(seconds / sim.cfg.dt)):
+        sim.step()
+        for v in list(sim.vehicles) + [x for q in sim.queues.values() for x in q]:
+            if v.id >= 0:
+                seen.setdefault(v.id, (v.id, v.t_request, v.route[0], v.equipped))
+    return sorted(seen.values())
+
+
+def _cars_seen(light_timing: bool, seconds: float = 300.0):
+    sim = Simulation(demo_city(), SimConfig(seed=3, penetration=0.5, demand=220, pedestrians=200,
+                                            double_parking=30, light_timing=light_timing))
+    return _collect(sim, seconds), sim
+
+
+def test_same_arrivals_and_equipped_ids_whatever_the_advice():
+    a, sim_a = _cars_seen(True)
+    b, sim_b = _cars_seen(False)
+    assert len(a) > 50 and a == b
+    assert any(x[3] for x in a) and not all(x[3] for x in a)
+    assert sim_a.generated == sim_b.generated
+
+
+def test_arrivals_do_not_depend_on_penetration():
+    runs = [_collect(Simulation(demo_city(), SimConfig(seed=2, penetration=pen, demand=300)), 120)
+            for pen in (0.0, 0.5, 1.0)]
+    assert [x[:3] for x in runs[0]] == [x[:3] for x in runs[1]] == [x[:3] for x in runs[2]]
+    assert not any(x[3] for x in runs[0]) and all(x[3] for x in runs[2])
+    assert {x[0] for x in runs[1] if x[3]} <= {x[0] for x in runs[2] if x[3]}
+
+
+def test_demand_change_still_applies():
+    sim = Simulation(demo_city(), SimConfig(seed=4, demand=600))
+    sim.run(60)
+    before = sim.generated
+    assert before > 0
+    sim.cfg.demand = 0
+    sim.run(120)
+    assert sim.generated == before        # no new car enters after the change
+    sim.cfg.demand = 600
+    sim.run(120)
+    assert sim.generated > before          # and the new demand applies again
+
+
+def test_generate_arrivals_is_the_same_whatever_the_chunks():
+    from drivenow.simulation import arrivals_sha256, generate_arrivals
+
+    net = demo_city()
+    whole = generate_arrivals(net, 220.0, 0.2, 9, 0.0, 1200.0, 0)
+    first = generate_arrivals(net, 220.0, 0.2, 9, 0.0, 600.0, 0)
+    second = generate_arrivals(net, 220.0, 0.2, 9, 600.0, 1200.0, len(first))
+    assert first + second == whole
+    assert [a.vid for a in whole] == list(range(len(whole)))
+    assert all(whole[i].t <= whole[i + 1].t for i in range(len(whole) - 1))
+    assert all(net.nodes[net.edges[a.route[-1]].to_node].kind == BORDER for a in whole)
+    assert arrivals_sha256(whole) == arrivals_sha256(list(whole))
+    assert arrivals_sha256(whole) != arrivals_sha256(generate_arrivals(net, 220.0, 0.2, 10, 0.0, 1200.0, 0))
+
+
+def test_double_parked_cars_have_negative_ids_outside_the_trips():
+    sim = Simulation(demo_city(), SimConfig(seed=1, demand=220, double_parking=3600))
+    ids = set()
+    for _ in range(int(240 / sim.cfg.dt)):
+        sim.step()
+        ids.update(v.id for v in sim.vehicles)
+    parked = {i for i in ids if i < 0}
+    trips = {i for i in ids if i >= 0}
+    assert parked and trips
+    assert len(parked) == len(set(parked))

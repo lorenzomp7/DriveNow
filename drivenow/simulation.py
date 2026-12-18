@@ -22,6 +22,7 @@ obstacle that was never seen moving.
 from __future__ import annotations
 
 import copy
+import hashlib
 import math
 import random
 from collections import deque
@@ -267,6 +268,66 @@ class GroupStats:
         }
 
 
+ARRIVAL_BLOCK = 600.0       # s of arrivals made at a time (and the unit of their random streams)
+ARRIVAL_LOOKAHEAD = 60.0    # s: the next block is made when the clock is this close to the end of the last
+
+
+def equipped(seed: int, vid, penetration: float) -> bool:
+    """Whether car ``vid`` follows DriveNow: the same in every run with this seed, for a given
+    penetration (a car equipped at 30 % is equipped at 60 % too). It depends only on seed and id,
+    never on what the other cars did, so cases with different advice share their DriveNow cars."""
+    if penetration <= 0.0:
+        return False
+    if penetration >= 1.0:
+        return True
+    return random.Random(f"{seed}:{vid}").random() < penetration
+
+
+@dataclass(frozen=True)
+class Arrival:
+    t: float            # s, the step at which the car asks to enter
+    entry: str          # entry edge
+    route: Tuple[str, ...]
+    vid: int            # car id: its position in the order (t, entry)
+
+
+def generate_arrivals(net: Network, demand: float, dt: float, seed: int, t0: float, t1: float,
+                      first_id: int = 0) -> List[Arrival]:
+    """The cars that ask to enter in the steps after ``t0`` up to ``t1`` (s), for this seed and demand.
+
+    One draw per entry and step (probability ``demand / 3600 * dt``, as always). Each entry has its
+    own random stream for every block of 600 s, so the arrivals do not depend on how the time is cut
+    into chunks, nor on anything else in the simulation. Only trips that end on a border are kept.
+    Ids go ``first_id``, ``first_id + 1``... in the order (time, entry).
+    """
+    p = demand / 3600.0 * dt
+    if p <= 0.0 or t1 <= t0:
+        return []
+    per_block = max(int(round(ARRIVAL_BLOCK / dt)), 1)
+    k_min, k_max = int(math.floor(t0 / dt + 1e-9)) + 1, int(math.floor(t1 / dt + 1e-9))
+    found: List[Tuple[int, str, Tuple[str, ...]]] = []
+    for block in range((k_min - 1) // per_block, (k_max - 1) // per_block + 1):
+        first = block * per_block + 1
+        last = min(k_max, first + per_block - 1)
+        for entry in sorted(net.entry_edges()):
+            rng = random.Random(f"{seed}:{entry}:{block}")
+            for k in range(first, last + 1):
+                if rng.random() < p:
+                    route = net.random_route(entry, rng)
+                    if k >= k_min and net.nodes[net.edges[route[-1]].to_node].kind == BORDER:
+                        found.append((k, entry, tuple(route)))
+    found.sort(key=lambda x: (x[0], x[1]))
+    return [Arrival(round(k * dt, 6), entry, route, first_id + i) for i, (k, entry, route) in enumerate(found)]
+
+
+def arrivals_sha256(arrivals) -> str:
+    """SHA-256 of the arrivals, one line "t,entry,route,vid" each: the file of the cars a run is given."""
+    h = hashlib.sha256()
+    for a in arrivals:
+        h.update(f"{a.t:.3f},{a.entry},{' '.join(a.route)},{a.vid}\n".encode())
+    return h.hexdigest()
+
+
 @dataclass
 class SimConfig:
     dt: float = 0.2
@@ -340,7 +401,14 @@ class Simulation:
         self.rng = random.Random(config.seed)
         self.t = 0.0
         self.vehicles: List[Vehicle] = []
-        self._next_id = 0
+        self._next_id = 0        # only the old count (``entry_queue`` False) numbers cars this way
+        self._next_parked = -1   # double-parked cars: negative ids, outside the numbering of the trips
+        # The cars that will ask to enter, made ahead from seed and demand (see generate_arrivals).
+        self._arrivals: List[Arrival] = []
+        self._arrivals_next = 0          # the first not yet released
+        self._arrivals_until = 0.0       # s up to which they exist
+        self._arrivals_demand = config.demand
+        self._extend_arrivals(ARRIVAL_BLOCK)
         self._advice_clock = 0.0
         self.follow_shown = False  # equipped drivers act on the shown advice instead of the raw one
         self.node_busy: Dict[str, float] = {}
@@ -365,6 +433,25 @@ class Simulation:
         if not config.light_timing:
             # No timings: the advice knows nothing about the lights (only roundabouts, give-ways, queues).
             self.advisor.windows_fn = lambda e, n, t: None
+
+    # -- the cars that ask to enter -----------------------------------------------
+
+    def _extend_arrivals(self, until: float) -> None:
+        self._arrivals += generate_arrivals(self.net, self.cfg.demand, self.cfg.dt, self.cfg.seed,
+                                            self._arrivals_until, until, len(self._arrivals))
+        self._arrivals_until = until
+
+    def _refresh_arrivals(self) -> None:
+        """Make the next block in good time; if the demand was changed (the server does) the cars
+        not yet released are made again from now on with the new demand."""
+        if self.cfg.demand != self._arrivals_demand:
+            horizon = self._arrivals_until
+            self._arrivals_demand = self.cfg.demand
+            del self._arrivals[self._arrivals_next:]
+            self._arrivals_until = self.t - self.cfg.dt / 2
+            self._extend_arrivals(horizon)
+        while self.t >= self._arrivals_until - ARRIVAL_LOOKAHEAD:
+            self._extend_arrivals(self._arrivals_until + ARRIVAL_BLOCK)
 
     # -- helpers ----------------------------------------------------------------
 
@@ -648,10 +735,10 @@ class Simulation:
         route = self.net.random_route(edge.id, self.rng)
         if self.net.nodes[self.net.edges[route[-1]].to_node].kind != BORDER:
             return
-        veh = Vehicle(self._next_id, route, False, self.t, pos=pos, v=0.0,
+        veh = Vehicle(self._next_parked, route, False, self.t, pos=pos, v=0.0,
                       parked_until=self.t + self.rng.uniform(*self.cfg.parked_for))
         veh.moving = False
-        self._next_id += 1
+        self._next_parked -= 1
         self.vehicles.append(veh)
 
     def _entering_index(self) -> Dict[str, List[Tuple[float, "Vehicle"]]]:
@@ -843,22 +930,23 @@ class Simulation:
         if not self.cfg.entry_queue:
             self._spawn_dropping(by_edge)
             return
-        p = self.cfg.demand / 3600.0 * self.cfg.dt
         generate = self.generate_until is None or self.t < self.generate_until - 1e-9
+        self._refresh_arrivals()
+        while self._arrivals_next < len(self._arrivals) and self._arrivals[self._arrivals_next].t <= self.t + 1e-6:
+            a = self._arrivals[self._arrivals_next]
+            self._arrivals_next += 1
+            if not generate:
+                continue
+            queue = self.queues[a.entry]
+            veh = Vehicle(a.vid, list(a.route), equipped(self.cfg.seed, a.vid, self.cfg.penetration), self.t,
+                          t_request=self.t)
+            if self.cfg.entry_queue_max is not None and len(queue) >= self.cfg.entry_queue_max:
+                self.rejected += 1
+            else:
+                queue.append(veh)
+                self.generated += 1
         for e in self._entries:
             queue = self.queues[e]
-            if generate and self.rng.random() < p:
-                route = self.net.random_route(e, self.rng)
-                # Routes that end inside the network are not driven (none in the demo town).
-                if self.net.nodes[self.net.edges[route[-1]].to_node].kind == BORDER:
-                    veh = Vehicle(self._next_id, route, self.rng.random() < self.cfg.penetration, self.t,
-                                  t_request=self.t)
-                    self._next_id += 1
-                    if self.cfg.entry_queue_max is not None and len(queue) >= self.cfg.entry_queue_max:
-                        self.rejected += 1
-                    else:
-                        queue.append(veh)
-                        self.generated += 1
             if not queue:
                 continue
             on_edge = by_edge.get(e, [])

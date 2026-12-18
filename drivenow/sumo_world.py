@@ -33,7 +33,9 @@ from .positioning import Phone
 from .profile_learner import ProfileLearner
 from .glosa import Advice, DriverProfile
 from .network import SIGNAL, load_sumo_net, sumo_link_states
-from .simulation import GroupStats, Vehicle, record_motion, refresh_display, signal_states, vehicle_row
+from .simulation import GroupStats, Vehicle
+from .simulation import equipped as car_equipped
+from .simulation import record_motion, refresh_display, signal_states, vehicle_row
 
 
 def read_routes(path: str) -> Dict[str, List[str]]:
@@ -369,7 +371,7 @@ class SumoWorld:
                     equipped = False
                 self.glosa_equipped += equipped
             else:
-                equipped = self.rng.random() < self.penetration
+                equipped = car_equipped(self.seed, vid, self.penetration)
             self.departed += 1
             # The time asked to enter: SUMO's scheduled departure, so a car that waited because the
             # entry was full has that wait in its travel time (GreenWave's departDelay).
