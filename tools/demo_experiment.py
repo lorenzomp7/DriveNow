@@ -51,6 +51,7 @@ def run(seed: int, penetration: float, minutes: float, demand: float, drain: flo
         control: str = "fixed") -> dict:
     sim = Simulation(demo_city(), SimConfig(demand=demand, penetration=penetration, seed=seed,
                                             entry_queue=not old_count, control=control))
+    sim.keep_arrivals = True   # the hash below is of the whole list
     t0 = time.time()
     sim.run(minutes * 60)
     if drain > 0:

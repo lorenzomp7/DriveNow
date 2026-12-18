@@ -398,3 +398,25 @@ def test_double_parked_cars_have_negative_ids_outside_the_trips():
     trips = {i for i in ids if i >= 0}
     assert parked and trips
     assert len(parked) == len(set(parked))
+
+
+def test_released_arrivals_are_dropped_but_ids_and_times_stay_the_same(monkeypatch):
+    import drivenow.simulation as simmod
+    monkeypatch.setattr(simmod, "ARRIVAL_TRIM", 20)
+
+    def make(keep):
+        s = Simulation(demo_city(), SimConfig(seed=5, demand=240, dt=1.0))
+        s.keep_arrivals = keep
+        return s
+
+    kept, trimmed = make(True), make(False)
+    for _ in range(3):                      # 30 simulated minutes, in pieces (the real demo runs for hours)
+        kept.run(600)
+        trimmed.run(600)
+    assert kept.generated == trimmed.generated and kept.generated > 100
+    assert trimmed._arrivals_dropped > 100
+    assert len(trimmed._arrivals) < 0.5 * len(kept._arrivals)   # bounded: a block ahead plus a few released
+    off = trimmed._arrivals_dropped
+    assert off + len(trimmed._arrivals) == len(kept._arrivals)
+    assert kept._arrivals[off:off + len(trimmed._arrivals)] == trimmed._arrivals   # same ids, same instants
+    assert [a.vid for a in kept._arrivals] == list(range(kept._arrivals[0].vid, kept._arrivals[0].vid + len(kept._arrivals)))

@@ -270,6 +270,7 @@ class GroupStats:
 
 ARRIVAL_BLOCK = 600.0       # s of arrivals made at a time (and the unit of their random streams)
 ARRIVAL_LOOKAHEAD = 60.0    # s: the next block is made when the clock is this close to the end of the last
+ARRIVAL_TRIM = 500          # released arrivals are thrown away once there are this many (memory of the always-on demo)
 
 
 def equipped(seed: int, vid, penetration: float) -> bool:
@@ -406,6 +407,8 @@ class Simulation:
         # The cars that will ask to enter, made ahead from seed and demand (see generate_arrivals).
         self._arrivals: List[Arrival] = []
         self._arrivals_next = 0          # the first not yet released
+        self._arrivals_dropped = 0       # released ones thrown away (the always-on demo would grow forever)
+        self.keep_arrivals = False       # experiments that hash the whole list keep every arrival
         self._arrivals_until = 0.0       # s up to which they exist
         self._arrivals_demand = config.demand
         self._extend_arrivals(ARRIVAL_BLOCK)
@@ -438,7 +441,8 @@ class Simulation:
 
     def _extend_arrivals(self, until: float) -> None:
         self._arrivals += generate_arrivals(self.net, self.cfg.demand, self.cfg.dt, self.cfg.seed,
-                                            self._arrivals_until, until, len(self._arrivals))
+                                            self._arrivals_until, until,
+                                            self._arrivals_dropped + len(self._arrivals))
         self._arrivals_until = until
 
     def _refresh_arrivals(self) -> None:
@@ -932,6 +936,10 @@ class Simulation:
             return
         generate = self.generate_until is None or self.t < self.generate_until - 1e-9
         self._refresh_arrivals()
+        if not self.keep_arrivals and self._arrivals_next >= ARRIVAL_TRIM:
+            del self._arrivals[:self._arrivals_next]
+            self._arrivals_dropped += self._arrivals_next
+            self._arrivals_next = 0
         while self._arrivals_next < len(self._arrivals) and self._arrivals[self._arrivals_next].t <= self.t + 1e-6:
             a = self._arrivals[self._arrivals_next]
             self._arrivals_next += 1
