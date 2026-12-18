@@ -36,7 +36,20 @@ LAT_PASSO_U = 18_000        # micro-degrees of latitude of a row (0.018 degrees,
 MARGINE_M = 300.0           # m: the data of a cell reach this far beyond its edges, so that roads stay whole
 _MU = 1_000_000
 _RIGHE = 10_000             # rows from -90 to 90 (the last one is a little taller)
+AUTOSTRADE_MAX = 8          # motorways kept for a cell: each one costs 3 requests to the Autobahn API per reading
+_REF_AUTOSTRADA = re.compile(r"A[0-9]{1,3}")
 _CODICE = re.compile(r"(\d{1,4})_(\d{1,9})")
+
+
+def autostrade_valide(refs) -> List[str]:
+    """The motorway refs that can go in an Autobahn URL: only ``A`` and 1-3 digits (after removing spaces and upper-casing),
+    no duplicates, at most ``AUTOSTRADE_MAX`` (the first in sorted order)."""
+    buone = set()
+    for r in refs if isinstance(refs, (list, tuple, set)) else ():
+        r = "".join(str(r).split()).upper()
+        if _REF_AUTOSTRADA.fullmatch(r):
+            buone.add(r)
+    return sorted(buone)[:AUTOSTRADE_MAX]
 
 
 def _riga(j: int) -> Tuple[int, int]:
@@ -215,9 +228,7 @@ def costruisci(codice: str, risposta: dict, adesso: float) -> dict:
         nome = tags.get("name") or tags.get("ref") or ""
         if tipo == "motorway":
             for r in str(tags.get("ref", "")).split(";"):
-                r = r.replace(" ", "")
-                if r:
-                    autostrade.add(r)
+                autostrade.add(r)
         if tags.get("junction") in _ROTONDA:
             rotonde.update(nds)
         for verso in versi:
@@ -264,7 +275,7 @@ def costruisci(codice: str, risposta: dict, adesso: float) -> dict:
     return {"versione": VERSIONE, "cella": codice,
             "riquadro_dati": [round(v, 6) for v in (sud, ovest, nord, est)],
             "giorno": int(adesso // 86400), "fonte": FONTE, "geo": geo,
-            "nodi": elenco, "strade": strade, "autostrade": sorted(autostrade)}
+            "nodi": elenco, "strade": strade, "autostrade": autostrade_valide(autostrade)}
 
 
 def rete_da_dati(dati: dict) -> Network:
@@ -446,7 +457,7 @@ def mondo_da_dati(dati: dict, tempi_fn=None) -> MondoCella:
     advisor.signal_fault_fn = con_lock(flotta.signal_fault)
     advisor.segment_speed_fn = con_lock(flotta.segment_speed)
     return MondoCella(dati["cella"], rete, Abbinatore(rete), advisor, flotta, punti(rete),
-                      tuple(dati["riquadro_dati"]), list(dati.get("autostrade", [])), lock)
+                      tuple(dati["riquadro_dati"]), autostrade_valide(dati.get("autostrade", [])), lock)
 
 
 class Celle:

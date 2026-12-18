@@ -387,3 +387,34 @@ def test_errore_imprevisto_dello_scarico_conta_come_errore_di_cella(tmp_path, er
     assert c._errori_cella[codice] == 1 and c._errori_di_fila == 1
     assert c._pausa_fino == ora.t + 60.0               # pausa esponenziale
     assert codice in c._da_costruire and codice not in c._in_costruzione
+
+
+# -- ref delle autostrade (giro 1, Reviewer 1) -------------------------------------------------------------------------
+
+def _con_refs(refs):
+    r = risposta_overpass(45.0, 9.0, autostrada=True)
+    r["elements"] = [e for e in r["elements"] if not (e["type"] == "way" and e["id"] == 3000)]
+    for k, ref in enumerate(refs):
+        r["elements"].append({"type": "way", "id": 5000 + k, "nodes": [301, 302], "tags": {"highway": "motorway", "ref": ref}})
+    return r
+
+
+@pytest.mark.parametrize("ref,atteso", [("A1/../x", []), ("A1?x=1", []), ("A1\n", ["A1"]), ("A 7;A1/x;B3;A1234;A", ["A7"]),
+                                        ("a9", ["A9"]), ("A1#f", []), ("A1%2F", []), ("A\u0661", [])])
+def test_solo_ref_a_cifre_entrano_nell_url_autobahn(ref, atteso):
+    dati = cells.costruisci(codice_cella(45.0, 9.0), _con_refs([ref]), 20805 * 86400.0)
+    assert dati["autostrade"] == atteso
+
+
+def test_tetto_alle_autostrade_di_una_cella():
+    refs = [f"A{k}" for k in range(10, 30)]
+    dati = cells.costruisci(codice_cella(45.0, 9.0), _con_refs(refs), 20805 * 86400.0)
+    assert len(dati["autostrade"]) == cells.AUTOSTRADE_MAX == 8
+
+
+def test_un_file_di_cella_con_autostrade_cattive_non_arriva_all_url():
+    dati = cells.costruisci(codice_cella(45.0, 9.0), risposta_overpass(45.0, 9.0), 20805 * 86400.0)
+    dati["autostrade"] = ["A1/../x", "A7", "A1?x=1"] + [f"A{k}" for k in range(20, 40)]
+    m = cells.mondo_da_dati(dati)
+    assert len(m.autostrade) == 8 and "A1/../x" not in m.autostrade
+    assert all(cells._REF_AUTOSTRADA.fullmatch(a) for a in m.autostrade)
