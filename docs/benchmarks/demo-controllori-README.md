@@ -1,0 +1,7 @@
+# Confronto dei controllori sulla città demo (voce 23)
+
+Comando: `python tools/demo_experiment.py --compare-controls --seeds 1 2 3 --minutes 10 --drain 10 --out docs/benchmarks/demo-controllori` (file `demo-controllori.json` con una riga per corsa, `demo-controllori.md` con le tabelle). Simulatore interno, città demo, 220 auto/h per ingresso, 10 min di traffico più svuotamento, nessun riscaldamento (si conta dall'inizio), 3 semi, 18 corse, tutti i viaggi finiti.
+Con 0 % e 100 % di auto DriveNow: con i piani adattivi il tempo di viaggio scende (circa 92 s contro 110 s a piano fisso senza DriveNow), ma con DriveNow le fermate non calano (1,48 contro 0,64 a piano fisso): il consiglio usa solo le finestre certe, che con un controllore adattivo sono brevi (fino alla prossima decisione), e l'energia dei freni resta più alta (43 kJ contro 26 kJ).
+Max Pressure e «coda più lunga» danno numeri identici: in una corsa di controllo (seme 1, 900 auto/h, 600 s) su 372 decisioni le due regole non hanno mai scelto una fase diversa, perché nella città demo i gruppi hanno gli stessi archi a valle e una coda domina l'altra; le regole differiscono solo nei test con code costruite.
+Tre semi e 10 minuti dicono la direzione, non sono una prova; la domanda è bassa e non è stata variata, i controllori non sono stati tarati.
+Le corse con SUMO e LibSignal non sono state fatte (non ci sono in questo ambiente).

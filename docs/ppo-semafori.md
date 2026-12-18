@@ -197,8 +197,32 @@ certa data. Con il giallo giusto e osservazioni sfasate rispetto ai cambi nessun
 allarme. Con verde massimo 30 s, in questa corsa, l'attesa del verde non ha dato finestre
 certe.
 
-Resta del punto 7: lo stesso calcolo per `AdaptivePlan` nel simulatore interno (dopo il
-punto 23) e i programmi con più di due verdi (punto 61).
+### Punto 7, parti 2 e 3: `AdaptivePlan` e programmi con più di due verdi
+
+Il punto 7 è chiuso con le voci 23 e 61, con questi limiti.
+
+- **`AdaptivePlan` nel simulatore interno** (`drivenow/signals.py`, opzione `--control
+  maxpressure|longest`). Decide ogni 5 s, giallo 3 s, verde da 10 a 60 s. Le sue finestre sono
+  le *certe* di `committed_windows(..., between=None)`: dallo stato dell'ultimo aggiornamento fino
+  alla prossima decisione. Durante il giallo il verde in arrivo è già deciso (non è un dato
+  futuro) e conta dal suo inizio. **Non ci sono finestre probabili**: un rosso senza finestra certa
+  dà `[]`, cioè il consiglio di fermarsi. Le code che il controllore legge (auto sotto 2 m/s) sono
+  i suoi sensori e non entrano nella previsione. Prova nel simulatore (`tests/test_simulation.py`):
+  600 s con il 100 % di auto DriveNow, due semi e due controllori, 0 s di verde promesso falso.
+- **Più di due verdi** (`committed_windows(..., between=...)`, `CommittedSignalSource(order=...)`).
+  I gialli si riconoscono dai colori (`y`/`Y`), non dall'indice. Con `order="free"` (default)
+  l'agente può scegliere qualunque fase: con più di due verdi un movimento in rosso non ha
+  finestre certe, solo probabili. Con `order="fixed"` (ordine del programma, ogni fase mostrata
+  almeno `min_green`) si sommano i minimi e i massimi delle fasi intermedie; **una fase saltata
+  dall'agente non è coperta** (usare `free`). Con due verdi il risultato è quello di prima.
+- **Letture dai colori** (`state_from="colors"`, quello di LibSignal): con più di due verdi la
+  fonte non dà nulla (None); servono i due verdi di prima. Con `state_from="program"` le luci
+  con più di due verdi funzionano, se ogni verde è seguito da un solo giallo.
+- **Non verificato**: `tools/libsignal_smoke.py` su una rete LibSignal con più di due verdi non è
+  stato eseguito (LibSignal e SUMO non ci sono in questo ambiente); `tools/ppo_bench.py` con il
+  salto al primo giallo letto dal programma non è stato eseguito (serve SUMO), è provata solo
+  la funzione pura `yellow_after`.
+- Confronto dei tre controllori sulla città demo: `docs/benchmarks/demo-controllori.*`.
 
 ## Verifica
 

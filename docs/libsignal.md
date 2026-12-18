@@ -134,8 +134,10 @@ bridge = LibSignalAdvisor(world, timing=AgentTiming(min_green=5, max_green=30, y
 - Colori letti più di `max_age` (0,5 s) prima della richiesta non danno finestre.
 - `timing`, `windows_fn` e `learn_signals` si escludono a vicenda; `mode` senza `timing` è
   un errore. Serve il file della rete (`world.net` o `net_path=`) per conoscere i movimenti.
-  Funziona con programmi a due verdi (verde, giallo, verde, giallo) come le griglie di
-  `data/sumo/`.
+  Dai colori (`state_from="colors"`) funziona con programmi a due verdi come le griglie di
+  `data/sumo/`; le luci con più di due verdi non danno finestre (None). Con
+  `state_from="program"` e `order="free"|"fixed"` anche più di due verdi (punto 61, vedi
+  `docs/ppo-semafori.md`); su una rete LibSignal con più verdi non è stato provato.
 
 Lo stesso `drivenow.committed.CommittedSignalSource(world.eng, rete, AgentTiming(...),
 mode="certain")` si può passare come `windows_fn`. In generale, se la
