@@ -154,9 +154,11 @@ class AdaptivePlan:
     ``(in, downstream)``). Longest: the phase whose green groups have the longest queue on the
     approach. A tie keeps the phase on, then takes the lowest index. No random numbers.
 
-    Rules: a green lasts at least ``min_green`` (nothing is decided before), at most ``max_green``
-    (the first decision from then on switches, to the best of the other phases); a change goes
-    through ``yellow`` seconds of yellow, then the new green begins (``since`` is its exact start).
+    Rules: a green lasts at least ``min_green`` (nothing is decided before) and never more than
+    ``max_green``: the change is forced at the last decision for which the green does not pass the
+    maximum (when ``elapsed + delta > max_green``), to the best of the other phases. A change goes
+    through ``yellow`` seconds of yellow and ``all_red`` of all red, then the new green begins
+    (``since`` is its exact start). With the defaults a green lasts from 10 s (never less) to 60 s.
 
     The future is not known, only what the rules commit the plan to: ``green_windows`` gives the
     *certain* windows only (``committed.committed_windows`` with a free choice of phase, as for any
@@ -166,7 +168,7 @@ class AdaptivePlan:
     """
 
     def __init__(self, greens: List[Dict[str, str]], control: str, delta: float = 5.0, yellow: float = 3.0,
-                 min_green: float = 10.0, max_green: float = 60.0) -> None:
+                 min_green: float = 10.0, max_green: float = 60.0, all_red: float = 0.0) -> None:
         if control not in CONTROLS[1:]:
             raise ValueError(f"control is one of {CONTROLS[1:]}, not {control!r}")
         if len(greens) < 2:
@@ -174,7 +176,7 @@ class AdaptivePlan:
         self.greens = [dict(g) for g in greens]
         self.control = control
         self.delta = delta
-        self.timing = AgentTiming(min_green=min_green, max_green=max_green, yellow=yellow, all_red=0.0,
+        self.timing = AgentTiming(min_green=min_green, max_green=max_green, yellow=yellow, all_red=all_red,
                                   decision_interval=delta, decision_offset=0.0)
         self._on = [{g for g, c in ph.items() if c == "G"} for ph in self.greens]
         self.groups: List[str] = []
@@ -190,11 +192,20 @@ class AdaptivePlan:
 
     @classmethod
     def from_plan(cls, plan: SignalPlan, control: str, **kwargs) -> "AdaptivePlan":
-        """The green phases of a fixed plan: those with a G and no y."""
+        """The green phases of a fixed plan (those with a G and no y) and its all red: the first
+        phase with neither G nor y that follows a yellow. ``all_red`` can be given to override it."""
         greens = []
+        all_red = None
+        prev_yellow = False
         for ph in plan.phases:
-            if any(c == "G" for c in ph.states.values()) and not any(c == "y" for c in ph.states.values()):
+            has_g = any(c == "G" for c in ph.states.values())
+            has_y = any(c == "y" for c in ph.states.values())
+            if has_g and not has_y:
                 greens.append({g: "G" if ph.states.get(g) == "G" else "r" for g in plan.groups})
+            elif not has_g and not has_y and prev_yellow and all_red is None:
+                all_red = ph.duration
+            prev_yellow = has_y
+        kwargs.setdefault("all_red", all_red or 0.0)
         return cls(greens, control, **kwargs)
 
     @property
@@ -203,24 +214,33 @@ class AdaptivePlan:
 
     # -- deciding ---------------------------------------------------------------------------
 
-    def _score(self, i: int, queues: Dict[str, Tuple[float, float]]) -> float:
-        qs = [queues.get(g, (0.0, 0.0)) for g in self.greens[i] if g in self._on[i]]
+    def _score(self, i: int, queues: Dict[str, Tuple[float, float]],
+               movements: Optional[Dict[str, List[Tuple[float, float]]]] = None) -> float:
+        groups = [g for g in self.greens[i] if g in self._on[i]]
         if self.control == "maxpressure":
-            return sum(a - b for a, b in qs)
-        return max((a for a, _ in qs), default=0.0)
+            total = 0.0
+            for g in groups:
+                if movements is not None and g in movements:     # per movement: queue in minus queue out
+                    total += sum(a - b for a, b in movements[g])
+                else:                                            # no detail: the group's figures
+                    a, b = queues.get(g, (0.0, 0.0))
+                    total += a - b
+            return total
+        return max((queues.get(g, (0.0, 0.0))[0] for g in groups), default=0.0)
 
     def _finish_yellow(self, x: float) -> None:
         if self.nxt is not None and self.y_end <= x + EPS:
             self.cur, self.since, self.nxt = self.nxt, self.y_end, None
 
-    def _decide(self, d: float, queues: Dict[str, Tuple[float, float]]) -> None:
+    def _decide(self, d: float, queues: Dict[str, Tuple[float, float]],
+                movements: Optional[Dict[str, List[Tuple[float, float]]]] = None) -> None:
         if self.nxt is not None:
             return                                   # a yellow is under way
         elapsed = d - self.since
         if elapsed < self.timing.min_green - EPS:
             return
-        scores = [self._score(i, queues) for i in range(len(self.greens))]
-        forced = self.timing.max_green is not None and elapsed >= self.timing.max_green - EPS
+        scores = [self._score(i, queues, movements) for i in range(len(self.greens))]
+        forced = self.timing.max_green is not None and elapsed + self.delta > self.timing.max_green + EPS
         others = [j for j in range(len(scores)) if j != self.cur]
         if forced:
             best = max(others, key=lambda j: (scores[j], -j))
@@ -229,17 +249,21 @@ class AdaptivePlan:
             best = self.cur if scores[self.cur] >= top - 1e-9 else min(j for j in range(len(scores))
                                                                        if scores[j] >= top - 1e-9)
         if best != self.cur:
-            self.nxt, self.y_start, self.y_end = best, d, d + self.timing.yellow
+            self.nxt, self.y_start, self.y_end = best, d, d + self.timing.yellow + self.timing.all_red
 
-    def update(self, t: float, queues: Dict[str, Tuple[float, float]]) -> None:
+    def update(self, t: float, queues: Dict[str, Tuple[float, float]],
+               movements: Optional[Dict[str, List[Tuple[float, float]]]] = None) -> None:
         """Advance to time ``t`` (never back) with the queues read now: group -> (stopped cars on
-        the approach, stopped cars downstream, as a mean). Decisions due since the last call are made."""
+        the approach, stopped cars downstream, as a mean). ``movements``, if given, is group -> one
+        (stopped cars of that movement on the approach, stopped cars on the road it leads to) for
+        each movement of the group: Max Pressure then sums those differences. Decisions due since
+        the last call are made."""
         if t < self.t_u - EPS:
             raise ValueError("time must not go back")
         d = self._last_d + self.delta
         while d <= t + EPS:
             self._finish_yellow(d)
-            self._decide(d, queues)
+            self._decide(d, queues, movements)
             self._last_d = d
             d += self.delta
         self._finish_yellow(t)
@@ -257,14 +281,16 @@ class AdaptivePlan:
         if self.nxt is None:
             return "G" if on else "r"
         if on:
-            return "G" if group in self._on[self.nxt] else "y"
+            if group in self._on[self.nxt]:
+                return "G"
+            return "y" if t < self.y_start + self.timing.yellow - EPS else "r"    # then all red
         return "r"
 
     def time_to_change(self, t: float, group: str) -> Tuple[float, str]:
         """In a yellow: the seconds left and ``r``; otherwise no countdown (the plan does not know)."""
         st = self.state(t, group)
         if st == "y":
-            return max(self.y_end - t, 0.0), "r"
+            return max(self.y_start + self.timing.yellow - t, 0.0), "r"
         return math.inf, st
 
     def green_windows(self, t: float, group: str, horizon: float = 240.0) -> List[Window]:

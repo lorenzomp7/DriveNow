@@ -214,7 +214,7 @@ def _two_roads(bs_stopped):
 
 def test_the_controller_reads_the_stopped_cars_on_the_approaches():
     # Group B starts red with three cars standing at the line, A has none: at the first decision
-    # allowed (10 s) Max Pressure gives B the green: yellow for A at 10 s, green for B from 13 s.
+    # allowed (10 s) Max Pressure gives B the green: yellow for A at 10 s, all red, green for B from 15 s.
     sim = Simulation(_two_roads(3), SimConfig(demand=0, control="maxpressure"))
     for i, pos in enumerate((395.0, 385.0, 375.0)):
         sim.vehicles.append(Vehicle(i, ["b", "e"], False, 0.0, pos=pos, v=0.0))
@@ -224,7 +224,9 @@ def test_the_controller_reads_the_stopped_cars_on_the_approaches():
     sim.run(0.6)
     assert plan.state(sim.t, "A") == "y"
     sim.run(3.0)
-    assert plan.state(sim.t, "B") == "G"
+    assert plan.state(sim.t, "B") == "r"           # the plan's 2 s of all red (t = 13.4)
+    sim.run(2.0)
+    assert plan.state(sim.t, "B") == "G"           # green from 15 s
 
 
 @pytest.mark.parametrize("control", ["maxpressure", "longest"])
@@ -279,3 +281,30 @@ def test_adaptive_lights_promise_no_false_green_to_the_advice(control, seed):
     assert false_s == 0.0
     done = sim.stats[True].summary()["trips"]
     assert done > 0
+
+
+def test_the_controller_reads_each_movement_with_its_own_downstream_queue():
+    # Two approaches, two different exits: a -> e1 and b -> e2. Four cars stand on e1 (the exit of a),
+    # none on e2; two stand on a and three on b. Pressure: a 2 - 4 = -2, b 3 - 0 = 3.
+    nodes = {"A": Node("A", -400, 0, BORDER, radius=0), "B": Node("B", 0, -400, BORDER, radius=0),
+             "J": Node("J", 0, 0, SIGNAL, radius=0), "E1": Node("E1", 400, 0, BORDER, radius=0),
+             "E2": Node("E2", 0, 400, BORDER, radius=0)}
+    edges = {"a": Edge("a", "A", "J", 400, 14.0, [(-400, 0), (0, 0)], next_edges=["e1"]),
+             "b": Edge("b", "B", "J", 400, 14.0, [(0, -400), (0, 0)], next_edges=["e2"]),
+             "e1": Edge("e1", "J", "E1", 400, 14.0, [(0, 0), (400, 0)]),
+             "e2": Edge("e2", "J", "E2", 400, 14.0, [(0, 0), (0, 400)])}
+    nodes["J"].plan = two_group_plan(40, 40, groups=("A", "B"))
+    nodes["J"].group_of = {"a": "A", "b": "B"}
+    sim = Simulation(Network(nodes, edges), SimConfig(demand=0, control="maxpressure"))
+    n = 0
+    for edge, route, count in (("a", ["a", "e1"], 2), ("b", ["b", "e2"], 3), ("e1", ["e1"], 4)):
+        for k in range(count):
+            sim.vehicles.append(Vehicle(n, route, False, 0.0, idx=route.index(edge), pos=50.0 + 10 * k, v=0.0))
+            n += 1
+    seen = {}
+    plan = sim.net.nodes["J"].plan
+    real = plan.update
+    plan.update = lambda t, q, movements=None: (seen.update(q=q, m=movements), real(t, q, movements))
+    sim._control(sim._by_edge())
+    assert seen["q"]["A"][0] == 2.0 and seen["q"]["B"][0] == 3.0
+    assert seen["m"]["A"] == [(2.0, 4.0)] and seen["m"]["B"] == [(3.0, 0.0)]

@@ -51,7 +51,7 @@ def test_rules_hold_over_1000_seconds(control, seed):
         assert len(greens) > 3, "the light must change now and then"
         for begin, length in greens[1:-1]:           # the first and last may be cut by the run
             assert length >= 10.0 - DT, (g, begin, length)         # minimum green
-            assert length <= 60.0 + 5.0 + DT, (g, begin, length)   # the first decision after 60 s ends it
+            assert length <= 60.0 + DT, (g, begin, length)         # maximum green: never more than 60 s
         for begin, length in runs(log, g, "y")[:-1]:
             assert abs(length - 3.0) <= DT + 1e-6, (g, begin, length)      # yellow 3 s
             assert abs(begin - round(begin / 5.0) * 5.0) < 1e-6, (g, begin)  # only at multiples of 5 s
@@ -208,3 +208,103 @@ def test_update_refuses_time_going_back():
     plan.update(5.0, {})
     with pytest.raises(ValueError):
         plan.update(4.0, {})
+
+
+# ---------------------------------------------------------------- real maximum green (giro 2, punto 5)
+def test_a_green_never_lasts_more_than_the_maximum_even_when_it_starts_after_the_yellow():
+    plan = AdaptivePlan(TWO, "longest")
+    q = {"NS": (2.0, 0.0), "EW": (2.0, 0.0)}      # tied: only the maximum changes the phase
+    seen = {}
+    t = 0.0
+    while t < 125.0:
+        t = round(t + DT, 6)
+        plan.update(t, q)
+        for g in ("NS", "EW"):
+            if plan.state(t, g) == "y":
+                seen.setdefault(g, t)
+    assert abs(seen["NS"] - 60.0) < 1e-6          # green 0..60: 55 + 5 is not above 60, 60 + 5 is
+    # the second green begins at 63: at 115 it is 52 s old (57 <= 60: goes on), at 120 it is 57 s old
+    assert abs(seen["EW"] - 120.0) < 1e-6
+    assert 120.0 - 63.0 <= 60.0                   # 57 s: under the maximum, not 62
+
+
+def test_the_minimum_green_is_still_ten_seconds():
+    plan = AdaptivePlan(TWO, "longest")
+    ew = {"NS": (0, 0), "EW": (9, 0)}
+    at(plan, 5.0, ew)
+    assert plan.state(5.0, "NS") == "G"                     # decision at 5: the green is 5 s old
+    at(plan, 10.0, ew)
+    assert plan.state(10.0, "NS") == "y"                    # decision at 10: 10 s, may change
+    ns = {"NS": (9, 0), "EW": (0, 0)}
+    at(plan, 20.0, ns)                                      # EW green began at 13: at 15 it is 2 s, at 20 it is 7 s
+    assert plan.state(20.0, "EW") == "G"
+    at(plan, 25.0, ns)
+    assert plan.state(25.0, "EW") == "y"                    # at 25 it is 12 s old: >= 10
+
+
+# ---------------------------------------------------------------- all red (giro 2, punto 4)
+def test_from_plan_keeps_the_all_red_of_the_fixed_plan():
+    fixed = two_group_plan(30, 30, yellow=3.0, all_red=2.0, groups=("NS", "EW"))
+    plan = AdaptivePlan.from_plan(fixed, "longest")
+    assert plan.timing.all_red == 2.0 and plan.timing.yellow == 3.0
+    assert AdaptivePlan.from_plan(two_group_plan(30, 30, all_red=0.0), "longest").timing.all_red == 0.0
+    q = {"NS": (0.0, 0.0), "EW": (6.0, 0.0)}
+    at(plan, 10.0, q)                                       # decided at 10: yellow 10-13, all red 13-15, EW from 15
+    assert plan.state(10.0, "NS") == "y"
+    at(plan, 12.8, q)
+    assert plan.state(12.8, "NS") == "y"
+    at(plan, 13.2, q)
+    assert plan.state(13.2, "NS") == "r" and plan.state(13.2, "EW") == "r"      # all red
+    at(plan, 14.8, q)
+    assert plan.state(14.8, "EW") == "r"
+    at(plan, 15.0, q)
+    assert plan.state(15.0, "EW") == "G"
+
+
+def test_the_all_red_delays_the_certain_green():
+    plan = AdaptivePlan.from_plan(two_group_plan(30, 30, all_red=2.0, groups=("NS", "EW")), "longest")
+    at(plan, 10.0, {"NS": (0.0, 0.0), "EW": (6.0, 0.0)})
+    # EW green from 15 (5 s from now), at least ten seconds: the first decision from 25 is at 25 -> 15 s from now
+    assert plan.green_windows(10.0, "EW", 200.0) == [(5.0, 15.0)]
+    assert plan.green_windows(10.0, "NS", 200.0) == []
+
+
+@pytest.mark.parametrize("seed", [1, 2, 3])
+def test_no_false_green_with_an_all_red(seed):
+    plan = AdaptivePlan.from_plan(two_group_plan(30, 30, all_red=2.0, groups=("NS", "EW")), "maxpressure")
+    rng = random.Random(seed)
+    promised, truth = [], {}
+    for k in range(1, int(600 / DT) + 1):
+        t = round(k * DT, 6)
+        plan.update(t, random_queues(rng, ("NS", "EW")))
+        truth[k] = {g: plan.state(t, g) for g in ("NS", "EW")}
+        for g in ("NS", "EW"):
+            promised += [(g, t + s, t + e) for s, e in plan.green_windows(t, g, 120.0)]
+    assert promised
+    for g, s, e in promised:
+        x = math.ceil((s + 0.01) / DT - 1e-9) * DT
+        while x < e - 0.01 and x < 600.0:
+            assert truth[round(x / DT)][g] == "G", (g, s, e, x)
+            x += DT
+
+
+# ---------------------------------------------------------------- Max Pressure per movement (giro 2, punto 3)
+def test_max_pressure_counts_each_movement_and_differs_from_the_longest_queue():
+    # NS has the longest queue (6) but both its movements lead into full roads (3 and 3 stopped there):
+    # pressure (3-3) + (3-3) = 0. EW has 4 cars and free exits: (2-0) + (2-0) = 4.
+    queues = {"NS": (6.0, 3.0), "EW": (4.0, 0.0)}
+    movements = {"NS": [(3.0, 3.0), (3.0, 3.0)], "EW": [(2.0, 0.0), (2.0, 0.0)]}
+    mp, lq = AdaptivePlan(TWO, "maxpressure"), AdaptivePlan(TWO, "longest")
+    for plan in (mp, lq):
+        t = 0.0
+        while t < 10.0 - 1e-9:
+            t = round(t + DT, 6)
+            plan.update(t, queues, movements)
+    assert mp.state(10.0, "NS") == "y"          # Max Pressure switches to EW
+    assert lq.state(10.0, "NS") == "G"          # the longest queue stays with NS
+
+
+def test_without_movements_max_pressure_uses_the_group_figures():
+    plan = AdaptivePlan(TWO, "maxpressure")
+    at(plan, 10.0, {"NS": (1.0, 0.0), "EW": (7.0, 2.0)})
+    assert plan.state(10.0, "NS") == "y"

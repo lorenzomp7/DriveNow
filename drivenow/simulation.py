@@ -453,17 +453,31 @@ class Simulation:
 
     def _control(self, by_edge: Dict[str, List[Vehicle]]) -> None:
         """The adaptive lights read their sensors: cars standing (slower than ``STOPPED``) on each
-        approach, and the mean of those standing on the roads downstream. The controllers' own
-        sensors: they do not enter the advice (that gets only the certain windows)."""
+        approach, split by the road each is going to take, and those standing on that road. Per
+        group: (cars standing on its approaches, mean of those standing on the roads downstream);
+        per movement (approach, road out): (cars standing on the approach that go that way, cars
+        standing on the road out), which Max Pressure subtracts. The controllers' own sensors:
+        they do not enter the advice (that gets only the certain windows)."""
         def standing(edge: str) -> int:
             return sum(1 for v in by_edge.get(edge, ()) if v.v < STOPPED)
 
         for node, groups in self._adaptive:
-            queues = {}
+            queues, movements = {}, {}
             for g, (ins, outs) in groups.items():
                 down = sum(standing(e) for e in outs) / len(outs) if outs else 0.0
                 queues[g] = (float(sum(standing(e) for e in ins)), down)
-            node.plan.update(self.t, queues)
+                moves = []
+                for e in ins:
+                    going: Dict[Optional[str], int] = {}
+                    for v in by_edge.get(e, ()):
+                        if v.v < STOPPED:
+                            nxt = v.route[v.idx + 1] if v.idx + 1 < len(v.route) else None
+                            going[nxt] = going.get(nxt, 0) + 1
+                    for x in self.net.edges[e].next_edges:
+                        moves.append((float(going.pop(x, 0)), float(standing(x))))
+                    moves += [(float(n), 0.0) for n in going.values()]   # leaving the network, or a road not listed
+                movements[g] = moves
+            node.plan.update(self.t, queues, movements)
 
     # -- one step ---------------------------------------------------------------
 
