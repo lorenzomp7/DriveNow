@@ -31,6 +31,8 @@ DECIMALI = 5
 GRIGLIA = 0.001
 KM_PER_GRADO = 111.32
 VERSIONE = 1
+ISTANTANEA_MIN_S = 20 * 3600.0          # a copy is renewed at the earliest 20 h after the last reading, if the local day changed
+ISTANTANEA_MAX_S = 24 * 3600.0          # ... and in any case after 24 h (a clock that goes back never renews)
 ATTRIBUZIONE_MAPPA = "Mappa: © OpenStreetMap, ODbL"
 ATTRIBUZIONE_SEMAFORI = "Semafori: Freie und Hansestadt Hamburg, LSBG, dl-de/by-2-0"
 
@@ -157,7 +159,7 @@ class DatiRicavati:
         self.limite = limite or LimiteMinuto(RICHIESTE_MINUTO, now=now, quando_pieno="sfratta")
         self._lock = threading.Lock()                       # only for the dictionaries below: never held while calling an archive
         self._cache: Dict[tuple, Tuple[float, bytes]] = {}
-        self._istantanee: Dict[tuple, tuple] = {}           # (fascia, tipo_giorno) -> (giorno locale, t della lettura, righe)
+        self._istantanee: Dict[tuple, tuple] = {}           # ("traffico" | "semafori", fascia, tipo_giorno) -> (giorno locale, t, dati)
         self._forme_lock = threading.Lock()
         self._forme: Optional[Dict[str, tuple]] = None
 
@@ -218,9 +220,14 @@ class DatiRicavati:
         ovest, sud, est, nord = bbox
         corpo = self._testa(bbox, [ATTRIBUZIONE_SEMAFORI, ATTRIBUZIONE_MAPPA], t)
         semafori = []
+        auto = self._istantanea_auto(t)
         for s in self.semafori.profili(ovest, sud, est, nord, t):
             accessi = []
             for a in sorted(s["accessi"], key=lambda a: (a["accesso"], a["verso"])):
+                if a["fonte"] == "auto":          # learned from trips: the copy of the day, never the live value
+                    a = auto.get((s["id"], a["accesso"], a["verso"]))
+                    if a is None:
+                        continue
                 classi = a["classi"]
                 if classi is None and a["fonte"] == "auto":
                     continue          # learned from a few trips: it could be one person's drive, so nothing is published
@@ -252,18 +259,34 @@ class DatiRicavati:
                 self._forme = forme
             return self._forme
 
+    def _istantanea(self, chiave: tuple, giorno: int, t: float, calcola: Callable[[], object]):
+        """A copy of derived data renewed rarely, so the difference between two readings is a day of passages and never a single
+        one: it is renewed when the local day changed AND at least 20 h passed since the last reading, or after 24 h. A clock
+        that goes back does not renew. The computation runs outside the lock; after a restart there is no copy."""
+        with self._lock:
+            i = self._istantanee.get(chiave)
+        if i is not None:
+            passato = t - i[1]
+            if not (passato >= ISTANTANEA_MAX_S or (i[0] != giorno and passato >= ISTANTANEA_MIN_S)):
+                return i[2]
+        dati = calcola()
+        with self._lock:
+            self._istantanee[chiave] = (giorno, t, dati)
+        return dati
+
     def _righe_traffico(self, fascia: str, tipo_giorno: str, giorno: int, t: float) -> list:
-        """The derived rows, a copy renewed at most once a local day (the day changes, or 24 h since the last reading): the
-        difference between two readings is then a whole day of passages, never a single one."""
-        k = (fascia, tipo_giorno)
-        with self._lock:
-            i = self._istantanee.get(k)
-        if i is not None and i[0] == giorno and 0 <= t - i[1] < 86400.0:
-            return i[2]
-        righe = self.viaggi.traffico_ricavato(fascia, tipo_giorno, PASSAGGI_MIN)
-        with self._lock:
-            self._istantanee[k] = (giorno, t, righe)
-        return righe
+        return self._istantanea(("traffico", fascia, tipo_giorno), giorno, t,
+                                lambda: self.viaggi.traffico_ricavato(fascia, tipo_giorno, PASSAGGI_MIN))
+
+    def _istantanea_auto(self, t: float) -> Dict[tuple, dict]:
+        """The approaches learned from trips (``fonte == "auto"``) of the whole network for the band and kind of day of ``t``,
+        by (light, approach, direction): the same copy of the day as the roads. Hamburg's public feed stays live."""
+        fascia, tipo_giorno, giorno, _ = self.semafori.classifica(t)
+
+        def calcola():
+            return {(s["id"], a["accesso"], a["verso"]): a
+                    for s in self.semafori.profili(-180.0, -90.0, 180.0, 90.0, t) for a in s["accessi"] if a["fonte"] == "auto"}
+        return self._istantanea(("semafori", fascia, tipo_giorno), giorno, t, calcola)
 
     def _traffico(self, bbox, t: float) -> bytes:
         ovest, sud, est, nord = bbox

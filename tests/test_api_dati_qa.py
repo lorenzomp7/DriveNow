@@ -1,5 +1,7 @@
 """QA voce 86: casi limite di /api/dati/* oltre a tests/test_api_dati.py (bbox al limite, IP, cache piena, thread,
 archivi vuoti, finestre a cavallo del ciclo, equivalenza di SignalStore.finestre). Solo test: nessun codice di produzione."""
+import hashlib
+import hmac
 import json
 import threading
 import urllib.parse
@@ -489,9 +491,8 @@ def test_nessun_intero_esatto_oltre_ai_campi_ammessi(mondo):
 
 
 def test_istantanea_al_cambio_di_giorno_la_differenza_non_e_di_un_giorno_intero(mondo):
-    """Limite noto del coordinatore («al piu' una volta al giorno»): se la prima lettura del giorno D e' alle 23:59:30 e la
-    seguente alle 00:00:05, la differenza e' di 35 s di passaggi, non di un giorno. Qui si documenta: il test passa se la
-    differenza fra due letture e' invisibile (es. il passaggio in piu' non cambia la risposta) e fallisce se la isola."""
+    """Lettura alle 23:59:30 e seguente alle 00:00:05: il giorno locale e' cambiato ma sono passati 35 s (meno di 20 h), quindi
+    l'istantanea non si rinnova e il passaggio in piu' non e' isolabile dalla differenza."""
     riga = (mondo.a.id, "notte", "feriale", 100.0, 50.0, GIORNO_MARTEDI)
     mondo.arch.chiudi_lotto(1, 1, [riga] * 5)
     mondo.ora[0] = MARTEDI + 17 * 3600 - 30                    # 23:59:30 di martedi'
@@ -500,9 +501,7 @@ def test_istantanea_al_cambio_di_giorno_la_differenza_non_e_di_un_giorno_intero(
     mondo.ora[0] += 35
     mondo.orologio[0] += 61
     dopo = json.loads(mondo.dati.rispondi("traffico", f"bbox={BBOX}", "198.51.100.1")[1])["tratti"]
-    if prima[0]["velocita_media_kmh"] != dopo[0]["velocita_media_kmh"]:
-        pytest.xfail("BUG noto (giro 2): l'istantanea cambia a mezzanotte anche se l'ultima lettura aveva 35 s: un singolo "
-                     "passaggio e' isolabile dalla differenza della velocita' media")
+    assert prima[0]["velocita_media_kmh"] == dopo[0]["velocita_media_kmh"]
 
 
 def test_limite_sfratta_concorrenza_e_ordine():
@@ -529,3 +528,56 @@ def test_limite_sfratta_concorrenza_e_ordine():
     assert len(lim2._voci) == 2 and list(len(d) for d in lim2._voci.values()) == [2, 1]
     assert lim2.consenti("a") is None                                                # la voce a 0 s e' uscita dalla finestra: passa
     t[0] = 200.0; assert lim2.consenti("z") is None and len(lim2._voci) == 1         # tutte scadute
+
+
+# -- giro 3: istantanea dei semafori `auto`, ordine di LimiteMinuto -----------------------------------------
+
+def _accessi(mondo, ip):
+    j = json.loads(mondo.dati.rispondi("semafori", f"bbox={BBOX}", ip)[1])
+    return {a["accesso"]: a for a in j["semafori"][0]["accessi"]}
+
+
+def _passaggi_inversi(store, accesso, fonte, inizio, cicli):
+    """`cicli` cicli di 60 s con il verde dove prima era rosso (30-59): cambia il profilo."""
+    for n in range(cicli):
+        for sec in range(60):
+            store.aggiungi(SEM, accesso, "", inizio + 60 * n + sec, 60, fonte, verdi=int(sec >= 30), rossi=int(sec < 30))
+
+
+def test_accesso_auto_non_cambia_in_giornata_e_amburgo_si(mondo):
+    for sec in range(60):
+        for n in range(15):
+            mondo.sem.aggiungi(SEM, "feed", "", MARTEDI + 60 * n + sec, 60, "amburgo", verdi=int(sec < 30), rossi=int(sec >= 30))
+    prima = _accessi(mondo, "198.51.100.1")
+    assert prima[ACC]["fonte"] == "auto" and prima["feed"]["fonte"] == "amburgo"
+    for acc, fonte in ((ACC, "auto"), ("feed", "amburgo")):
+        _passaggi_inversi(mondo.sem, acc, fonte, MARTEDI + 1200, 40)
+    mondo.ora[0] += 120
+    mondo.orologio[0] += 61
+    dopo = _accessi(mondo, "198.51.100.2")
+    for k in ("verde", "cicli_classe", "aggiornato"):
+        assert dopo[ACC][k] == prima[ACC][k]                                  # la copia del giorno
+    assert dopo["feed"]["verde"] != prima["feed"]["verde"] or dopo["feed"]["cicli_classe"] != prima["feed"]["cicli_classe"]
+    # dopo il rinnovo (giorno cambiato e piu' di 20 h) l'accesso auto riflette i dati nuovi
+    for acc, fonte in ((ACC, "auto"), ("feed", "amburgo")):
+        _passaggi_inversi(mondo.sem, acc, fonte, MARTEDI + 86400 + 1200, 40)
+    mondo.ora[0] += 86400
+    mondo.orologio[0] += 61
+    nuovo = _accessi(mondo, "198.51.100.3")
+    assert (nuovo[ACC]["verde"], nuovo[ACC]["cicli_classe"], nuovo[ACC]["aggiornato"]) != \
+           (prima[ACC]["verde"], prima[ACC]["cicli_classe"], prima[ACC]["aggiornato"])
+
+
+def test_limite_ordine_per_ultimo_uso_e_sfratto_della_meno_recente():
+    t = [0.0]
+    lim = LimiteMinuto(5, now=lambda: t[0], chiavi_max=3, quando_pieno="sfratta")
+    chiave = lambda s: hmac.new(lim._chiave, s.encode(), hashlib.sha256).hexdigest()
+    for i, nome in enumerate(("a", "b", "c")):
+        t[0] = float(i); assert lim.consenti(nome) is None
+    t[0] = 3.0; assert lim.consenti("a") is None              # la prima creata e' la piu' recente
+    assert list(lim._voci)[-1] == chiave("a") and list(lim._voci)[0] == chiave("b")
+    t[0] = 4.0; assert lim.consenti("d") is None              # al tetto: esce "b", non "a"
+    assert {chiave(x) for x in ("a", "c", "d")} == set(lim._voci)
+    t[0] = 63.5          # a: 3 s, c: 2 s, d: 4 s -> scadute a e c (ultimo uso < 60.5 s fa), d no
+    assert lim.consenti("e") is None
+    assert set(lim._voci) == {chiave("d"), chiave("e")}

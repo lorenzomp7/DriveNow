@@ -193,16 +193,44 @@ def test_cache_60_secondi_e_istantanea_del_traffico_una_volta_al_giorno(mondo):
     assert t["passaggi_classe"] == "10-29" and t["affidabilita"] == "media" and t["velocita_media_kmh"] < 36.0
 
 
-def test_istantanea_si_rinnova_al_cambio_di_giorno_locale_anche_con_meno_di_24_ore(mondo):
+def test_istantanea_al_cambio_di_giorno_locale_senza_20_ore_non_si_rinnova(mondo):
     mondo.ora[0] = MARTEDI + 16 * 3600 + 3000          # 23:50 di martedi', fascia notte
     riga = (mondo.a.id, "notte", "feriale", 100.0, 50.0, GIORNO)
     mondo.arch.chiudi_lotto(1, 1, [riga] * 5)
-    assert json.loads(mondo.dati.rispondi("traffico", f"bbox={BBOX}", "198.51.100.1")[1])["tratti"][0]["passaggi_classe"] == "5-9"
+    classe = lambda ip: json.loads(mondo.dati.rispondi("traffico", f"bbox={BBOX}", ip)[1])["tratti"][0]["passaggi_classe"]
+    assert classe("198.51.100.1") == "5-9"
     mondo.arch.chiudi_lotto(1, 1, [riga] * 5)
-    mondo.ora[0] += 3 * 3600 + 300          # 02:55 di mercoledi': meno di 24 h, altro giorno locale
+    mondo.ora[0] += 3 * 3600 + 300          # 02:55 di mercoledi': altro giorno locale, ma solo 3 h dalla lettura
     mondo.orologio[0] += 61
-    j = json.loads(mondo.dati.rispondi("traffico", f"bbox={BBOX}", "198.51.100.2")[1])
-    assert j["fascia"] == "notte" and j["tratti"][0]["passaggi_classe"] == "10-29"
+    assert classe("198.51.100.2") == "5-9"
+    mondo.ora[0] += 22 * 3600          # giovedi' 00:55: altro giorno e piu' di 20 h dalla lettura
+    mondo.orologio[0] += 61
+    assert classe("198.51.100.3") == "10-29"
+
+
+_LETTURE = []
+
+
+def _contatore(dati, giorno, t, chiave=("prova",)):
+    """Quante volte il calcolo e' partito finora (la lista e' azzerata dal primo uso di ogni test)."""
+    dati._istantanea(chiave, giorno, t, lambda: _LETTURE.append(1))
+    return len(_LETTURE)
+
+
+def test_regola_di_rinnovo_20_ore_con_cambio_di_giorno_o_24_ore(mondo):
+    d, g, t0 = mondo.dati, 100, 1_000_000.0
+    _LETTURE.clear()
+    assert _contatore(d, g, t0) == 1
+    assert _contatore(d, g + 1, t0 + 35) == 1                       # giorno cambiato dopo 35 s: no
+    assert _contatore(d, g + 1, t0 + 20 * 3600 - 1) == 1            # giorno cambiato, 19 h 59 min 59 s: no
+    assert _contatore(d, g + 1, t0 + 20 * 3600) == 2                # giorno cambiato e 20 h: si'
+    t1 = t0 + 20 * 3600
+    assert _contatore(d, g + 1, t1 + 86399) == 2                    # stesso giorno, meno di 24 h: no
+    assert _contatore(d, g + 1, t1 + 86400) == 3                    # 24 h: si', anche nello stesso giorno
+    t2 = t1 + 86400
+    assert _contatore(d, g + 5, t2 - 3600) == 3                     # orologio indietro: non rinnova, anche con giorno diverso
+    assert _contatore(d, g + 1, t2 - 86400 * 3) == 3
+    assert _contatore(d, g + 1, t2 + 86401) == 4                    # t + 86401 s dalla lettura: si'
 
 
 def test_istantanea_nella_stessa_giornata_non_si_rilegge(mondo):
