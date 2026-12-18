@@ -20,7 +20,7 @@ pubblica, e non sparisce con un riavvio. Solo libreria standard.
 
 | tabella | contenuto |
 |---|---|
-| `semafori` | id del nodo OpenStreetMap, lat, lon, cella (provvisoria, vedi sotto), nome della rete |
+| `semafori` | id del nodo OpenStreetMap, lat, lon, cella (voce 76, vedi sotto), nome della rete |
 | `osservazioni` | per semaforo × accesso × verso × fascia × tipo di giorno × ciclo × secondo del ciclo: `verdi`, `rossi`, `partenze`, `giorno` dell'ultimo aggiornamento |
 | `ultima_osservazione` | per ogni chiave senza il secondo: ciclo in uso, ora dell'ultima osservazione, `cicli` contati, fonte (`amburgo` o `auto`) |
 | `meta` | `versione_schema`, `ultimo_backup` |
@@ -44,8 +44,8 @@ si sommano. Se un semaforo non è sincronizzato con la mezzanotte i giorni si so
 appiattisce, nessun secondo raggiunge la soglia e l'esito è «non conosciuto» o «bassa», mai un verde falso. Nei due giorni
 del cambio dell'ora legale la regola salta di un'ora (effetto trascurato).
 
-**Cella**: `codice_cella(lat, lon)` è **provvisoria** (circa 2 × 2 km a 53° N: `floor(lat/0,018)_floor(lon/0,03)`), perché le
-celle della voce 76 non sono ancora fatte; la 76 la sostituirà.
+**Cella**: è la cella della voce 76 (`cells.codice_cella`, circa 2 × 2 km, vedi `celle.md`), ricalcolata all'apertura per le righe
+scritte con la cella provvisoria.
 
 ## Come si scrive
 

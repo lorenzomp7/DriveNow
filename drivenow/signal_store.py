@@ -25,7 +25,8 @@ pseudonym, no position, no full date (only the day number of the last update of 
 - ``cicli`` (distinct cycles seen) is counted when the cycle index grows; events arriving out of order are not counted
   twice (the count can be lower than the truth, never higher).
 
-``codice_cella`` is provisional (about 2 x 2 km): the cells of voce 76 will replace it.
+The cell of a light is the cell of voce 76 (``cells.codice_cella``, about 2 x 2 km): the same code names the map cell that holds
+its node. Rows written with the earlier provisional cell are recalculated when the archive opens.
 """
 
 from __future__ import annotations
@@ -51,6 +52,7 @@ except ImportError:                     # Windows
     except ImportError:
         msvcrt = None
 
+from .cells import codice_cella      # noqa: F401  (also exported from here)
 from .hamburg.signals import merge_classes
 
 FASCE = ("6-9", "9-16", "16-19", "19-22", "notte")
@@ -64,7 +66,6 @@ ORIZZONTE = 120.0
 BACKUP_COPIE = 7
 EPOCA_GIORNO = 719163            # datetime.date(1970, 1, 1).toordinal()
 FESTIVI_FISSI = {(1, 1), (1, 6), (4, 25), (5, 1), (6, 2), (8, 15), (11, 1), (12, 8), (12, 25), (12, 26)}
-CELLA_LAT, CELLA_LON = 0.018, 0.03      # degrees: about 2 km x 2 km at 53 N (provisional, voce 76)
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS meta (chiave TEXT PRIMARY KEY, valore TEXT NOT NULL);
@@ -109,11 +110,6 @@ def _intero_da_env(environ, nome: str, default: int) -> int:
     except ValueError:
         return default
     return n if n > 0 else default
-
-
-def codice_cella(lat: float, lon: float) -> str:
-    """Provisional cell code of about 2 x 2 km (voce 76 will replace it)."""
-    return f"{math.floor(lat / CELLA_LAT)}_{math.floor(lon / CELLA_LON)}"
 
 
 def pasqua(anno: int) -> datetime.date:
@@ -233,6 +229,15 @@ class SignalStore:
         with self._mem, self._db:
             for sid, lat, lon, cella, rete in self.conn.execute("SELECT id, lat, lon, cella, rete FROM semafori"):
                 self._semafori[sid] = (lat, lon, cella, rete)
+            vecchie = [(codice_cella(v[0], v[1]), k) for k, v in self._semafori.items()
+                       if v[2] != codice_cella(v[0], v[1])]
+            if vecchie:
+                self.conn.executemany("UPDATE semafori SET cella=? WHERE id=?", vecchie)
+                self.conn.commit()
+                for nuova, k in vecchie:
+                    lat, lon, _, rete = self._semafori[k]
+                    self._semafori[k] = (lat, lon, nuova, rete)
+                _log(f"{len(vecchie)} celle dei semafori aggiornate")
             for r in self.conn.execute("SELECT semaforo, accesso, verso, fascia, tipo_giorno, ciclo, secondo, verdi, "
                                        "rossi, partenze, giorno FROM osservazioni"):
                 self._righe.setdefault(r[:6], {})[r[6]] = [r[7], r[8], r[9], r[10]]

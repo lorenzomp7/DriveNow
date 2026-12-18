@@ -476,3 +476,27 @@ def test_campioni_min_default_e_variabile_d_ambiente(tmp_path):
     c = SignalStore.apri(tmp_path / "c", environ={"DRIVENOW_SEMAFORI_CAMPIONI_MIN": "0"})
     assert c.campioni_min == 3
     c.chiudi()
+
+
+def test_codice_cella_e_quello_delle_celle():
+    from drivenow import cells, signal_store
+    assert signal_store.codice_cella is cells.codice_cella
+
+
+def test_cella_provvisoria_ricalcolata_all_apertura(tmp_path, capfd):
+    store = nuovo(tmp_path)
+    store.scrivi()
+    store.chiudi()
+    conn = sqlite3.connect(tmp_path / "semafori.db")
+    conn.execute("UPDATE semafori SET cella='2975_333'")
+    conn.commit()
+    conn.close()
+    capfd.readouterr()
+    store = apri(tmp_path)
+    atteso = codice_cella(53.55, 10.01)
+    assert store._semafori[SEM][2] == atteso
+    assert "1 celle dei semafori aggiornate" in capfd.readouterr().err
+    store.chiudi()
+    conn = sqlite3.connect(tmp_path / "semafori.db")
+    assert conn.execute("SELECT cella FROM semafori").fetchone()[0] == atteso
+    conn.close()
