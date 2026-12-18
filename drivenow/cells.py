@@ -14,10 +14,20 @@ import json
 import math
 import os
 import re
+import sys
+import threading
 import time
+import urllib.error
+import urllib.parse
+import urllib.request
+from collections import OrderedDict, deque
+from dataclasses import dataclass
+from email.utils import parsedate_to_datetime
 from typing import Dict, List, Optional, Tuple
 
-from .matching import Proiezione
+from .advisor import Advisor
+from .fleet import FleetDB
+from .matching import Abbinatore, Proiezione
 from .network import BORDER, PRIORITY, ROUNDABOUT, SIGNAL, Edge, Network, Node, _link_turns
 from .sources import osm
 
@@ -331,3 +341,414 @@ def leggi_file(percorso: str) -> dict:
             pass
         raise ValueError("file di cella non valido") from None
     return dati
+
+
+# -- the cells in use ---------------------------------------------------------------------------------------------
+
+OVERPASS_TIMEOUT_S = 90         # 60 s of the query plus a margin
+RISPOSTA_MAX = 32 << 20         # bytes
+USER_AGENT = "DriveNow/1 (+https://github.com/lorenzomp7/DriveNow)"
+INTERVALLO_OVERPASS_S = 10.0    # s between two requests to Overpass
+COSTRUZIONI_ORA = 30            # most requests to Overpass in the last hour
+CODA_MAX = 16                   # most cells waiting, for each queue
+ERRORI_PER_CELLA = 3            # errors of the same cell, then it is not tried again for an hour
+IN_MEMORIA_DEFAULT = 6
+MAX_MB_DEFAULT = 500
+_FILE = re.compile(r"^(\d{1,4}_\d{1,9})\.json\.gz$")
+
+
+def _log(testo: str) -> None:
+    """Fixed texts and numbers only: never a cell code, a coordinate, an URL or an answer (a code is a position to 2 km)."""
+    print("celle: " + testo, file=sys.stderr, flush=True)
+
+
+def _intero_da_env(environ, nome: str, default: int) -> int:
+    try:
+        n = int(str(environ.get(nome, "")).strip())
+    except ValueError:
+        return default
+    return n if n > 0 else default
+
+
+class Sovraccarico(Exception):
+    """Overpass (or a source) says to come back later: 429, 503, 504."""
+
+    def __init__(self, attesa: float) -> None:
+        super().__init__("sovraccarico")
+        self.attesa = attesa
+
+
+def attesa_da(valore: Optional[str], adesso: float) -> float:
+    """Seconds from a ``Retry-After`` (whole seconds or an HTTP date); 60 when missing or not valid; between 1 and 3600."""
+    try:
+        if valore is None or not str(valore).strip():
+            raise ValueError
+        testo = str(valore).strip()
+        if testo.isdigit():
+            secondi = float(int(testo))
+        else:
+            secondi = parsedate_to_datetime(testo).timestamp() - adesso
+    except (ValueError, TypeError, OverflowError, IndexError):
+        secondi = 60.0
+    return min(max(secondi, 1.0), 3600.0)
+
+
+def scarica_http(url: str, dati: Optional[bytes] = None, headers=None, timeout: float = 10.0,
+                 max_byte: int = 32 << 20) -> bytes:
+    """GET, or POST when ``dati`` is given. 429, 503 and 504 raise ``Sovraccarico``; anything else wrong raises
+    ``OSError`` or ``ValueError`` (also an answer above ``max_byte``)."""
+    richiesta = urllib.request.Request(url, data=dati, headers=dict(headers or {}))
+    try:
+        with urllib.request.urlopen(richiesta, timeout=timeout) as r:
+            corpo = r.read(max_byte + 1)
+    except urllib.error.HTTPError as e:
+        if e.code in (429, 503, 504):
+            raise Sovraccarico(attesa_da(e.headers.get("Retry-After") if e.headers else None, time.time())) from None
+        raise
+    if len(corpo) > max_byte:
+        raise ValueError("risposta troppo grande")
+    return corpo
+
+
+@dataclass
+class MondoCella:
+    codice: str
+    rete: Network
+    abbinatore: Abbinatore
+    advisor: Advisor                 # its own, with the windows of the archive; the sources' hooks are wired in voce 81
+    flotta: FleetDB                  # events and speeds of the sources (voce 81)
+    punti: Dict[str, list]           # ``punti(rete)``, to match the events to the roads
+    riquadro_dati: Tuple[float, float, float, float]
+    autostrade: List[str]
+    lock: threading.Lock             # protects ``flotta``: readers are the advisor's hooks, the writer is ``LettoreFonti``
+
+
+def mondo_da_dati(dati: dict, tempi_fn=None) -> MondoCella:
+    """Everything a request needs about a cell, from the content of its file."""
+    rete = rete_da_dati(dati)
+    advisor = Advisor(rete, windows_fn=tempi_fn or (lambda *_: None))
+    advisor.turns = "straight"
+    flotta = FleetDB({e.id: e.length for e in rete.edges.values()}, ttl=10.0)
+    return MondoCella(dati["cella"], rete, Abbinatore(rete), advisor, flotta, punti(rete),
+                      tuple(dati["riquadro_dati"]), list(dati.get("autostrade", [])), threading.Lock())
+
+
+class Celle:
+    """The cells in memory and on disk, and the single worker that builds them (docs/celle.md).
+
+    Requests never wait: ``mondo_per`` reads memory and puts the cell in a queue. One thread (``celle``) does all the
+    reading of files and all the requests to Overpass, one at a time. Lock order: ``Guida.lock`` -> ``Celle._lock``;
+    neither the network nor the disk is touched while a lock is held."""
+
+    def __init__(self, cartella: Optional[str], tempi_fn=None, max_byte: int = MAX_MB_DEFAULT << 20,
+                 in_memoria: int = IN_MEMORIA_DEFAULT, url: str = osm.URL, scarica=scarica_http,
+                 orologio=time.monotonic, adesso=time.time) -> None:
+        self.cartella, self.tempi_fn = cartella, tempi_fn
+        self.max_byte, self.in_memoria = max_byte, in_memoria
+        self.url, self.scarica, self.orologio, self.adesso = url, scarica, orologio, adesso
+        self.intervallo = INTERVALLO_OVERPASS_S
+        self._lock = threading.Lock()
+        self._memoria: "OrderedDict[str, MondoCella]" = OrderedDict()
+        self._uso_sessione: Dict[str, float] = {}
+        self._disco: Dict[str, list] = {}                # code -> [bytes, day of last use, session use]
+        self._da_caricare: deque = deque()
+        self._da_costruire: deque = deque()
+        self._in_coda: set = set()
+        self._da_toccare: set = set()
+        self._non_prima: Dict[str, float] = {}
+        self._errori_cella: Dict[str, int] = {}
+        self._errori_di_fila = 0
+        self._pausa_fino = -math.inf
+        self._prossima_richiesta = -math.inf
+        self._richieste: deque = deque()                 # clock of the requests of the last hour
+        self._sveglia = threading.Event()
+        self._fermo = threading.Event()
+        self._thread: Optional[threading.Thread] = None
+        if self.cartella is not None:
+            self._avvia_disco()
+
+    @classmethod
+    def da_env(cls, data_dir: Optional[str], tempi_fn, environ=None) -> Optional["Celle"]:
+        """``None`` unless ``DRIVENOW_CELLE=1``. The folder is ``<data_dir>/celle``; when it cannot be made the cells
+        live in memory only."""
+        environ = os.environ if environ is None else environ
+        if str(environ.get("DRIVENOW_CELLE", "")).strip() != "1":
+            return None
+        cartella = None
+        if data_dir:
+            try:
+                cartella = os.path.join(os.fspath(data_dir), "celle")
+                os.makedirs(cartella, exist_ok=True)
+            except OSError:
+                cartella = None
+        if cartella is None:
+            _log("celle solo in memoria")
+        return cls(cartella, tempi_fn,
+                   max_byte=_intero_da_env(environ, "DRIVENOW_CELLE_MAX_MB", MAX_MB_DEFAULT) << 20,
+                   in_memoria=_intero_da_env(environ, "DRIVENOW_CELLE_MEMORIA", IN_MEMORIA_DEFAULT))
+
+    # -- disk ----------------------------------------------------------------------------------------------------
+
+    def _percorso(self, codice: str) -> str:
+        return os.path.join(self.cartella, codice + ".json.gz")
+
+    def _avvia_disco(self) -> None:
+        try:
+            os.makedirs(self.cartella, exist_ok=True)
+            voci = list(os.scandir(self.cartella))
+        except OSError:
+            self.cartella = None
+            _log("celle solo in memoria")
+            return
+        for v in voci:
+            try:
+                if v.name.endswith(".tmp"):
+                    os.remove(v.path)
+                    continue
+                m = _FILE.match(v.name)
+                if m and v.is_file():
+                    st = v.stat()
+                    self._disco[m.group(1)] = [st.st_size, int(st.st_mtime // 86400), None]
+            except OSError:
+                continue
+        for codice in self._da_togliere(None):
+            self._cancella(codice)
+
+    def spazio_byte(self) -> int:
+        with self._lock:
+            return sum(v[0] for v in self._disco.values())
+
+    def _da_togliere(self, esclusa: Optional[str]) -> List[str]:
+        """The cells to delete from the disk to come back under the cap, least used first; they are already out of
+        ``_disco``. Never the one just written, never the last file (a single file larger than the cap stays)."""
+        scelte = []
+        with self._lock:
+            while sum(v[0] for v in self._disco.values()) > self.max_byte and len(self._disco) >= 2:
+                candidate = [c for c in self._disco if c != esclusa]
+                if not candidate:
+                    break
+                c = min(candidate, key=lambda k: (self._disco[k][1], self._disco[k][2] if self._disco[k][2] is not None
+                                                  else -math.inf, k))
+                del self._disco[c]
+                scelte.append(c)
+        return scelte
+
+    def _cancella(self, codice: str) -> None:
+        try:
+            os.remove(self._percorso(codice))
+        except OSError:
+            pass
+
+    def _oggi(self) -> int:
+        return int(self.adesso() // 86400)
+
+    # -- what a request does -------------------------------------------------------------------------------------
+
+    def _accoda(self, codice: str) -> None:
+        """Under ``_lock``."""
+        if codice in self._in_coda or self._non_prima.get(codice, -math.inf) > self.orologio():
+            return
+        coda = self._da_caricare if codice in self._disco else self._da_costruire
+        if len(coda) >= CODA_MAX:
+            self._in_coda.discard(coda.popleft())      # the oldest request is lost: whoever drives asks again
+        coda.append(codice)
+        self._in_coda.add(codice)
+        self._sveglia.set()
+
+    def mondo_per(self, lat: float, lon: float) -> Optional[MondoCella]:
+        """The cell of the point if it is ready, else ``None`` (and the cell is queued). Memory only: never waits."""
+        c = codice_cella(lat, lon)
+        with self._lock:
+            m = self._memoria.get(c)
+            if m is not None:
+                self._usa(c)
+                return m
+            self._accoda(c)
+            for c2 in celle_intorno(lat, lon, 200.0)[1:]:
+                m2 = self._memoria.get(c2)
+                if m2 is None:
+                    continue
+                s, o, n, e = riquadro_dati(c2, 100.0)
+                if s <= lat <= n and o <= lon <= e:
+                    self._usa(c2)
+                    return m2
+            return None
+
+    def _usa(self, codice: str) -> None:
+        """Under ``_lock``."""
+        self._memoria.move_to_end(codice)
+        self._uso_sessione[codice] = self.orologio()
+        voce = self._disco.get(codice)
+        if voce is not None:
+            voce[2] = self._uso_sessione[codice]
+            if voce[1] < self._oggi():
+                self._da_toccare.add(codice)
+
+    def trova(self, nodo: str, accesso: str) -> Tuple[Optional[Node], Optional[Edge]]:
+        """The node and the road with these ids in the cells in memory (the most recently used first)."""
+        with self._lock:
+            mondi = list(reversed(self._memoria.values()))
+        for m in mondi:
+            n, e = m.rete.nodes.get(nodo), m.rete.edges.get(accesso)
+            if n is not None and e is not None:
+                return n, e
+        return None, None
+
+    def pronte(self) -> List[MondoCella]:
+        with self._lock:
+            return list(self._memoria.values())
+
+    def n_pronte(self) -> int:
+        with self._lock:
+            return len(self._memoria)
+
+    # -- the worker ----------------------------------------------------------------------------------------------
+
+    def lavora_una_volta(self) -> bool:
+        """One item of the queue (a file to read before a cell to build). True when it did something."""
+        lavoro = self._tocca_file()
+        with self._lock:
+            ora = self.orologio()
+            codice, da_costruire = None, False
+            if self._da_caricare:
+                codice = self._da_caricare.popleft()
+            elif self._da_costruire and ora >= self._pausa_fino and ora >= self._prossima_richiesta:
+                while self._richieste and ora - self._richieste[0] >= 3600.0:
+                    self._richieste.popleft()
+                if len(self._richieste) < COSTRUZIONI_ORA:
+                    codice, da_costruire = self._da_costruire.popleft(), True
+                    self._richieste.append(ora)
+            if codice is None:
+                return lavoro
+            self._in_coda.discard(codice)
+        if da_costruire:
+            self._costruisci(codice)
+        else:
+            self._carica(codice)
+        return True
+
+    def _tocca_file(self) -> bool:
+        """Mark the day of use of the files used today (once a day for each cell)."""
+        with self._lock:
+            codici, self._da_toccare = list(self._da_toccare), set()
+        oggi = self._oggi()
+        for c in codici:
+            try:
+                os.utime(self._percorso(c), (oggi * 86400.0, oggi * 86400.0))
+                with self._lock:
+                    if c in self._disco:
+                        self._disco[c][1] = oggi
+            except OSError:
+                pass
+        return bool(codici)
+
+    def _carica(self, codice: str) -> None:
+        try:
+            dati = leggi_file(self._percorso(codice))
+            mondo = mondo_da_dati(dati, self.tempi_fn)
+        except ValueError:
+            _log("file di cella non valido, sara' ricostruita")
+            with self._lock:
+                self._disco.pop(codice, None)
+                self._accoda(codice)
+            return
+        with self._lock:
+            self._metti_in_memoria(mondo)
+
+    def _metti_in_memoria(self, mondo: MondoCella) -> None:
+        """Under ``_lock``."""
+        self._memoria[mondo.codice] = mondo
+        self._memoria.move_to_end(mondo.codice)
+        self._uso_sessione[mondo.codice] = self.orologio()
+        voce = self._disco.get(mondo.codice)
+        if voce is not None:
+            voce[2] = self._uso_sessione[mondo.codice]
+            if voce[1] < self._oggi():
+                self._da_toccare.add(mondo.codice)
+        while len(self._memoria) > self.in_memoria:
+            vecchia, _ = self._memoria.popitem(last=False)
+            self._uso_sessione.pop(vecchia, None)
+
+    def _costruisci(self, codice: str) -> None:
+        corpo = urllib.parse.urlencode({"data": osm.query_rete(riquadro_dati(codice))}).encode("ascii")
+        intestazioni = {"Content-Type": "application/x-www-form-urlencoded", "User-Agent": USER_AGENT,
+                        "Accept-Encoding": "identity"}
+        try:
+            try:
+                grezzo = self.scarica(self.url, dati=corpo, headers=intestazioni, timeout=OVERPASS_TIMEOUT_S,
+                                      max_byte=RISPOSTA_MAX)
+            finally:
+                with self._lock:
+                    self._prossima_richiesta = self.orologio() + self.intervallo
+            dati = costruisci(codice, json.loads(grezzo.decode("utf-8")), self.adesso())
+            mondo = mondo_da_dati(dati, self.tempi_fn)
+        except Sovraccarico as e:
+            _log(f"Overpass occupato, attesa {int(e.attesa)} s")
+            with self._lock:
+                self._pausa_fino = self.orologio() + e.attesa
+                if codice not in self._in_coda:
+                    self._da_costruire.appendleft(codice)
+                    self._in_coda.add(codice)
+            return
+        except (OSError, ValueError, UnicodeDecodeError, KeyError, TypeError, AttributeError):
+            self._errore(codice)
+            return
+        byte = None
+        if self.cartella is not None:
+            try:
+                byte = scrivi_file(self._percorso(codice), dati)
+                oggi = self._oggi()
+                os.utime(self._percorso(codice), (oggi * 86400.0, oggi * 86400.0))
+            except OSError:
+                _log("cella non scritta su disco")
+                byte = None
+        with self._lock:
+            self._errori_di_fila = 0
+            self._errori_cella.pop(codice, None)
+            if byte is not None:
+                self._disco[codice] = [byte, self._oggi(), None]
+            self._metti_in_memoria(mondo)
+        _log(f"costruita ({len(dati['strade'])} strade, {sum(1 for n in dati['nodi'] if n[3] == 'signal')} semafori)")
+        for vecchia in self._da_togliere(codice):
+            self._cancella(vecchia)
+
+    def _errore(self, codice: str) -> None:
+        _log("errore di Overpass")
+        with self._lock:
+            self._errori_di_fila += 1
+            self._pausa_fino = self.orologio() + min(60.0 * 2 ** (self._errori_di_fila - 1), 3600.0)
+            self._errori_cella[codice] = self._errori_cella.get(codice, 0) + 1
+            if self._errori_cella[codice] >= ERRORI_PER_CELLA:
+                self._errori_cella.pop(codice, None)
+                self._non_prima[codice] = self.orologio() + 3600.0
+            elif codice not in self._in_coda:
+                if len(self._da_costruire) >= CODA_MAX:
+                    self._in_coda.discard(self._da_costruire.popleft())
+                self._da_costruire.append(codice)
+                self._in_coda.add(codice)
+
+    # -- the thread ----------------------------------------------------------------------------------------------
+
+    def avvia_thread(self) -> None:
+        if self._thread is not None:
+            return
+        self._thread = threading.Thread(target=self._ciclo, name="celle", daemon=True)
+        self._thread.start()
+
+    def _ciclo(self) -> None:
+        while not self._fermo.is_set():
+            try:
+                lavorato = self.lavora_una_volta()
+            except Exception:                     # the thread never dies
+                _log("errore inatteso")
+                lavorato = False
+            if not lavorato:
+                self._sveglia.wait(1.0)
+                self._sveglia.clear()
+
+    def ferma(self) -> None:
+        self._fermo.set()
+        self._sveglia.set()
+        if self._thread is not None:
+            self._thread.join(timeout=5.0)
+            self._thread = None

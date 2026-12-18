@@ -189,3 +189,302 @@ def test_formato_del_file_e_ritorno_identico(tmp_path):
         with pytest.raises(ValueError):
             cells.leggi_file(str(percorso))
         assert not percorso.exists()
+
+
+# -- Celle: coda, disco, 429, tetti (commit 3) ----------------------------------------------------------------------
+
+import email.utils
+import os
+import socket
+import threading
+import time
+import urllib.parse
+
+from drivenow.cells import Celle
+from overpass_finto import ServerFinto
+
+
+class Orologio:
+    def __init__(self, t=1000.0):
+        self.t = t
+
+    def __call__(self):
+        return self.t
+
+    def avanza(self, s):
+        self.t += s
+
+
+@pytest.fixture
+def server():
+    s = ServerFinto()
+    yield s
+    s.chiudi()
+
+
+def _punto(k):
+    """Il punto numero k: celle diverse, lontane fra loro."""
+    return 45.0 + 0.05 * k, 9.0
+
+
+def _celle(tmp_path, server, **kw):
+    kw.setdefault("orologio", Orologio())
+    kw.setdefault("adesso", lambda: 20805 * 86400.0 + 3600)
+    c = Celle(str(tmp_path / "celle"), url=server.url, **kw)
+    c.intervallo = 0.0
+    return c
+
+
+def _costruisci_k(c, k):
+    lat, lon = _punto(k)
+    c.mondo_per(lat, lon)
+    assert c.lavora_una_volta() is True
+    return codice_cella(lat, lon)
+
+
+def _porta_chiusa():
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        return f"http://127.0.0.1:{s.getsockname()[1]}/api/interpreter"
+
+
+def test_prima_richiesta_costruisce_la_seconda_legge_dal_disco_senza_rete(tmp_path, server):
+    c = _celle(tmp_path, server)
+    assert c.mondo_per(LAT0, LON0) is None
+    assert c.lavora_una_volta() is True
+    assert (tmp_path / "celle" / f"{CODICE}.json.gz").is_file()
+    m = c.mondo_per(LAT0, LON0)
+    assert m is not None and m.codice == CODICE and m.rete.edges and c.n_pronte() == 1
+    assert c.lavora_una_volta() is False
+    d = Celle(str(tmp_path / "celle"), url=_porta_chiusa())
+    assert d.mondo_per(LAT0, LON0) is None
+    assert d.lavora_una_volta() is True
+    assert d.mondo_per(LAT0, LON0) is not None
+    assert server.n_richieste == 1
+
+
+def test_una_costruzione_alla_volta(tmp_path, server):
+    rilascio = threading.Event()
+    server.copione = [("blocca", rilascio)]
+    c = _celle(tmp_path, server, orologio=time.monotonic)
+    c.avvia_thread()
+    try:
+        for k in range(3):
+            assert c.mondo_per(*_punto(k)) is None
+        t0 = time.monotonic()
+        while server.n_richieste < 1 and time.monotonic() - t0 < 5:
+            time.sleep(0.01)
+        time.sleep(0.3)
+        assert server.n_richieste == 1 and server.max_attive == 1
+        rilascio.set()
+        t0 = time.monotonic()
+        while c.n_pronte() < 3 and time.monotonic() - t0 < 10:
+            time.sleep(0.02)
+        assert c.n_pronte() == 3 and server.max_attive == 1 and server.n_richieste == 3
+    finally:
+        rilascio.set()
+        c.ferma()
+
+
+@pytest.mark.parametrize("valore,attesa", [("120", 120), (None, 60), ("data", 100), ("boh", 60)])
+def test_429_nessun_tentativo_prima_del_retry_after(tmp_path, valore, attesa):
+    adesso = 1_700_000_000.0
+    if valore == "data":                       # la data si legge con l'ora vera di scarica_http
+        valore = email.utils.formatdate(time.time() + 100, usegmt=True)
+    s = ServerFinto([("429", valore)])
+    try:
+        ck = Orologio()
+        c = _celle(tmp_path, s, orologio=ck, adesso=lambda: adesso)
+        assert c.mondo_per(LAT0, LON0) is None
+        assert c.lavora_una_volta() is True and s.n_richieste == 1 and c.n_pronte() == 0
+        ck.avanza(attesa - 5)
+        assert c.lavora_una_volta() is False and s.n_richieste == 1
+        ck.avanza(10)
+        assert c.lavora_una_volta() is True and s.n_richieste == 2
+        assert c.mondo_per(LAT0, LON0) is not None
+    finally:
+        s.chiudi()
+
+
+def test_attesa_da_limiti():
+    assert cells.attesa_da("0", 0) == 1 and cells.attesa_da("999999", 0) == 3600
+    assert cells.attesa_da(email.utils.formatdate(0, usegmt=True), 10_000) == 1
+    assert cells.attesa_da("", 0) == 60 and cells.attesa_da(None, 0) == 60
+
+
+def test_timeout_di_overpass_non_salva_e_mette_in_pausa(tmp_path):
+    s = ServerFinto([("dorme", 5)] * 3)
+    try:
+        ck = Orologio()
+        corta = lambda *a, **k: cells.scarica_http(*a, **{**k, "timeout": 0.5})
+        c = _celle(tmp_path, s, orologio=ck, scarica=corta)
+        assert c.mondo_per(LAT0, LON0) is None
+        assert c.lavora_una_volta() is True and s.n_richieste == 1
+        assert not list((tmp_path / "celle").glob("*.json.gz")) and c.n_pronte() == 0
+        ck.avanza(59)
+        assert c.lavora_una_volta() is False
+        ck.avanza(2)                                    # pausa di 60 s passata
+        assert c.lavora_una_volta() is True and s.n_richieste == 2
+        ck.avanza(121)                                  # la seconda pausa e' di 120 s
+        assert c.lavora_una_volta() is True and s.n_richieste == 3
+        # terzo errore della stessa cella: un'ora senza riprovarla
+        assert c.mondo_per(LAT0, LON0) is None
+        ck.avanza(1000)
+        assert c.lavora_una_volta() is False and s.n_richieste == 3
+        ck.avanza(2700)
+        assert c.mondo_per(LAT0, LON0) is None
+        assert c.lavora_una_volta() is True and s.n_richieste == 4 and c.mondo_per(LAT0, LON0) is not None
+    finally:
+        s.chiudi()
+
+
+def test_remark_di_runtime_non_salva_la_cella(tmp_path):
+    s = ServerFinto([("remark",)])
+    try:
+        c = _celle(tmp_path, s)
+        c.mondo_per(LAT0, LON0)
+        assert c.lavora_una_volta() is True
+        assert not list((tmp_path / "celle").glob("*")) and c.mondo_per(LAT0, LON0) is None
+    finally:
+        s.chiudi()
+
+
+
+
+def test_tetto_di_spazio_esce_la_cella_meno_usata(tmp_path, server):
+    c = _celle(tmp_path, server)
+    a = _costruisci_k(c, 0)
+    c.orologio.avanza(5)
+    b = _costruisci_k(c, 1)
+    c.orologio.avanza(5)
+    dim = c.spazio_byte() // 2
+    c.max_byte = int(dim * 2.5)
+    assert c.mondo_per(*_punto(0)) is not None             # A usata dopo B
+    c.orologio.avanza(5)
+    cc = _costruisci_k(c, 2)
+    cartella = tmp_path / "celle"
+    assert not (cartella / f"{b}.json.gz").exists()
+    assert (cartella / f"{a}.json.gz").exists() and (cartella / f"{cc}.json.gz").exists()
+    assert c.spazio_byte() <= c.max_byte
+    assert c.n_pronte() == 3                                  # B resta in memoria anche senza file
+
+
+def test_tetto_abbassato_si_applica_all_avvio(tmp_path, server):
+    c = _celle(tmp_path, server)
+    codici = [_costruisci_k(c, k) for k in range(3)]
+    dim = c.spazio_byte() // 3
+    for giorno, codice in zip((100, 200, 300), codici):
+        t = giorno * 86400.0
+        os.utime(tmp_path / "celle" / f"{codice}.json.gz", (t, t))
+    (tmp_path / "celle" / f"{codici[0]}.json.gz.tmp").write_bytes(b"x")
+    d = Celle(str(tmp_path / "celle"), max_byte=int(dim * 2.5))
+    presenti = sorted(p.name for p in (tmp_path / "celle").iterdir())
+    assert presenti == sorted(f"{x}.json.gz" for x in codici[1:])      # il piu' vecchio esce, il .tmp e' tolto
+    assert d.spazio_byte() <= d.max_byte
+
+
+def test_celle_in_memoria_con_tetto(tmp_path, server):
+    c = _celle(tmp_path, server, in_memoria=2)
+    codici = [_costruisci_k(c, k) for k in range(3)]
+    assert c.n_pronte() == 2
+    assert (tmp_path / "celle" / f"{codici[0]}.json.gz").exists()
+    n = server.n_richieste
+    assert c.mondo_per(*_punto(0)) is None            # uscita dalla memoria: si rilegge dal disco
+    assert c.lavora_una_volta() is True and c.mondo_per(*_punto(0)) is not None and server.n_richieste == n
+
+
+def test_senza_cartella_solo_in_memoria(tmp_path, server):
+    c = Celle(None, url=server.url)
+    c.intervallo = 0.0
+    assert c.mondo_per(LAT0, LON0) is None and c.lavora_una_volta() is True
+    assert c.mondo_per(LAT0, LON0) is not None and c.spazio_byte() == 0
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_file_corrotto_si_cancella_e_si_ricostruisce(tmp_path, server):
+    c = _celle(tmp_path, server)
+    c.mondo_per(LAT0, LON0)
+    c.lavora_una_volta()
+    percorso = tmp_path / "celle" / f"{CODICE}.json.gz"
+    percorso.write_bytes(b"corrotto")
+    d = _celle(tmp_path, server)
+    assert d.mondo_per(LAT0, LON0) is None
+    assert d.lavora_una_volta() is True and not percorso.exists() and d.n_pronte() == 0
+    assert d.lavora_una_volta() is True and percorso.exists()
+    assert d.mondo_per(LAT0, LON0) is not None and server.n_richieste == 2
+
+
+def test_da_env(tmp_path):
+    assert Celle.da_env(str(tmp_path), None, environ={}) is None
+    assert Celle.da_env(str(tmp_path), None, environ={"DRIVENOW_CELLE": "0"}) is None
+    c = Celle.da_env(str(tmp_path), None, environ={"DRIVENOW_CELLE": "1"})
+    assert c.max_byte == 500 * 1048576 and c.in_memoria == 6 and c.cartella == str(tmp_path / "celle")
+    assert (tmp_path / "celle").is_dir()
+    c = Celle.da_env(str(tmp_path), None, environ={"DRIVENOW_CELLE": "1", "DRIVENOW_CELLE_MAX_MB": "7",
+                                                  "DRIVENOW_CELLE_MEMORIA": "3"})
+    assert c.max_byte == 7 * 1048576 and c.in_memoria == 3
+    for male in ("0", "-5", "abc", ""):
+        c = Celle.da_env(str(tmp_path), None, environ={"DRIVENOW_CELLE": "1", "DRIVENOW_CELLE_MAX_MB": male,
+                                                      "DRIVENOW_CELLE_MEMORIA": male})
+        assert c.max_byte == 500 * 1048576 and c.in_memoria == 6
+    c = Celle.da_env(None, None, environ={"DRIVENOW_CELLE": "1"})
+    assert c.cartella is None
+    (tmp_path / "file").write_text("x")
+    assert Celle.da_env(str(tmp_path / "file"), None, environ={"DRIVENOW_CELLE": "1"}).cartella is None
+
+
+def test_user_agent_post_e_un_riquadro(tmp_path, server):
+    c = _celle(tmp_path, server)
+    c.mondo_per(LAT0, LON0)
+    c.lavora_una_volta()
+    r = server.richieste[0]
+    assert r["metodo"] == "POST" and "DriveNow" in r["intestazioni"]["User-Agent"]
+    assert r["intestazioni"]["Content-Type"] == "application/x-www-form-urlencoded"
+    assert r["intestazioni"]["Accept-Encoding"] == "identity"
+    assert urllib.parse.parse_qs(r["corpo"])["data"] == [osm.query_rete(riquadro_dati(CODICE))]
+
+
+def test_limite_di_costruzioni_per_ora(tmp_path, server):
+    c = _celle(tmp_path, server)
+    for k in range(30):
+        _costruisci_k(c, k)
+        c.orologio.avanza(11)
+    c.mondo_per(*_punto(30))
+    assert c.lavora_una_volta() is False and server.n_richieste == 30
+    c.orologio.avanza(3600)
+    assert c.lavora_una_volta() is True and server.n_richieste == 31
+
+
+def test_nessuna_coordinata_ne_codice_cella_nei_log(tmp_path, capfd):
+    s = ServerFinto([("ok",), ("429", "5"), ("dorme", 5)])
+    try:
+        ck = Orologio()
+        corta = lambda *a, **k: cells.scarica_http(*a, **{**k, "timeout": 0.5})
+        c = _celle(tmp_path, s, orologio=ck, scarica=corta)
+        c.mondo_per(LAT0, LON0)
+        c.lavora_una_volta()                       # costruita
+        c.mondo_per(*_punto(1))
+        c.lavora_una_volta()                       # 429
+        ck.avanza(10)
+        c.lavora_una_volta()                       # timeout
+        (tmp_path / "celle" / f"{CODICE}.json.gz").write_bytes(b"x")
+        d = _celle(tmp_path, s, orologio=ck)
+        d.mondo_per(LAT0, LON0)
+        d.lavora_una_volta()                       # file corrotto
+        err = capfd.readouterr().err
+        assert "celle: " in err and "costruita" in err and "occupato" in err
+        for vietato in (CODICE, codice_cella(*_punto(1)), "53.55", "9.99", "45.05", "127.0.0.1", "data="):
+            assert vietato not in err
+    finally:
+        s.chiudi()
+
+
+def test_mondo_per_usa_la_vicina_vicino_al_bordo(tmp_path, server):
+    c = _celle(tmp_path, server)
+    c.mondo_per(LAT0, LON0)
+    c.lavora_una_volta()
+    s, o, n, e = riquadro(CODICE)
+    lat = (s + n) / 2
+    dlon = lambda m: m / (111320.0 * math.cos(math.radians(lat)))
+    assert c.mondo_per(lat, e + dlon(50)).codice == CODICE       # a 50 m dal bordo, nella vicina non ancora pronta
+    assert c.mondo_per(lat, e + dlon(500)) is None               # a 500 m: mappa in preparazione
