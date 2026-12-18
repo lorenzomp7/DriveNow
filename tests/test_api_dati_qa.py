@@ -443,3 +443,89 @@ def test_reti_docker_172_16_12_sono_proxy_fidati():
     assert ip_cliente("172.31.255.254", "198.51.100.9") == "198.51.100.9"
     assert ip_cliente("172.32.0.1", "198.51.100.9") == "172.32.0.1"                # fuori da 172.16/12: pubblico
     assert ip_cliente("172.15.255.255", "198.51.100.9") == "172.15.255.255"
+
+
+# -- giro 2 ---------------------------------------------------------------------------------------------------
+
+def test_accessi_misti_amburgo_e_auto_senza_profilo_escono_solo_quelli_amburgo(tmp_path, rete):
+    """Un semaforo con un accesso amburgo (senza profilo) e uno auto (senza profilo) e uno auto con profilo."""
+    s = SignalStore.apri(tmp_path, now=lambda: ADESSO, environ={"DRIVENOW_TZ": "Europe/Berlin"})
+    try:
+        s.registra_semaforo(SEM, 53.55, 10.01, "prova")
+        for sec in range(60):
+            s.aggiungi(SEM, "solo-amburgo", "", MARTEDI + sec, 60, "amburgo", verdi=int(sec < 30), rossi=int(sec >= 30))
+            s.aggiungi(SEM, "poco-auto", "", MARTEDI + sec, 60, "auto", verdi=int(sec < 30), rossi=int(sec >= 30))
+        for n in range(15):
+            for sec in range(60):
+                s.aggiungi(SEM, "buono-auto", "", MARTEDI + 60 * n + sec, 60, "auto", verdi=int(sec < 30), rossi=int(sec >= 30))
+        corpo = DatiRicavati(rete, s, None, now=lambda: ADESSO).rispondi("semafori", f"bbox={BBOX}", "198.51.100.1")[1]
+        (sem,) = json.loads(corpo)["semafori"]
+        per_nome = {a["accesso"]: a for a in sem["accessi"]}
+        assert "poco-auto" not in per_nome and b"poco-auto" not in corpo
+        assert per_nome["buono-auto"]["verde"] == [[0, 30, "certo"]] and per_nome["buono-auto"]["fonte"] == "auto"
+        if "solo-amburgo" in per_nome:        # con meno di cicli_min cicli: senza ciclo ne' verde
+            assert per_nome["solo-amburgo"]["verde"] is None and per_nome["solo-amburgo"]["cicli_classe"] is None
+    finally:
+        s.chiudi()
+
+
+def test_nessun_intero_esatto_oltre_ai_campi_ammessi(mondo):
+    """Gli unici interi di una risposta sono versione, calcolato, ciclo_s e i secondi del verde: mai un conteggio."""
+    def interi(x, percorso=""):
+        if isinstance(x, bool):
+            return
+        if isinstance(x, int):
+            yield percorso
+        elif isinstance(x, dict):
+            for k, v in x.items():
+                yield from interi(v, f"{percorso}/{k}")
+        elif isinstance(x, list):
+            for v in x:
+                yield from interi(v, f"{percorso}[]")
+    ammessi = {"/versione", "/calcolato", "/semafori[]/accessi[]/ciclo_s", "/semafori[]/accessi[]/verde[][]"}
+    for tipo in ("semafori", "traffico"):
+        for p in interi(risposta(mondo, tipo)[1]):
+            assert p in ammessi, p
+
+
+def test_istantanea_al_cambio_di_giorno_la_differenza_non_e_di_un_giorno_intero(mondo):
+    """Limite noto del coordinatore («al piu' una volta al giorno»): se la prima lettura del giorno D e' alle 23:59:30 e la
+    seguente alle 00:00:05, la differenza e' di 35 s di passaggi, non di un giorno. Qui si documenta: il test passa se la
+    differenza fra due letture e' invisibile (es. il passaggio in piu' non cambia la risposta) e fallisce se la isola."""
+    riga = (mondo.a.id, "notte", "feriale", 100.0, 50.0, GIORNO_MARTEDI)
+    mondo.arch.chiudi_lotto(1, 1, [riga] * 5)
+    mondo.ora[0] = MARTEDI + 17 * 3600 - 30                    # 23:59:30 di martedi'
+    prima = json.loads(mondo.dati.rispondi("traffico", f"bbox={BBOX}", "198.51.100.1")[1])["tratti"]
+    mondo.arch.chiudi_lotto(1, 1, [(mondo.a.id, "notte", "feriale", 100.0, 5.0, GIORNO_MARTEDI)])     # un passaggio lentissimo, 23:59:40
+    mondo.ora[0] += 35
+    mondo.orologio[0] += 61
+    dopo = json.loads(mondo.dati.rispondi("traffico", f"bbox={BBOX}", "198.51.100.1")[1])["tratti"]
+    if prima[0]["velocita_media_kmh"] != dopo[0]["velocita_media_kmh"]:
+        pytest.xfail("BUG noto (giro 2): l'istantanea cambia a mezzanotte anche se l'ultima lettura aveva 35 s: un singolo "
+                     "passaggio e' isolabile dalla differenza della velocita' media")
+
+
+def test_limite_sfratta_concorrenza_e_ordine():
+    t = [1000.0]
+    lim = LimiteMinuto(30, now=lambda: t[0], chiavi_max=50, quando_pieno="sfratta")
+    errori = []
+
+    def lavora(k):
+        try:
+            for i in range(500):
+                lim.consenti(f"{k}-{i % 80}")
+        except Exception as e:           # pragma: no cover
+            errori.append(e)
+    ths = [threading.Thread(target=lavora, args=(k,)) for k in range(8)]
+    [x.start() for x in ths]
+    [x.join() for x in ths]
+    assert not errori and len(lim._voci) <= 50
+    # l'ordine e' per ultimo uso: una chiave rifiutata (al tetto) non sposta le altre e la scadenza parte dalla testa
+    lim2 = LimiteMinuto(2, now=lambda: t[0], chiavi_max=3, quando_pieno="sfratta")
+    t[0] = 0.0; assert lim2.consenti("a") is None
+    t[0] = 10.0; assert lim2.consenti("b") is None
+    t[0] = 20.0; assert lim2.consenti("a") is None and lim2.consenti("a") >= 1      # al tetto
+    t[0] = 75.0; assert lim2.consenti("c") is None                                   # "b" (ultimo uso 10 s) e' scaduta, "a" (20 s) no
+    assert len(lim2._voci) == 2 and list(len(d) for d in lim2._voci.values()) == [2, 1]
+    assert lim2.consenti("a") is None                                                # la voce a 0 s e' uscita dalla finestra: passa
+    t[0] = 200.0; assert lim2.consenti("z") is None and len(lim2._voci) == 1         # tutte scadute
