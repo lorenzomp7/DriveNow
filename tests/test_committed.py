@@ -393,7 +393,7 @@ def test_no_certain_window_before_a_whole_change_is_seen():
 import math  # noqa: E402
 import random  # noqa: E402
 
-from drivenow.committed import EPS, phase_kind  # noqa: E402
+from drivenow.committed import EPS, phase_kind, yellow_after  # noqa: E402
 
 
 def _reference(state, since, now, t, horizon=180.0):
@@ -563,3 +563,135 @@ def test_four_green_program_gives_no_false_certain_window(order, seed):
                     x += 0.25
             now += 0.5
     assert checked > 0 and given > 0      # the test has teeth: certain windows do occur
+
+
+# ---------------------------------------------------------------- _movements with N greens (voce 61)
+from drivenow.committed import _movements  # noqa: E402
+
+# Three greens a, b, c; the yellows are NOT at the odd indices: phase 0 is the yellow of c.
+THREE = ["rrrryy", "GGrrrr", "yyrrrr", "rrGGrr", "rryyrr", "rrrrGG"]
+
+
+def _net(tmp_path, programs, links):
+    """A minimal network file: ``programs`` light -> list of states, ``links`` light -> [(from, to)]."""
+    parts = ["<net>"]
+    for tl, states in programs.items():
+        parts.append(f'<tlLogic id="{tl}" type="static" programID="0" offset="0">')
+        parts += [f'<phase duration="30" state="{s}"/>' for s in states]
+        parts.append("</tlLogic>")
+    for tl, lst in links.items():
+        for i, (frm, to) in enumerate(lst):
+            parts.append(f'<connection from="{frm}" to="{to}" fromLane="0" toLane="0" tl="{tl}" linkIndex="{i}"/>')
+    parts.append("</net>")
+    path = tmp_path / "x.net.xml"
+    path.write_text("".join(parts))
+    return str(path)
+
+
+THREE_LINKS = [("a", "x"), ("a", "y"), ("b", "x"), ("b", "y"), ("c", "x"), ("c", "y")]
+
+
+def test_movements_read_three_greens_and_yellows_from_the_states(tmp_path):
+    out = _movements(_net(tmp_path, {"J": THREE}, {"J": THREE_LINKS}))
+    assert {k for k in out} == {(f, t) for f, t in THREE_LINKS} | {(f, None) for f in "abc"}
+    a, b, c = out[("a", None)], out[("b", None)], out[("c", None)]
+    assert (a.green, a.yellow, b.green, b.yellow, c.green, c.yellow) == (1, 2, 3, 4, 5, 0)
+    assert a.order == b.order == c.order == (1, 3, 5)
+    assert a.links == (0, 1) and c.links == (4, 5)
+
+
+def test_movements_skip_a_light_with_fewer_than_two_greens_without_an_error(tmp_path):
+    one = ["GGrr", "yyrr"]
+    links = {"J": THREE_LINKS, "K": [("p", "q"), ("p", "r")]}
+    out = _movements(_net(tmp_path, {"J": THREE, "K": one}, links))
+    assert ("p", None) not in out and ("a", None) in out
+
+
+def test_movements_skip_a_movement_green_in_two_phases(tmp_path):
+    # links 0 and 1 are green in two phases each (a protected and a shared green): left out;
+    # the movement of link 2 is green in one phase only: kept
+    prog = ["Grr", "yrr", "rGr", "ryr", "GGr", "yyr", "rrG", "rry"]
+    out = _movements(_net(tmp_path, {"J": prog}, {"J": [("a", "x"), ("b", "x"), ("c", "x")]}))
+    assert ("a", None) not in out and ("b", None) not in out and ("c", None) in out
+
+
+class Program:
+    """A fake TraCI trafficlight in program mode: the phase, how long it lasts, when it ends."""
+
+    def __init__(self, phase, elapsed, now, duration=30.0):
+        self.phase, self.dur, self.end = phase, duration, now + duration - elapsed
+
+    def getPhase(self, tl):
+        return self.phase
+
+    def getPhaseDuration(self, tl):
+        return self.dur
+
+    def getNextSwitch(self, tl):
+        return self.end
+
+
+def _src(tmp_path, program, order="fixed", **kw):
+    net = _net(tmp_path, {"J": THREE}, {"J": THREE_LINKS})
+    return CommittedSignalSource(SimpleNamespace(trafficlight=program), net, T, state_from="program",
+                                 order=order, **kw)
+
+
+@pytest.mark.parametrize("phase, expect", [
+    (1, {"a": ("green", 0), "b": ("conflict_green", 0), "c": ("conflict_green", 1)}),
+    (2, {"a": ("yellow", 1), "b": ("conflict_yellow", 0), "c": ("conflict_green", 0)}),
+    (3, {"a": ("conflict_green", 1), "b": ("green", 0), "c": ("conflict_green", 0)}),
+    (0, {"a": ("conflict_yellow", 0), "b": ("conflict_green", 0), "c": ("yellow", 1)}),
+])
+def test_program_state_with_three_greens_in_a_fixed_order(tmp_path, phase, expect):
+    src = _src(tmp_path, Program(phase, elapsed=2.0, now=50.0))
+    for edge, (kind, between) in expect.items():
+        got_kind, since, got_between = src.state(src.movements[(edge, None)], 50.0)
+        assert (got_kind, got_between) == (kind, between), edge
+        if got_kind in ("green", "yellow", "conflict_yellow") or (phase in (1, 3) and got_kind == "conflict_green"):
+            assert since == 48.0
+        else:                       # the green that follows the yellow begins one change later
+            assert since == 48.0 + T.yellow
+
+
+def test_free_order_has_no_between_with_three_greens(tmp_path):
+    src = _src(tmp_path, Program(1, 2.0, 50.0), order="free")
+    assert src.state(src.movements[("b", None)], 50.0)[2] is None
+    w = src.windows("b", None, 50.0)
+    assert w.certain == []                 # a free agent may pick c first: nothing sure for b
+    assert src.windows("a", None, 50.0).certain == [(0.0, 3.0)]    # the green in progress is sure
+
+
+def test_fixed_order_gives_windows_for_three_greens_without_false_certainty(tmp_path):
+    short = AgentTiming(min_green=5, max_green=8, yellow=3)
+    net = _net(tmp_path, {"J": THREE}, {"J": THREE_LINKS})
+    src = CommittedSignalSource(SimpleNamespace(trafficlight=Program(1, 0.0, 50.0)), net, short,
+                                state_from="program", order="fixed")
+    # c is two greens away: between = 1; sure from the latest start to the earliest end, hand check:
+    # a ends 55 (min) .. 58 (max); b from 58..61, ends 63..69; c from 66 earliest, 72 latest; hold 71
+    w = src.windows("c", None, 50.0)
+    assert w.certain == []                          # latest start 72 is after the soonest end 71
+    assert w.likely == [(22.0, 27.0)]
+
+
+def test_order_must_be_known(tmp_path):
+    with pytest.raises(ValueError):
+        _src(tmp_path, Program(1, 0.0, 0.0), order="random")
+
+
+def test_colours_abstain_for_lights_with_more_than_two_greens(tmp_path):
+    net = _net(tmp_path, {"J": THREE}, {"J": THREE_LINKS})
+    lights = SimpleNamespace(trafficlight=SimpleNamespace(getRedYellowGreenState=lambda tl: "GGrrrr"))
+    src = CommittedSignalSource(lights, net, T, state_from="colors")
+    for t in (1.0, 2.0, 3.0):
+        src.observe(t)
+        assert src("a", None, t) is None and src("b", "x", t) is None
+
+
+def test_yellow_after_is_the_first_yellow_after_the_green_read_from_the_program():
+    assert yellow_after(["GGrr", "yyrr", "rrGG", "rryy"], 0) == 1       # the classic program
+    assert yellow_after(THREE, 3) == 4                                   # a green at an odd index
+    assert yellow_after(THREE, 5) == 0                                   # the yellow wraps round
+    assert yellow_after(["GGrr", "rrrr", "yyrr", "rrGG", "rryy"], 0) == 2   # an all-red first: no phase + 1
+    assert yellow_after(THREE, 2) is None                                # not a green phase
+    assert yellow_after(["GGrr", "rrGG"], 0) is None                    # no yellow at all

@@ -118,6 +118,23 @@ def phase_kind(state: str) -> str:
     return "red"
 
 
+def yellow_after(states: Sequence[str], phase: int) -> Optional[int]:
+    """Index of the first yellow phase after the green ``phase`` of a program (cyclic), read from
+    the colours; None if ``phase`` is not a green or a green comes before any yellow. For an agent
+    that ends a green by jumping to its yellow (tools/ppo_bench.py): never ``phase + 1`` by assumption."""
+    n = len(states)
+    if phase_kind(states[phase]) != "green":
+        return None
+    for j in range(1, n):
+        i = (phase + j) % n
+        kind = phase_kind(states[i])
+        if kind == "yellow":
+            return i
+        if kind == "green":
+            return None
+    return None
+
+
 def committed_windows(state: str, since: float, now: float, timing: AgentTiming,
                       horizon: float = 180.0, *, between: Optional[int] = 0) -> Committed:
     """Certain and likely green windows of one movement, relative to ``now``.
@@ -182,9 +199,11 @@ class _Movement:
     links: Tuple[int, ...]
     green: int       # phase index of its green
     yellow: int      # its yellow, after that green
-    other: int       # the conflicting green
+    other: int       # the green that follows its own in the program (the other one with two greens)
     other_yellow: int
     other_links: Tuple[int, ...] = ()   # links green in the conflicting green (state from the colours)
+    order: Tuple[int, ...] = ()         # the green phases of the light, in program order
+    yellows: Tuple[Tuple[int, int], ...] = ()   # (green phase, the yellow phase after it) for each green
 
 
 def _intersect(a: Sequence[Window], b: Sequence[Window]) -> List[Window]:
@@ -211,13 +230,18 @@ class CommittedSignalSource:
 
     def __init__(self, conn, net_path: str, timing: AgentTiming, mode: str = "committed",
                  horizon: float = 180.0, record: bool = False, state_from: str = "colors",
-                 max_age: float = 0.5) -> None:
+                 max_age: float = 0.5, order: str = "free") -> None:
+        if order not in ("free", "fixed"):
+            raise ValueError("order is 'free' or 'fixed'")
         if mode not in ("certain", "committed"):
             raise ValueError("mode is 'certain' or 'committed'")
         if state_from not in ("program", "colors"):
             raise ValueError("state_from is 'program' or 'colors'")
         self.conn, self.timing, self.mode, self.horizon = conn, timing, mode, horizon
         self.state_from = state_from
+        # "free": the agent may pick any phase next (with more than two greens nothing is certain
+        # while a movement is red); "fixed": the phases come in the order of the program.
+        self.order = order
         # colours: movement key -> (state or None, change seen after, change seen at or before)
         self._seen: Dict[Tuple[str, Optional[str]], Tuple[Optional[str], Optional[float], Optional[float]]] = {}
         self._observed_at: Optional[float] = None
@@ -228,6 +252,8 @@ class CommittedSignalSource:
         self._tl: Dict[str, list] = {}
         self._greens = _program_greens(net_path) if state_from == "colors" else {}
         self.movements: Dict[Tuple[str, Optional[str]], _Movement] = _movements(net_path)
+        if state_from == "colors":   # the colours tell two greens apart, no more: other lights abstain
+            self.movements = {k: m for k, m in self.movements.items() if len(m.order) == 2}
         self.record = record
         self.promised: Dict[Tuple[str, Optional[str]], List[Window]] = {}
         self._cache: Dict[Tuple[str, Optional[str]], object] = {}
@@ -301,17 +327,39 @@ class CommittedSignalSource:
         elif whole:
             self.verified.add(tl)
 
-    def state(self, m: _Movement, now: float) -> Tuple[str, float]:
+    def state(self, m: _Movement, now: float) -> Tuple[str, float, Optional[int]]:
+        """(situation, since, between) of a movement from the light's program (``state_from="program"``).
+
+        ``between`` is what ``committed_windows`` needs: the greens that come between the one on
+        (or next) and this movement's, in a fixed order; None when the order is free."""
         if self.state_from == "colors":
             raise ValueError("with state_from='colors' use windows(): the start is an interval")
         tl = self.conn.trafficlight
         phase = tl.getPhase(m.tl)
         elapsed = tl.getPhaseDuration(m.tl) - (tl.getNextSwitch(m.tl) - now)
         since = now - max(elapsed, 0.0)
-        kind = {m.green: GREEN, m.yellow: YELLOW, m.other: CONFLICT_GREEN, m.other_yellow: CONFLICT_YELLOW}
-        if phase not in kind:
-            raise ValueError(f"{m.tl}: phase {phase} is not part of a two-green program")
-        return kind[phase], since
+        change = self.timing.yellow + self.timing.all_red
+        n = len(m.order)
+
+        def between(green: int) -> Optional[int]:
+            """Greens strictly between ``green`` (the one on or next) and ours."""
+            if n == 2 or self.order == "fixed":
+                return (m.order.index(m.green) - m.order.index(green)) % n - 1
+            return None
+
+        if phase == m.green:
+            return GREEN, since, 0
+        if phase in m.order:
+            return CONFLICT_GREEN, since, between(phase)
+        for g, y in m.yellows:
+            if phase == y:           # the yellow of green ``g``: the next green follows it
+                nxt = m.order[(m.order.index(g) + 1) % n]
+                if g == m.green:
+                    return YELLOW, since, (n - 2 if (n == 2 or self.order == "fixed") else None)
+                if nxt == m.green:
+                    return CONFLICT_YELLOW, since, 0
+                return CONFLICT_GREEN, since + change, between(nxt)
+        raise ValueError(f"{m.tl}: phase {phase} is not part of its program")
 
     def windows(self, edge: str, next_edge: Optional[str], now: float) -> Optional[Committed]:
         m = self.movements.get((edge, next_edge)) or self.movements.get((edge, None))
@@ -329,8 +377,8 @@ class CommittedSignalSource:
                 return Committed([], a.likely)
             b = committed_windows(st, hi, now, self.timing, self.horizon)
             return Committed(_intersect(a.certain, b.certain), a.likely)
-        state, since = self.state(m, now)
-        return committed_windows(state, since, now, self.timing, self.horizon)
+        state, since, between = self.state(m, now)
+        return committed_windows(state, since, now, self.timing, self.horizon, between=between)
 
     def __call__(self, edge: str, next_edge: Optional[str], now: float):
         if self._cache_t != now:
@@ -380,8 +428,31 @@ class CommittedSignalSource:
         return wrong
 
 
+def _program_phases(states: Sequence[str]) -> Optional[Tuple[Tuple[int, ...], Tuple[Tuple[int, int], ...]]]:
+    """(green phases in order, (green, its yellow) pairs) of a program, or None when it is not
+    one this source can tell: fewer than two greens, or a green not followed (cyclically) by
+    exactly one yellow phase before the next green. Phases are told apart by their colours
+    (``phase_kind``), not by their index."""
+    kinds = [phase_kind(st) for st in states]
+    greens = tuple(i for i, k in enumerate(kinds) if k == "green")
+    if len(greens) < 2:
+        return None
+    pairs = []
+    n = len(states)
+    for pos, g in enumerate(greens):
+        nxt = greens[(pos + 1) % len(greens)]
+        between_ = [(g + j) % n for j in range(1, (nxt - g) % n or n)]
+        if len(between_) != 1 or kinds[between_[0]] != "yellow":
+            return None
+        pairs.append((g, between_[0]))
+    return greens, tuple(pairs)
+
+
 def _movements(net_path: str) -> Dict[Tuple[str, Optional[str]], _Movement]:
-    """(approach edge, next edge or None) -> its links and phases, for two-green programs."""
+    """(approach edge, next edge or None) -> its links and phases, for programs with two or more greens.
+
+    A light with fewer than two greens, or whose phases are not green, one yellow, green...,
+    is left out; so is a movement that is green in more than one phase (or never)."""
     root = ET.parse(net_path).getroot()
     programs = {}
     for tl in root.iter("tlLogic"):
@@ -394,17 +465,21 @@ def _movements(net_path: str) -> Dict[Tuple[str, Optional[str]], _Movement]:
             per.setdefault(None, []).append(int(c.attrib["linkIndex"]))
     out: Dict[Tuple[str, Optional[str]], _Movement] = {}
     for (tl, frm), per in links.items():
-        states = programs[tl]
-        if len(states) != 4:
-            raise ValueError(f"{tl}: expected green, yellow, green, yellow; got {len(states)} phases")
+        states = programs.get(tl)
+        shape = _program_phases(states) if states else None
+        if shape is None:
+            continue
+        order, yellows = shape
+        yellow_of = dict(yellows)
         for to, idx in per.items():
-            greens = [p for p in (0, 2) if all(states[p][i] in "Gg" for i in idx)]
-            if len(greens) != 1:
-                continue   # never green, or green in both: not a movement this source can tell
-            g = greens[0]
-            o = 2 - g
+            mine = [p for p in order if all(i < len(states[p]) and states[p][i] in "Gg" for i in idx)]
+            if len(mine) != 1:
+                continue   # never green, or green in several phases: not a movement this source can tell
+            g = mine[0]
+            o = order[(order.index(g) + 1) % len(order)]
             other_links = tuple(i for i, c in enumerate(states[o]) if c in "Gg")
-            out[(frm, to)] = _Movement(tl, tuple(sorted(set(idx))), g, g + 1, o, o + 1, other_links)
+            out[(frm, to)] = _Movement(tl, tuple(sorted(set(idx))), g, yellow_of[g], o, yellow_of[o],
+                                       other_links, order, yellows)
     return out
 
 
@@ -413,8 +488,9 @@ def _program_greens(net_path: str) -> Dict[str, Tuple[Tuple[int, ...], Tuple[int
     out = {}
     for tl in ET.parse(net_path).getroot().iter("tlLogic"):
         states = [p.attrib["state"] for p in tl.iter("phase")]
-        if len(states) == 4:
-            out[tl.attrib["id"]] = tuple(tuple(i for i, c in enumerate(states[p]) if c in "Gg") for p in (0, 2))
+        shape = _program_phases(states)
+        if shape is not None and len(shape[0]) == 2:
+            out[tl.attrib["id"]] = tuple(tuple(i for i, c in enumerate(states[p]) if c in "Gg") for p in shape[0])
     return out
 
 

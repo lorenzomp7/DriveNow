@@ -57,7 +57,7 @@ REPO = os.path.dirname(HERE)
 if REPO not in sys.path:
     sys.path.insert(0, REPO)
 
-from drivenow.committed import GREEN, AgentTiming, CommittedSignalSource  # noqa: E402
+from drivenow.committed import GREEN, AgentTiming, CommittedSignalSource, phase_kind, yellow_after  # noqa: E402
 from drivenow.network import load_sumo_net  # noqa: E402
 from drivenow.simulation import GroupStats  # noqa: E402
 from drivenow.sumo_world import SumoWorld  # noqa: E402
@@ -121,6 +121,9 @@ class AgentWorld(SumoWorld):
         self.policy, self.timing = policy, timing
         self.agents = intersections(self.net_path)
         self.dets = detectors(self.net_path)
+        self.programs = {tl_id: [p.attrib["state"] for p in logic.iter("phase")]
+                         for logic in ET.parse(self.net_path).getroot().iter("tlLogic")
+                         for tl_id in [logic.attrib["id"]]}
         tl = self.conn.trafficlight
         for a in self.agents:   # the repository's own program: 100000 s greens the agent ends
             tl.setProgram(a, "0")
@@ -151,12 +154,15 @@ class AgentWorld(SumoWorld):
         wants = self.policy(self.agent_state(), t)
         for a in self.agents:
             phase = tl.getPhase(a)
-            if phase % 2 == 1:
-                continue                      # yellow: the change is under way
+            if phase_kind(tl.getRedYellowGreenState(a)) != "green":
+                continue                      # yellow (read from the colours, not the index): the change is under way
             elapsed = tl.getPhaseDuration(a) - (tl.getNextSwitch(a) - t)
             maxed = self.timing.max_green is not None and elapsed >= self.timing.max_green - 1e-6
             if maxed or (wants.get(a) == 1 and elapsed >= self.timing.min_green - 1e-6):
-                tl.setPhase(a, phase + 1)
+                yellow = yellow_after(self.programs[a], phase)
+                if yellow is None:
+                    continue                  # no yellow after this green in the program: leave it
+                tl.setPhase(a, yellow)
                 self.switches += 1
                 self.forced += bool(maxed and wants.get(a) != 1)
             elif wants.get(a) == 1:
