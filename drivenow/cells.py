@@ -716,6 +716,9 @@ class Celle:
         except (OSError, ValueError, UnicodeDecodeError, KeyError, TypeError, AttributeError):
             self._errore(codice)
             return
+        except Exception:                         # HTTPException/IncompleteRead, RecursionError of json: same as any error
+            self._errore(codice)
+            return
         byte = None
         if self.cartella is not None:
             try:

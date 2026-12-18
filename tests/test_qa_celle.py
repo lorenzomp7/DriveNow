@@ -1,5 +1,6 @@
 """QA voci 76 e 81: prove attive oltre ai test del Coder (nessuna rete vera, nessun file fuori da tmp_path)."""
 import gzip
+import http.client
 import json
 import os
 import random
@@ -311,7 +312,8 @@ def test_eccezione_inattesa_del_lavoratore_non_uccide_il_thread(tmp_path):
             raise RuntimeError("bug imprevisto")
         return json.dumps(risposta_overpass(45.0, 9.0)).encode()
 
-    c = Celle(str(tmp_path / "c"), scarica=scarica, adesso=lambda: 20805 * 86400.0)
+    ora = Orologio()
+    c = Celle(str(tmp_path / "c"), scarica=scarica, orologio=ora, adesso=lambda: 20805 * 86400.0)
     c.intervallo = 0.0
     c.avvia_thread()
     try:
@@ -319,6 +321,7 @@ def test_eccezione_inattesa_del_lavoratore_non_uccide_il_thread(tmp_path):
         while time.monotonic() - t0 < 6:
             if c.mondo_per(45.0, 9.0) is not None:
                 break
+            ora.t += 100.0                            # the error now costs a pause (60 s): the test lets it pass
             time.sleep(0.05)
         assert c._thread.is_alive()
         assert c.mondo_per(45.0, 9.0) is not None, "dopo un'eccezione la cella non viene piu' ritentata"
@@ -365,3 +368,22 @@ def test_attribuzioni_della_guida_contengono_tutte_le_fonti_automatiche():
             assert f.attribuzione in html, f.nome
             assert f.licenza in html, f.nome
     assert "OpenStreetMap" in html and "ODbL" in html
+
+
+# -- errori imprevisti dello scarico (giro 1, Reviewer 2) ---------------------------------------------------------
+
+@pytest.mark.parametrize("errore", [http.client.IncompleteRead(b"ab", 10), http.client.BadStatusLine("x"), RecursionError("json")])
+def test_errore_imprevisto_dello_scarico_conta_come_errore_di_cella(tmp_path, errore):
+    ora = Orologio()
+
+    def scarica(url, dati=None, headers=None, timeout=1, max_byte=1):
+        raise errore
+
+    c = Celle(str(tmp_path / "c"), scarica=scarica, orologio=ora, adesso=lambda: 20805 * 86400.0)
+    c.intervallo = 0.0
+    c.mondo_per(45.0, 9.0)
+    assert c.lavora_una_volta() is True                 # non solleva: niente "errore inatteso" nel ciclo
+    codice = codice_cella(45.0, 9.0)
+    assert c._errori_cella[codice] == 1 and c._errori_di_fila == 1
+    assert c._pausa_fino == ora.t + 60.0               # pausa esponenziale
+    assert codice in c._da_costruire and codice not in c._in_costruzione
