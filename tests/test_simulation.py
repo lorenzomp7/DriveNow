@@ -246,3 +246,36 @@ def test_fixed_control_is_what_it_was():
     a.run(120)
     b.run(120)
     assert a.stats[False].summary() == b.stats[False].summary() and a.snapshot() == b.snapshot()
+
+
+@pytest.mark.parametrize("control", ["maxpressure", "longest"])
+@pytest.mark.parametrize("seed", [1, 2])
+def test_adaptive_lights_promise_no_false_green_to_the_advice(control, seed):
+    """Voce 7, parte 2: in the internal simulator the advice gets the certain windows of the adaptive
+    plans (the same committed_windows as for an agent). Every window handed to the advice is checked
+    against what the light really shows when the car gets there: 0 s of false green."""
+    sim = Simulation(demo_city(), SimConfig(penetration=1.0, seed=seed, control=control))
+    promised = {}
+    handed = [0]
+    for node in _signal_nodes(sim.net):
+        plan = node.plan
+
+        def rec(t, group, horizon=240.0, _orig=plan.green_windows, _key=node.id):
+            w = _orig(t, group, horizon)
+            handed[0] += len(w)
+            promised.setdefault((_key, group), []).extend((t + s, t + e) for s, e in w)
+            return w
+
+        plan.green_windows = rec
+    false_s = 0.0
+    for _ in range(int(600 / sim.cfg.dt)):
+        sim.step()
+        for (nid, group), wins in promised.items():
+            wins[:] = [w for w in wins if w[1] > sim.t - 1.0]
+            plan = sim.net.nodes[nid].plan
+            if any(s + 0.05 < sim.t < e - 0.05 for s, e in wins) and plan.state(sim.t, group) != "G":
+                false_s += sim.cfg.dt
+    assert handed[0] > 0
+    assert false_s == 0.0
+    done = sim.stats[True].summary()["trips"]
+    assert done > 0
