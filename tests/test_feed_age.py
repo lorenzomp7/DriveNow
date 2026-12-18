@@ -124,3 +124,29 @@ def test_world_oracle_ignores_the_delay():
     w.forecast = "oracle"
     wins, _, status, _, obs, age = w._forecast(1, 5.0)
     assert age == 0.0 and status == "certain" and obs == w.T0 + 5.0
+
+
+# -- tools/forecast_accuracy.py: the offline measure follows the same rules as the world ----------
+
+def _load_forecast_accuracy():
+    import importlib.util
+    import os
+    path = os.path.join(os.path.dirname(__file__), "..", "tools", "forecast_accuracy.py")
+    spec = importlib.util.spec_from_file_location("forecast_accuracy", path)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+class _ClassedStub:
+    def classed_windows(self, ds, t, horizon):
+        return [(10.0, 20.0, "certain"), (20.0, 35.0, "probable")]
+
+
+def test_offline_forecast_with_small_delay_keeps_the_certain_windows():
+    fa = _load_forecast_accuracy()
+    w, sure = fa.forecast(_ClassedStub(), True, 1, 100.0, 120.0, 2.0)
+    assert w == [(10.0, 35.0)]
+    assert sure == [(10.0, 20.0)]      # not "all": the probable stretch stays out of certain_only
+    w0, sure0 = fa.forecast(_ClassedStub(), True, 1, 100.0, 120.0, 0.0)
+    assert (w, sure) == (w0, sure0)

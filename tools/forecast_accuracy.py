@@ -87,7 +87,8 @@ def forecast(p: CyclePredictor, classes: bool, ds: int, t: float, horizon: float
         w, ok = age_adjust(w, delay)
         if w is None:
             return None, None
-        return w, (w if ok else [])
+        sure, _ = age_adjust(sure, delay)
+        return w, sure
     if not classes:
         w = p.green_windows(ds, t, horizon)
         return w, w
