@@ -387,3 +387,179 @@ def test_no_certain_window_before_a_whole_change_is_seen():
             assert src.certain_given == 0, t
         t += 1
     assert t < 60 and lights.green == "EW"   # verified at the first green after a yellow
+
+
+# ---------------------------------------------------------------- voce 61: more than two greens
+import math  # noqa: E402
+import random  # noqa: E402
+
+from drivenow.committed import EPS, phase_kind  # noqa: E402
+
+
+def _reference(state, since, now, t, horizon=180.0):
+    """The committed_windows of revision 46 (two greens), kept here to pin ``between=0``."""
+    from drivenow.committed import Committed, _clip
+    change = t.yellow + t.all_red
+    if state == "yellow":
+        return _reference("conflict_green", since + change, now, t, horizon)
+    if state == "green":
+        end, latest = t.earliest_end(since, now), t.latest_end(since)
+        likely = [(now, latest)] if latest is not None else [(now, now + horizon)]
+        return Committed(_clip([(now, end)], now, horizon), _clip(likely, now, horizon))
+    if state == "conflict_yellow":
+        start = since + change
+        end, latest = t.earliest_end(start, max(now, start)), t.latest_end(start)
+        return Committed(_clip([(start, end)], now, horizon),
+                         _clip([(start, latest if latest is not None else start + horizon)], now, horizon))
+    first = t.earliest_end(since, now) + change
+    other_latest = t.latest_end(since)
+    certain = []
+    if other_latest is not None:
+        last = other_latest + change
+        hold = t.earliest_end(first, max(now, first))
+        if last < hold:
+            certain.append((last, hold))
+        likely = [(last, last + t.min_green)]
+    else:
+        likely = [(first, first + t.min_green)]
+    return Committed(_clip(certain, now, horizon), _clip(likely, now, horizon))
+
+
+@pytest.mark.parametrize("timing", [
+    T, AgentTiming(min_green=5, max_green=8, yellow=3), AgentTiming(min_green=0, max_green=None, yellow=3),
+    AgentTiming(min_green=10, max_green=60, yellow=3, all_red=2, decision_interval=5),
+])
+@pytest.mark.parametrize("state", ["green", "yellow", "conflict_green", "conflict_yellow"])
+def test_between_zero_is_the_result_of_revision_46(state, timing):
+    for since, now in [(0.0, 0.0), (0.0, 3.7), (80.2, 100.2), (41.0, 100.5), (50.0, 60.2), (9.0, 10.0)]:
+        assert committed_windows(state, since, now, timing) == _reference(state, since, now, timing)
+        assert committed_windows(state, since, now, timing, between=0) == _reference(state, since, now, timing)
+
+
+@pytest.mark.parametrize("state, kind", [
+    ("GGrr", "green"), ("yyrr", "yellow"), ("YYrr", "yellow"), ("rrrr", "red"), ("GGyy", "yellow"),
+    ("GgrsrG", "green"), ("", "red"),
+])
+def test_phase_kind_reads_the_colours_not_the_index(state, kind):
+    assert phase_kind(state) == kind
+
+
+T6 = AgentTiming(min_green=5, max_green=6, yellow=3, decision_interval=1)
+
+
+def test_fixed_order_adds_minimum_and_maximum_of_each_phase_in_between():
+    # Hand calculation, other green since = now = 100, one green in between, ours after it:
+    #   soonest: other ends 105 (min 5), yellow, in-between green from 108, ends 113 (min 5), yellow:
+    #            ours from 116 at the earliest.
+    #   latest : other ends 106 (max 6), in-between green from 109, ends 115, ours from 118 at the latest.
+    #   a green that began at 116 lasts at least to 121: sure from 118 to 121 (18..21 after now).
+    w = committed_windows("conflict_green", since=100.0, now=100.0, timing=T6, between=1)
+    assert w.certain == [(18.0, 21.0)]
+    assert w.likely == [(18.0, 23.0)]
+    # With no green in between: from 106 + 3 = 109 .. min(105+3+5) = 113 -> sure 9..13? 109 < 113: yes
+    w0 = committed_windows("conflict_green", since=100.0, now=100.0, timing=T6, between=0)
+    assert w0.certain == [(9.0, 13.0)]
+    # Two greens in between: latest start 118 + 6 + 3 = 127, earliest start 116 + 5 + 3 = 124 -> sure 127..129
+    w2 = committed_windows("conflict_green", since=100.0, now=100.0, timing=T6, between=2)
+    assert w2.certain == [(27.0, 29.0)]
+
+
+def test_fixed_order_without_a_maximum_has_no_certain_window():
+    raw = AgentTiming(min_green=5, max_green=None, yellow=3)
+    w = committed_windows("conflict_green", since=100.0, now=100.0, timing=raw, between=2)
+    assert w.certain == []
+    assert w.likely == [(124.0 - 100.0, 129.0 - 100.0)]    # 105+3, 113+3, 121+3 = 124 at the earliest
+
+
+def test_free_choice_has_no_certain_window_while_red_or_yellow():
+    w = committed_windows("conflict_green", since=100.0, now=100.0, timing=T6, between=None)
+    assert w.certain == [] and w.likely == [(8.0, 13.0)]
+    y = committed_windows("yellow", since=100.0, now=101.0, timing=T6, between=None)
+    assert y.certain == [] and y.likely == [(10.0, 15.0)]
+    # whatever the maximum: a free agent may pick any other phase
+    short = AgentTiming(min_green=5, max_green=8, yellow=3)
+    assert committed_windows("conflict_green", 0.0, 0.0, short, between=None).certain == []
+
+
+def test_free_choice_keeps_the_green_in_progress_certain():
+    free = committed_windows("green", since=100.0, now=100.0, timing=T, between=None)
+    assert free == committed_windows("green", since=100.0, now=100.0, timing=T)
+    assert free.certain == [(0.0, 5.0)]
+
+
+def test_conflict_yellow_means_next_whatever_between():
+    base = committed_windows("conflict_yellow", since=9.0, now=10.0, timing=T)
+    for b in (0, 2, None):
+        assert committed_windows("conflict_yellow", since=9.0, now=10.0, timing=T, between=b) == base
+
+
+class FourGreens:
+    """An agent with four greens under the rules of ``timing``: it changes when it wants to
+    (a random draw at each decision) and must by ``max_green``. Fixed: 0, 1, 2, 3, 0...;
+    free: any other phase. Keeps the exact timeline to judge the promises against."""
+
+    N = 4
+
+    def __init__(self, timing, order, seed, until=1500.0):
+        rng = random.Random(seed)
+        self.timing, self.segments = timing, []     # (kind, phase, start, end); kind 'g' or 'y'
+        t, cur, start = 0.0, 0, 0.0
+        while t < until:
+            t += timing.decision_interval
+            held = t - start
+            if held + EPS >= timing.min_green and (held + EPS >= timing.max_green or rng.random() < 0.3):
+                nxt = (cur + 1) % self.N if order == "fixed" else rng.choice([p for p in range(self.N) if p != cur])
+                change = timing.yellow + timing.all_red
+                self.segments.append(("g", cur, start, t))
+                self.segments.append(("y", cur, t, t + change, nxt))
+                cur, start = nxt, t + change
+                t = start
+        self.segments.append(("g", cur, start, until + 100))
+
+    def green_phase(self, t):
+        for seg in self.segments:
+            if seg[0] == "g" and seg[2] <= t < seg[3]:
+                return seg[1]
+        return None
+
+    def situation(self, me, now, order):
+        """(state, since, between) of the movement that is green in phase ``me`` at ``now``."""
+        change = self.timing.yellow + self.timing.all_red
+        for seg in self.segments:
+            if not seg[2] <= now < seg[3]:
+                continue
+            if seg[0] == "g":
+                if seg[1] == me:
+                    return "green", seg[2], 0
+                return "conflict_green", seg[2], (me - seg[1]) % self.N - 1 if order == "fixed" else None
+            nxt = seg[4]
+            if seg[1] == me:
+                return "yellow", seg[2], (self.N - 2) if order == "fixed" else None
+            if nxt == me:
+                return "conflict_yellow", seg[2], 0
+            return "conflict_green", seg[2] + change, (me - nxt) % self.N - 1 if order == "fixed" else None
+        raise AssertionError("no segment")
+
+
+@pytest.mark.parametrize("order", ["fixed", "free"])
+@pytest.mark.parametrize("seed", [1, 2, 3, 4])
+def test_four_green_program_gives_no_false_certain_window(order, seed):
+    rules = AgentTiming(min_green=5, max_green=12, yellow=3, decision_interval=1)
+    agent = FourGreens(rules, order, seed)
+    checked = given = 0
+    for me in range(4):
+        now = 0.0
+        while now < 1400:
+            state, since, between = agent.situation(me, now, order)
+            if state == "green" and since > now:
+                raise AssertionError("green in the future")
+            w = committed_windows(state, since, now, rules, horizon=60.0, between=between)
+            for s, e in w.certain:
+                given += 1
+                x = now + s + 0.05
+                while x < now + e - 0.05:
+                    checked += 1
+                    assert agent.green_phase(x) == me, (order, seed, me, now, state, w.certain, x)
+                    x += 0.25
+            now += 0.5
+    assert checked > 0 and given > 0      # the test has teeth: certain windows do occur

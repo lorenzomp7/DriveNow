@@ -107,19 +107,39 @@ def _clip(windows: Sequence[Window], now: float, horizon: float) -> List[Window]
     return out
 
 
+def phase_kind(state: str) -> str:
+    """``'yellow'`` when the phase shows y/Y, ``'green'`` when it shows G/g (and no yellow),
+    else ``'red'``. Read from the colours, never from the phase index: a program may have
+    any number of greens and its yellows are not at the odd indices."""
+    if any(c in "yY" for c in state):
+        return "yellow"
+    if any(c in "Gg" for c in state):
+        return "green"
+    return "red"
+
+
 def committed_windows(state: str, since: float, now: float, timing: AgentTiming,
-                      horizon: float = 180.0) -> Committed:
+                      horizon: float = 180.0, *, between: Optional[int] = 0) -> Committed:
     """Certain and likely green windows of one movement, relative to ``now``.
 
     ``state`` is the movement's situation now and ``since`` when it began:
     ``green`` (its green began at ``since``), ``yellow`` (its yellow began at ``since``),
-    ``conflict_green`` (the other phase's green began at ``since``) or ``conflict_yellow``
+    ``conflict_green`` (another phase's green began at ``since``) or ``conflict_yellow``
     (the other phase's yellow began at ``since``: this movement is next).
+
+    ``between`` says how the agent may order its phases while this movement is red:
+
+    * ``0`` (default): the green on is the only one before ours (two greens, as before);
+    * ``k > 0``: fixed order, ``k`` other greens come after the one on and before ours, each
+      lasting at least ``min_green`` and, with a maximum, at most ``max_green``. Every one of
+      them is shown (a phase the agent skips is not covered: use ``None``);
+    * ``None``: the agent may pick any phase next: while this movement is red or yellow there
+      is no certain window, only a likely one. The green in progress stays certain.
     """
     t = timing
     change = t.yellow + t.all_red
-    if state == YELLOW:      # the other phase gets its green next, then this one
-        return committed_windows(CONFLICT_GREEN, since + change, now, t, horizon)
+    if state == YELLOW:      # another phase gets its green next, then this one
+        return committed_windows(CONFLICT_GREEN, since + change, now, t, horizon, between=between)
     if state == GREEN:
         end = t.earliest_end(since, now)
         latest = t.latest_end(since)
@@ -135,11 +155,16 @@ def committed_windows(state: str, since: float, now: float, timing: AgentTiming,
         return Committed(_clip(certain, now, horizon), _clip(likely, now, horizon))
     if state == CONFLICT_GREEN:
         first = t.earliest_end(since, now) + change      # soonest this movement turns green
-        other_latest = t.latest_end(since)
+        if between is None:                               # any phase may come first: nothing sure
+            return Committed([], _clip([(first, first + t.min_green)], now, horizon))
+        last: Optional[float] = None if t.max_green is None else t.latest_end(since) + change
+        for _ in range(between):                          # each green in between, in its fixed order
+            first = t.earliest_end(first, first) + change
+            if last is not None:
+                last = t.latest_end(last) + change
         certain: List[Window] = []
-        if other_latest is not None:
-            last = other_latest + change                  # it is green by then at the latest...
-            hold = t.earliest_end(first, max(now, first))  # ...and a green that began at ``first`` lasts to here
+        if last is not None:
+            hold = t.earliest_end(first, max(now, first))  # a green that began at ``first`` lasts to here
             if last < hold:
                 certain.append((last, hold))
             likely = [(last, last + t.min_green)]
