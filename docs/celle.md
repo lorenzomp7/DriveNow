@@ -36,7 +36,8 @@ una funzione pura, in Python, senza SUMO:
 - nodi: `signal`, `border` (nessuna strada in entrata o in uscita, vicolo cieco), `roundabout`, `priority` (le strade di rango migliore
   sono «maggiori»); il rango è la posizione del tipo in `osm.STRADE`;
 - nessuna inversione a U (`network._link_turns`, più un controllo sulla direzione per le strade tagliate in modo diverso nei due versi);
-- `autostrade`: i `ref` delle `highway=motorway` (`"A 7"` → `A7`), per la voce 81.
+- `autostrade`: i `ref` delle `highway=motorway` (`"A 7"` → `A7`), per la voce 81. Entrano solo `A` + 1-3 cifre (`^A[0-9]{1,3}$`, dopo aver tolto gli spazi e messo le maiuscole) e al massimo `AUTOSTRADE_MAX` = 8 per cella (3 richieste Autobahn ciascuna); il filtro vale anche quando si legge un file.
+- Il riquadro dei dati è tagliato a ±90° di latitudine e ±180° di longitudine (non diviso in due): ai poli e sull'antimeridiano manca il margine sull'altro lato.
 
 Proiezione: UTM della zona del centro della cella, con lo stesso `geo` di una rete SUMO, quindi `Abbinatore` e `Proiezione` funzionano senza modifiche.
 
@@ -105,4 +106,6 @@ I log hanno solo testi fissi e numeri: mai coordinate, **codici cella** (una pos
 - **Bordi**: passando da una cella all'altra possono comparire alcuni secondi di «mappa in preparazione».
 - **Virgola mobile**: `cos` è `math.cos`; macchine diverse potrebbero arrotondare il passo di colonna di 1 µ° in casi limite: il codice è stabile sulla
   stessa macchina, l'unica che usa i file.
+- **Tornanti** (limite dichiarato): il filtro 't' sulla direzione della corda non è applicato; nei tornanti può togliere collegamenti veri, con sola perdita di continuità.
+- **Memoria** (limite dichiarato): il margine con `mem_limit: 512m` è da misurare sulla VM, non è stato misurato qui.
 - I viaggi (voce 85) restano sulla sola rete base.

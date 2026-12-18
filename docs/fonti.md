@@ -60,7 +60,7 @@ Log: solo il nome della fonte e numeri (`fonti: <nome> non risponde`, `occupata,
 ## Limiti
 
 - Licenze di 5T, Autobahn, NDW e Verkehrslage da verificare (sopra).
-- Torino: punti ambigui scartati; nessun verso della misura.
+- Torino: punti ambigui scartati; misure senza ora (`end_time`) scartate; nessun verso della misura.
 - NDW: file nazionali (tetto 32 MiB in chiaro); Autobahn: tre richieste per autostrada della cella.
 - Le fonti non toccano la rete base di Amburgo (la voce parla di celle): il corridoio Willy-Brandt non ha questi eventi.
 - Nessuna misura del costo in CPU/memoria sulla VM; il p95 di `/api/guida` con le fonti accese non è misurato.
