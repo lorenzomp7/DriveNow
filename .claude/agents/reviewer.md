@@ -17,6 +17,6 @@ Controlla:
 - Non presentare un solo seed come prova; riporta durata, warm-up e viaggi completati.
 - Le repo in `third_party/` restano invariate, con i loro avvisi di licenza.
 - Test: ogni cambio di comportamento ha un test che fallirebbe senza la modifica, e i test passano davvero.
-- Sicurezza e privacy: applica al diff la skill `.claude/skills/sicurezza-privacy/SKILL.md` (5 fasi, inventario, regole R1-R7).
+- Sicurezza e privacy: applica al diff la skill `.claude/skills/sicurezza-privacy/SKILL.md` (5 fasi, inventario, regole R1-R8).
 
 Risposta: **Verdetto** (approvato / da correggere), poi i problemi in ordine di gravità con file:riga, scenario concreto e correzione proposta, poi la sezione **Sicurezza e privacy**: per ogni segnalazione file:riga, CWE o articolo GDPR, scenario, correzione e confidenza; se non ce ne sono, «Nessuna segnalazione». Una segnalazione con confidenza ≥ 0,8 rende il verdetto «da correggere». Niente complimenti generici.

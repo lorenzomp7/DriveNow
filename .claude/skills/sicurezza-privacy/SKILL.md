@@ -24,20 +24,20 @@ Dati personali (D) e segreti (S). I riferimenti sono verificati sul codice; se u
 nell'inventario prima di usarlo.
 
 - **D1 posizioni dei veicoli**: `POST /api/guida` non le conserva (`drivenow/guida.py:21-22`); `POST /api/report` le mette
-  nel `FleetDB` in memoria per 10 s (`drivenow/server.py:318-331`, `ttl=10.0` a `server.py:96`, `drivenow/fleet.py`); i punti
+  nel `FleetDB` in memoria per 10 s (`drivenow/server.py:313-326`, `ttl=10.0` a `server.py:96`, `drivenow/fleet.py`); i punti
   grezzi dei viaggi stanno 30 giorni nella tabella `punti` di `viaggi.db` (`drivenow/trip_store.py:42`, schema a `:79`).
 - **D2 pseudonimi e id**: `p` di `/api/guida`, `car` di `/api/report`, il pseudonimo nuovo per ogni viaggio
   (`web/privacy.js:21`, `:28`), l'id casuale del pezzo di viaggio (`trip_store.py`, `ID_VIAGGIO`).
-- **D3 identità Firebase**: `sub` serve solo per la chiave HMAC del limite e poi si fa `del sub` (`server.py:393-394`,
-  `trip_store.py:168-171`); il token non si salva; i claim come l'email non si leggono.
+- **D3 identità Firebase**: `sub` serve solo per la chiave HMAC del limite e poi si fa `del sub` (`server.py:388-389`,
+  `trip_store.py:175-178`); il token non si salva; i claim come l'email non si leggono.
 - **D4 dati ricavati**: tabella `traffico` (`trip_store.py:56`), `semafori.db` (`signal_store.py`), cartella `backup/` senza
-  punti grezzi (`trip_store.py:323`, `signal_store.py:500`) e, dopo la voce 86, `/api/dati/*` (`drivenow/api_dati.py`). Mai
+  punti grezzi (`trip_store.py:337`, `signal_store.py:502`) e, dopo la voce 86, `/api/dati/*` (`drivenow/api_dati.py`). Mai
   l'istante esatto `ultima_osservazione.t` (`signal_store.py:90-94`) in una risposta.
 - **D5 indirizzi IP dei client**: solo un HMAC in memoria per il tetto (`trip_store.py:158`, `LimiteMinuto`); i log HTTP sono
   spenti (`server.py:212-213`).
 - **D6 log**: `_log` in `signal_store.py:103`, `trip_store.py:87`, `fonti.py:45`, `cells.py:374`: mai percorsi, posizioni,
   id, token, riquadri.
-- **S1 `DRIVENOW_ADMIN_TOKEN`**: variabile d'ambiente, confronto con `hmac.compare_digest` (`server.py:309`); secret GitHub
+- **S1 `DRIVENOW_ADMIN_TOKEN`**: variabile d'ambiente, confronto con `hmac.compare_digest` (`server.py:304`); secret GitHub
   in `deploy-backend.yml` che lo scrive in `deploy/.env` con `umask 077` (`:48-56`); `chiavi-render.yml`; `generateValue` su
   Render (`render.yaml:39`); `localStorage` `drivenow:admin` in `web/app.js:211`. Il valore di prova del test in
   `tests/test_deploy.py:66` non si segnala.
@@ -53,20 +53,21 @@ nell'inventario prima di usarlo.
 
 ## Le 5 fasi
 
-1. **Perimetro**: `git diff main_claude...HEAD --stat` e il diff; quali voci D e S tocca; quali ingressi e uscite nuovi
+1. **Perimetro**: `git diff <base>...HEAD --stat` e il diff, con `<base>` la base del compito (es. `main_claude`, oppure
+   il ramo `claude/...` da cui è partito il lavoro; `git merge-base HEAD <base>` dà il punto di partenza); quali voci D e S tocca; quali ingressi e uscite nuovi
    compaiono.
 2. **Segreti**: le righe aggiunte; le letture da ambiente seguite fino alle uscite (log, risposte, errori, riepiloghi CI,
    artefatti).
 3. **Dati personali**: ogni voce D dall'ingresso all'uscita: database, log, risposte, backup, riepiloghi CI; conservazione,
    minimizzazione, aggregati con pochi passaggi.
 4. **Superficie d'attacco**: per ogni ingresso nuovo o cambiato, la lista CWE qui sotto.
-5. **Rapporto**: la sezione «Sicurezza e privacy» con le regole R1-R7.
+5. **Rapporto**: la sezione «Sicurezza e privacy» con le regole R1-R8.
 
 ## CWE (ognuno in una sola categoria)
 
 - **Segreti**: 798 scritto nel codice; 532 segreto nei log; 522 conservato male; 200 segreto o indirizzo della VM in una
   risposta, un errore, un riepilogo CI o un file tracciato.
-- **Accesso**: 306, 862, 208, 347.
+- **Accesso**: 306, 862, 208, 347, 348 (fidarsi di un'intestazione che il client può scrivere, come `X-Forwarded-For`).
 - **Ingresso**: 89, 78 (compreso `${{ }}` dentro un `run:`), 22, 79, 502, 918.
 - **Risorse**: 770, 409.
 - **Rete e configurazione**: 319, 942, 829.
@@ -78,7 +79,9 @@ nell'inventario prima di usarlo.
 - 5(1)(e) conservazione (oltre 30 giorni, backup con dati grezzi);
 - 5(1)(f) riservatezza (dati personali in log, risposte, errori, CI);
 - art. 4(5) e considerando 26: pseudonimizzazione e reidentificazione (id stabili, aggregati con meno di 5 passaggi,
-  coordinate precise di inizio e fine contro i 300 m di `web/privacy.js`);
+  coordinate precise di inizio e fine contro i 300 m di `web/privacy.js`; reidentificazione per differenza: due letture
+  successive di un aggregato che cambia di poco isolano il singolo passaggio; e il caso «passaggi contro persone
+  distinte»: una soglia di 5 passaggi può essere una sola persona che passa 5 volte);
 - 6 base giuridica; 13 informativa (`web/privacy.html` non aggiornata); 17 cancellazione; 25 privacy by design e by default;
   28 e 44 responsabili e trasferimenti.
 
@@ -100,11 +103,17 @@ Niente art. 32: le misure tecniche si segnalano come CWE.
 - **R6** Una segnalazione con confidenza di almeno 0,8 rende il verdetto «da correggere». È una scelta del progetto, da far
   confermare a Lorenzo.
 - **R7** Niente refactor e niente invenzioni: un file che non hai letto non si segnala.
+- **R8** Rischio accettato: un rischio che Lorenzo ha accettato per iscritto in un file del repo (`docs/` o il Piano) va in una
+  nota «Rischi accettati» con il riferimento (file e riga) e non conta per il verdetto. Senza riferimento scritto non vale:
+  «da confermare» non è accettato.
 
 ## Soglia di confidenza
 
-Tre fatti: (a) il dato è davvero sensibile (voce dell'inventario o forma riconoscibile); (b) raggiunge davvero un'uscita
-seguendo il codice del diff; (c) nessun controllo già presente lo blocca.
+Tre fatti per i flussi di dati: (a) il dato è davvero sensibile (voce dell'inventario o forma riconoscibile); (b) raggiunge
+davvero un'uscita seguendo il codice del diff; (c) nessun controllo già presente lo blocca.
+
+Per i CWE di risorse e di ingresso (es. 770, 409, 22, 78) i tre fatti sono: (a) l'ingresso è raggiungibile dall'esterno;
+(b) il difetto è nel diff; (c) nessun controllo già presente lo blocca. Stessa scala: 1,0, 0,8, 0,5.
 
 - **1,0**: tutti e tre verificati leggendo il codice.
 - **0,8**: (a) e (b) verificati, (c) cercato e non trovato.

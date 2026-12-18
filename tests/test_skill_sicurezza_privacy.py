@@ -39,17 +39,17 @@ def test_struttura():
     assert "Idee prese da secpriv-skill (commit cbda04e, licenza MIT); testo scritto da zero, nessun codice copiato." in TESTO
     assert len(re.findall(r"^## Confini di fiducia", TESTO, re.M)) == 1
     assert len(re.findall(r"^\d\. \*\*", TESTO, re.M)) == 5                      # le 5 fasi
-    for n in range(1, 8):
+    for n in range(1, 9):
         assert len(re.findall(rf"\*\*R{n}\*\*", TESTO)) == 1
     assert "0,8" in TESTO and "Da verificare" in TESTO
     for voce in ("D1", "D2", "D3", "D4", "D5", "D6", "S1", "S2", "S3", "S4", "S5", "S6"):
         assert f"**{voce} " in TESTO
 
 
-def test_venti_cwe_ciascuno_una_volta():
+def test_ventuno_cwe_ciascuno_una_volta():
     sezione = TESTO.split("## CWE")[1].split("## GDPR")[0]
     numeri = re.findall(r"\b(\d{2,3})\b", re.sub(r"\([^)]*\)", "", sezione))
-    assert len(numeri) == 20 and len(set(numeri)) == 20, numeri
+    assert len(numeri) == 21 and len(set(numeri)) == 21, numeri
     assert len(re.findall(r"^- \*\*", sezione, re.M)) == 6                      # sei categorie
 
 
@@ -89,16 +89,25 @@ def test_riferimenti_di_server_py_dicono_quello_che_promettono():
     righe = (ROOT / "drivenow" / "server.py").read_text(encoding="utf-8").splitlines()
     assert "ttl=10.0" in righe[95]
     assert "def log_message" in righe[211]
-    assert any("_report" in r for r in righe[317:318])
-    assert "del sub" in righe[393] and "consenti(sub)" in righe[392]
-    assert "compare_digest" in righe[308]
+    assert any("_report" in r for r in righe[312:313])
+    assert "del sub" in righe[388] and "consenti(sub)" in righe[387]
+    assert "compare_digest" in righe[303]
 
 
 def test_reviewer_aggancia_la_skill():
     righe = (ROOT / ".claude" / "agents" / "reviewer.md").read_text(encoding="utf-8").splitlines()
     i = next(n for n, r in enumerate(righe) if r.startswith("- Test:"))
     assert righe[i + 1].startswith("- Sicurezza e privacy:") and ".claude/skills/sicurezza-privacy/SKILL.md" in righe[i + 1]
-    assert "R1-R7" in righe[i + 1]
+    assert "R1-R8" in righe[i + 1]
     risposta = next(r for r in righe if r.startswith("Risposta:"))
     assert "**Sicurezza e privacy**" in risposta and "Nessuna segnalazione" in risposta and "0,8" in risposta
     assert sum(r.startswith("Risposta:") for r in righe) == 1
+
+
+def test_giro2_regole_e_varianti():
+    assert "R8" in TESTO and "Rischi accettati" in TESTO and "Senza riferimento scritto non vale" in TESTO
+    assert "348" in TESTO.split("- **Accesso**")[1].split("\n")[0]
+    assert "(a) l'ingresso è raggiungibile dall'esterno" in TESTO and "(b) il difetto è nel diff" in TESTO
+    assert "differenza" in TESTO and "persone\n  distinte" in TESTO
+    assert "<base>" in TESTO and "main_claude...HEAD" not in TESTO
+    assert TESTO.count("scelta del progetto, da far\n  confermare a Lorenzo") == 1          # R6 resta
