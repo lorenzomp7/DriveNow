@@ -468,6 +468,7 @@ class Celle:
         self._da_caricare: deque = deque()
         self._da_costruire: deque = deque()
         self._in_coda: set = set()
+        self._in_costruzione: set = set()                # cells being built right now: not queued again
         self._da_toccare: set = set()
         self._non_prima: Dict[str, float] = {}
         self._errori_cella: Dict[str, int] = {}
@@ -560,7 +561,7 @@ class Celle:
 
     def _accoda(self, codice: str) -> None:
         """Under ``_lock``."""
-        if codice in self._in_coda or self._non_prima.get(codice, -math.inf) > self.orologio():
+        if codice in self._in_coda or codice in self._in_costruzione or self._non_prima.get(codice, -math.inf) > self.orologio():
             return
         coda = self._da_caricare if codice in self._disco else self._da_costruire
         if len(coda) >= CODA_MAX:
@@ -635,8 +636,14 @@ class Celle:
             if codice is None:
                 return lavoro
             self._in_coda.discard(codice)
+            if da_costruire:
+                self._in_costruzione.add(codice)
         if da_costruire:
-            self._costruisci(codice)
+            try:
+                self._costruisci(codice)
+            finally:
+                with self._lock:
+                    self._in_costruzione.discard(codice)
         else:
             self._carica(codice)
         return True

@@ -135,7 +135,6 @@ def test_429_con_retry_after_in_data_blocca_fino_alla_data(tmp_path):
 
 # -- richieste concorrenti sulla stessa cella ---------------------------------------------------------------------
 
-@pytest.mark.xfail(strict=True, reason="BUG medio: cella costruita due volte se si chiede durante la costruzione")
 def test_richiesta_durante_la_costruzione_non_ne_accoda_una_seconda(tmp_path):
     # BUG (media): lavora_una_volta toglie la cella da _in_coda prima di costruirla, quindi un guidatore che chiede
     # (ogni secondo) mentre Overpass lavora la rimette in coda: seconda richiesta a Overpass per la stessa cella.
