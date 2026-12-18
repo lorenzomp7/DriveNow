@@ -252,8 +252,6 @@ class CommittedSignalSource:
         self._tl: Dict[str, list] = {}
         self._greens = _program_greens(net_path) if state_from == "colors" else {}
         self.movements: Dict[Tuple[str, Optional[str]], _Movement] = _movements(net_path)
-        if state_from == "colors":   # the colours tell two greens apart, no more: other lights abstain
-            self.movements = {k: m for k, m in self.movements.items() if len(m.order) == 2}
         self.record = record
         self.promised: Dict[Tuple[str, Optional[str]], List[Window]] = {}
         self._cache: Dict[Tuple[str, Optional[str]], object] = {}
@@ -294,7 +292,7 @@ class CommittedSignalSource:
         greens = self._greens.get(tl)
         if greens is None or tl in self.inconsistent:
             return
-        cls = _green_class(state, *greens)
+        cls = _green_class(state, greens)
         change = self.timing.yellow + self.timing.all_red
         prev = self._tl.get(tl)
         lo, hi = self._observed_at, now
@@ -372,10 +370,16 @@ class CommittedSignalSource:
                 return None      # unknown colours, or no change seen yet: abstain
             if now - self._observed_at > self.max_age or m.tl in self.inconsistent:
                 return None      # colours too old, or the light does not keep the rules given
-            a = committed_windows(st, lo, now, self.timing, self.horizon)
+            many = len(m.order) > 2
+            if many and st != GREEN:
+                # More than two greens: from the colours alone the next green is not known, so a
+                # movement that is red or yellow has no window; only the green in progress is certain.
+                return Committed([], [])
+            between = None if many else 0
+            a = committed_windows(st, lo, now, self.timing, self.horizon, between=between)
             if m.tl not in self.verified:   # the rules not yet seen at work: nothing is certain
                 return Committed([], a.likely)
-            b = committed_windows(st, hi, now, self.timing, self.horizon)
+            b = committed_windows(st, hi, now, self.timing, self.horizon, between=between)
             return Committed(_intersect(a.certain, b.certain), a.likely)
         state, since, between = self.state(m, now)
         return committed_windows(state, since, now, self.timing, self.horizon, between=between)
@@ -477,32 +481,33 @@ def _movements(net_path: str) -> Dict[Tuple[str, Optional[str]], _Movement]:
                 continue   # never green, or green in several phases: not a movement this source can tell
             g = mine[0]
             o = order[(order.index(g) + 1) % len(order)]
-            other_links = tuple(i for i, c in enumerate(states[o]) if c in "Gg")
+            other_links = tuple(sorted({i for p in order if p != g for i, c in enumerate(states[p]) if c in "Gg"}))
             out[(frm, to)] = _Movement(tl, tuple(sorted(set(idx))), g, yellow_of[g], o, yellow_of[o],
                                        other_links, order, yellows)
     return out
 
 
-def _program_greens(net_path: str) -> Dict[str, Tuple[Tuple[int, ...], Tuple[int, ...]]]:
-    """light -> (links green in its first green, links green in its second), two-green programs."""
+def _program_greens(net_path: str) -> Dict[str, Tuple[Tuple[int, ...], ...]]:
+    """light -> for each green of its program, in order, the links green in it."""
     out = {}
     for tl in ET.parse(net_path).getroot().iter("tlLogic"):
         states = [p.attrib["state"] for p in tl.iter("phase")]
         shape = _program_phases(states)
-        if shape is not None and len(shape[0]) == 2:
+        if shape is not None:
             out[tl.attrib["id"]] = tuple(tuple(i for i, c in enumerate(states[p]) if c in "Gg") for p in shape[0])
     return out
 
 
-def _green_class(state: str, a: Tuple[int, ...], b: Tuple[int, ...]) -> str:
-    """'A' or 'B' when the colours are one of the two greens, 'mid' for anything else."""
-    def on(links):
-        return all(i < len(state) and state[i] in "Gg" for i in links)
-    only_a, only_b = set(a) - set(b), set(b) - set(a)
-    if on(a) and not any(state[i] in "Gg" for i in only_b if i < len(state)):
-        return "A"
-    if on(b) and not any(state[i] in "Gg" for i in only_a if i < len(state)):
-        return "B"
+def _green_class(state: str, greens: Sequence[Tuple[int, ...]]) -> object:
+    """The index of the green the colours show (all its links green and no link green that only
+    another green has), or 'mid' for anything else."""
+    def lit(i):
+        return i < len(state) and state[i] in "Gg"
+
+    for k, links in enumerate(greens):
+        others = set().union(*(g for j, g in enumerate(greens) if j != k)) - set(links)
+        if all(lit(i) for i in links) and not any(lit(i) for i in others):
+            return k
     return "mid"
 
 

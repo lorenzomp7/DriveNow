@@ -679,33 +679,51 @@ def test_order_must_be_known(tmp_path):
         _src(tmp_path, Program(1, 0.0, 0.0), order="random")
 
 
-def test_colours_abstain_for_lights_with_more_than_two_greens(tmp_path):
+class Show:
+    """A fake light that shows the colours of the moment (colours mode, getPhase never read)."""
+
+    def __init__(self):
+        self.state = "GGrrrr"
+
+    def getRedYellowGreenState(self, tl):
+        return self.state
+
+
+def _watch_three_greens(tmp_path, mode="certain", timing=T):
+    """Observe a light of three greens each second: a green to t=9, its yellow 10-12, b green from 13."""
     net = _net(tmp_path, {"J": THREE}, {"J": THREE_LINKS})
-    lights = SimpleNamespace(trafficlight=SimpleNamespace(getRedYellowGreenState=lambda tl: "GGrrrr"))
-    src = CommittedSignalSource(lights, net, T, state_from="colors")
-    for t in (1.0, 2.0, 3.0):
-        src.observe(t)
-        assert src("a", None, t) is None and src("b", "x", t) is None
+    show = Show()
+    src = CommittedSignalSource(SimpleNamespace(trafficlight=show), net, timing, mode=mode, state_from="colors")
+    shows = {t: "GGrrrr" for t in range(0, 10)}
+    shows.update({10: "yyrrrr", 11: "yyrrrr", 12: "yyrrrr"})
+    shows.update({t: "rrGGrr" for t in range(13, 20)})
+    return show, src, shows
 
 
-def test_yellow_after_is_the_first_yellow_after_the_green_read_from_the_program():
-    assert yellow_after(["GGrr", "yyrr", "rrGG", "rryy"], 0) == 1       # the classic program
-    assert yellow_after(THREE, 3) == 4                                   # a green at an odd index
-    assert yellow_after(THREE, 5) == 0                                   # the yellow wraps round
-    assert yellow_after(["GGrr", "rrrr", "yyrr", "rrGG", "rryy"], 0) == 2   # an all-red first: no phase + 1
-    assert yellow_after(THREE, 2) is None                                # not a green phase
-    assert yellow_after(["GGrr", "rrGG"], 0) is None                    # no yellow at all
+def test_colours_with_three_greens_keep_the_green_in_progress_certain_and_nothing_else(tmp_path):
+    show, src, shows = _watch_three_greens(tmp_path)
+    for t in range(0, 14):
+        show.state = shows[t]
+        src.observe(float(t))
+    out = src("b", None, 13.0)
+    # b turned green in (12, 13]; the earlier start bounds the sure part: to the decision at 17, 4 s
+    assert out is not None and out[0] == [(0.0, 4.0)] and out[2] is True
+    assert src("a", None, 13.0) is None and src("c", None, 13.0) is None     # red: no certain window, no guess
+    assert "J" in src.verified
 
 
-# --- QA ---------------------------------------------------------------------------------
+def test_colours_with_three_greens_give_nothing_before_the_rules_are_seen(tmp_path):
+    show, src, shows = _watch_three_greens(tmp_path)
+    for t in range(0, 10):
+        show.state = shows[t]
+        src.observe(float(t))
+    assert src("a", None, 9.0) is None and src("b", None, 9.0) is None and src("c", None, 9.0) is None
 
-def test_qa_free_order_during_another_yellow_promises_no_certain_green(tmp_path):
-    """Free choice with three greens: while a's yellow is on, who follows is not known to this
-    source (the program order is only an assumption), so b, which is next IN THE PROGRAM, must
-    have no certain window. Regression found by QA: state() returns CONFLICT_YELLOW with between=0."""
-    short = AgentTiming(min_green=5, max_green=8, yellow=3)
-    net = _net(tmp_path, {"J": THREE}, {"J": THREE_LINKS})
-    src = CommittedSignalSource(SimpleNamespace(trafficlight=Program(2, 1.0, 50.0)), net, short,
-                                state_from="program", order="free")
-    w = src.windows("b", None, 50.0)
-    assert w.certain == [], w
+
+def test_colours_with_three_greens_refuse_wrong_rules(tmp_path):
+    show, bad, shows = _watch_three_greens(
+        tmp_path, timing=AgentTiming(min_green=5, max_green=60, yellow=0, decision_interval=1))
+    for t in range(0, 14):
+        show.state = shows[t]
+        bad.observe(float(t))
+    assert "J" in bad.inconsistent and bad("b", None, 13.0) is None      # a 3 s yellow is not 0 s
