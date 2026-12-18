@@ -1,4 +1,4 @@
-"""Fixed-time traffic light plans and their green windows.
+"""Fixed-time traffic light plans and their green windows, and an adaptive plan (Max Pressure or longest queue).
 
 A plan is a cycle of phases. Each phase lasts some seconds and gives every
 signal group a colour: ``G`` green, ``y`` yellow, ``r`` red. A signal group
@@ -14,7 +14,9 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass, field
-from typing import Dict, List, Sequence, Tuple
+from typing import Dict, List, Optional, Sequence, Tuple
+
+from .committed import CONFLICT_YELLOW, EPS, GREEN, AgentTiming, committed_windows
 
 Window = Tuple[float, float]
 
@@ -137,3 +139,156 @@ def two_group_plan(
     if all_red > 0:
         phases.append(Phase(all_red, {a: "r", b: "r"}))
     return SignalPlan(phases=phases, offset=offset, groups=list(groups))
+
+
+CONTROLS = ("fixed", "maxpressure", "longest")
+
+
+class AdaptivePlan:
+    """A light that decides its phase as it goes: Max Pressure or the longest queue (Piano, voce 23).
+
+    ``greens`` are the green phases, each ``{group: 'G' | 'r'}``. Every ``delta`` seconds (at
+    k * delta, from 0) the plan reads the queues given to ``update`` and picks the phase with the
+    highest score. Max Pressure: for each phase the sum, over its green groups, of the stopped
+    cars on the approach minus the mean of the stopped cars downstream (what ``update`` gets as
+    ``(in, downstream)``). Longest: the phase whose green groups have the longest queue on the
+    approach. A tie keeps the phase on, then takes the lowest index. No random numbers.
+
+    Rules: a green lasts at least ``min_green`` (nothing is decided before), at most ``max_green``
+    (the first decision from then on switches, to the best of the other phases); a change goes
+    through ``yellow`` seconds of yellow, then the new green begins (``since`` is its exact start).
+
+    The future is not known, only what the rules commit the plan to: ``green_windows`` gives the
+    *certain* windows only (``committed.committed_windows`` with a free choice of phase, as for any
+    agent), from the state at the last ``update`` to the next decision. There are no likely windows:
+    a red with no certain window is an empty list (the advice is to stop). During a yellow the next
+    green is already decided (not future data), so it is certain from its start.
+    """
+
+    def __init__(self, greens: List[Dict[str, str]], control: str, delta: float = 5.0, yellow: float = 3.0,
+                 min_green: float = 10.0, max_green: float = 60.0) -> None:
+        if control not in CONTROLS[1:]:
+            raise ValueError(f"control is one of {CONTROLS[1:]}, not {control!r}")
+        if len(greens) < 2:
+            raise ValueError("an adaptive plan needs at least two green phases")
+        self.greens = [dict(g) for g in greens]
+        self.control = control
+        self.delta = delta
+        self.timing = AgentTiming(min_green=min_green, max_green=max_green, yellow=yellow, all_red=0.0,
+                                  decision_interval=delta, decision_offset=0.0)
+        self._on = [{g for g, c in ph.items() if c == "G"} for ph in self.greens]
+        self.groups: List[str] = []
+        for ph in self.greens:
+            for g in ph:
+                if g not in self.groups:
+                    self.groups.append(g)
+        self.cur, self.since = 0, 0.0           # the green on and its exact start
+        self.nxt: Optional[int] = None          # during a yellow: the green that follows
+        self.y_start = self.y_end = 0.0
+        self.t_u = 0.0                          # time of the last update
+        self._last_d = 0.0                      # the last decision made (the start counts as one)
+
+    @classmethod
+    def from_plan(cls, plan: SignalPlan, control: str, **kwargs) -> "AdaptivePlan":
+        """The green phases of a fixed plan: those with a G and no y."""
+        greens = []
+        for ph in plan.phases:
+            if any(c == "G" for c in ph.states.values()) and not any(c == "y" for c in ph.states.values()):
+                greens.append({g: "G" if ph.states.get(g) == "G" else "r" for g in plan.groups})
+        return cls(greens, control, **kwargs)
+
+    @property
+    def cycle(self) -> None:
+        return None            # no cycle: the length of each green is decided as it goes
+
+    # -- deciding ---------------------------------------------------------------------------
+
+    def _score(self, i: int, queues: Dict[str, Tuple[float, float]]) -> float:
+        qs = [queues.get(g, (0.0, 0.0)) for g in self.greens[i] if g in self._on[i]]
+        if self.control == "maxpressure":
+            return sum(a - b for a, b in qs)
+        return max((a for a, _ in qs), default=0.0)
+
+    def _finish_yellow(self, x: float) -> None:
+        if self.nxt is not None and self.y_end <= x + EPS:
+            self.cur, self.since, self.nxt = self.nxt, self.y_end, None
+
+    def _decide(self, d: float, queues: Dict[str, Tuple[float, float]]) -> None:
+        if self.nxt is not None:
+            return                                   # a yellow is under way
+        elapsed = d - self.since
+        if elapsed < self.timing.min_green - EPS:
+            return
+        scores = [self._score(i, queues) for i in range(len(self.greens))]
+        forced = self.timing.max_green is not None and elapsed >= self.timing.max_green - EPS
+        others = [j for j in range(len(scores)) if j != self.cur]
+        if forced:
+            best = max(others, key=lambda j: (scores[j], -j))
+        else:
+            top = max(scores)
+            best = self.cur if scores[self.cur] >= top - 1e-9 else min(j for j in range(len(scores))
+                                                                       if scores[j] >= top - 1e-9)
+        if best != self.cur:
+            self.nxt, self.y_start, self.y_end = best, d, d + self.timing.yellow
+
+    def update(self, t: float, queues: Dict[str, Tuple[float, float]]) -> None:
+        """Advance to time ``t`` (never back) with the queues read now: group -> (stopped cars on
+        the approach, stopped cars downstream, as a mean). Decisions due since the last call are made."""
+        if t < self.t_u - EPS:
+            raise ValueError("time must not go back")
+        d = self._last_d + self.delta
+        while d <= t + EPS:
+            self._finish_yellow(d)
+            self._decide(d, queues)
+            self._last_d = d
+            d += self.delta
+        self._finish_yellow(t)
+        self.t_u = max(t, self.t_u)
+
+    # -- what is on, and what is sure ---------------------------------------------------------
+
+    def state(self, t: float, group: str) -> str:
+        """``G``/``y``/``r`` now (``t`` at the last update); later than that ``G`` only inside a
+        certain window and ``r`` otherwise (the future is not known)."""
+        if t > self.t_u + EPS:
+            x = t - self.t_u
+            return "G" if any(s <= x < e for s, e in self.green_windows(self.t_u, group, x + 1.0)) else "r"
+        on = group in self._on[self.cur]
+        if self.nxt is None:
+            return "G" if on else "r"
+        if on:
+            return "G" if group in self._on[self.nxt] else "y"
+        return "r"
+
+    def time_to_change(self, t: float, group: str) -> Tuple[float, str]:
+        """In a yellow: the seconds left and ``r``; otherwise no countdown (the plan does not know)."""
+        st = self.state(t, group)
+        if st == "y":
+            return max(self.y_end - t, 0.0), "r"
+        return math.inf, st
+
+    def green_windows(self, t: float, group: str, horizon: float = 240.0) -> List[Window]:
+        """Certain green windows of ``group`` relative to ``t``, only from the last update to the next
+        decision: outside that nothing is known, so no window (never a guess of green)."""
+        nxt_d = self._last_d + self.delta
+        if t < self.t_u - EPS or t >= nxt_d - EPS:
+            return []
+        # the decision at ``_last_d`` is already made: for the rules the next one is a whole delta on
+        now = max(t, self._last_d + 1e-3)
+        timing = self.timing
+        if self.nxt is not None and t < self.y_end:
+            if group in self._on[self.nxt] and group not in self._on[self.cur]:
+                w = committed_windows(CONFLICT_YELLOW, self.y_start, now, timing, horizon + 1.0, between=None)
+            else:
+                return []                            # red, or yellow now: no certain window
+        else:
+            idx, since = (self.cur, self.since) if self.nxt is None else (self.nxt, self.y_end)
+            if group not in self._on[idx]:
+                return []                            # red: with a free choice of phase, nothing is sure
+            w = committed_windows(GREEN, since, now, timing, horizon + 1.0, between=None)
+        out: List[Window] = []
+        for s, e in w.certain:
+            s, e = max(now + s - t, 0.0), min(now + e - t, horizon)
+            if e > s + EPS:
+                out.append((round(s, 3), round(e, 3)))
+        return out
