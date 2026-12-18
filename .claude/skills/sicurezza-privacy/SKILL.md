@@ -1,6 +1,6 @@
 ---
 name: sicurezza-privacy
-description: Passaggio del Reviewer - segreti e dati personali nel diff. Da usare quando si rivede un diff di DriveNow: cerca chiavi scritte nel codice, dati personali che arrivano a log, risposte, backup o riepiloghi CI, e le debolezze degli ingressi nuovi (CWE e GDPR).
+description: "Passaggio del Reviewer - segreti e dati personali nel diff. Da usare quando si rivede un diff di DriveNow: cerca chiavi scritte nel codice, dati personali che arrivano a log, risposte, backup o riepiloghi CI, e le debolezze degli ingressi nuovi (CWE e GDPR)."
 ---
 
 # Sicurezza e privacy (Reviewer)
