@@ -309,6 +309,14 @@ def adaptive_network(net: Network, control: str) -> Network:
 
 
 class Simulation:
+    """The built-in traffic simulation.
+
+    With ``config.control`` other than ``"fixed"`` the lights of ``net`` are replaced by adaptive
+    plans in a **copy** of the network (the one given is not changed), and, if an ``advisor`` is
+    passed in, **its ``net`` attribute is set to that copy** so that advice and cars read the same
+    lights. With ``"fixed"`` neither the network nor the advisor is touched.
+    """
+
     def __init__(self, net: Network, config: SimConfig = SimConfig(), advisor: Optional[Advisor] = None) -> None:
         if config.control not in CONTROLS:
             raise ValueError(f"control is one of {CONTROLS}, not {config.control!r}")

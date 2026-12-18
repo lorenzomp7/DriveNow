@@ -226,6 +226,14 @@ class CommittedSignalSource:
     so the advice uses them only for small changes (glosa.advise).
 
     ``record`` keeps every certain window handed out as absolute times, for ``check``.
+
+    ``order`` (programs with more than two greens, state from the program): ``"free"`` (default)
+    the agent may pick any phase next, so a red movement has no certain window; ``"fixed"`` the
+    phases come in the order of the program, each one shown for at least ``min_green``.
+    **WARNING: an agent that skips phases breaks ``"fixed"``** (its sum of minimums is too late and
+    a certain window can be false, see tests/test_committed.py): for such agents use ``"free"``.
+    From the colours alone (``state_from="colors"``) with more than two greens only the green in
+    progress is certain, whatever ``order``.
     """
 
     def __init__(self, conn, net_path: str, timing: AgentTiming, mode: str = "committed",

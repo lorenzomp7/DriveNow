@@ -727,3 +727,19 @@ def test_colours_with_three_greens_refuse_wrong_rules(tmp_path):
         show.state = shows[t]
         bad.observe(float(t))
     assert "J" in bad.inconsistent and bad("b", None, 13.0) is None      # a 3 s yellow is not 0 s
+
+
+def test_fixed_order_is_wrong_for_an_agent_that_skips_a_phase_use_free():
+    """Documented limit (voce 61): order="fixed" assumes that every phase between the green on and ours
+    is shown. An agent that skips one makes the sum of the minimums too late: the certain window
+    below is FALSE for that agent. Use order="free" (between=None) for agents that skip phases."""
+    # a green since 100, b in between, c ours: the fixed order says c is green sure in 118..121
+    w = committed_windows("conflict_green", since=100.0, now=100.0, timing=T6, between=1)
+    assert w.certain == [(18.0, 21.0)]
+    # The agent skips b: a ends at 105, yellow, c green 108..113 (its minimum), yellow, a again from 116.
+    def truth_is_c(t):
+        return 108.0 <= t < 113.0
+    assert not truth_is_c(119.0)                      # at 119 c is NOT green, yet 119 is inside the sure window
+    # free choice: no certain window at all, the promise cannot be wrong
+    free = committed_windows("conflict_green", since=100.0, now=100.0, timing=T6, between=None)
+    assert free.certain == []
