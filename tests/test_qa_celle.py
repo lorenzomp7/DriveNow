@@ -509,3 +509,19 @@ def test_non_prima_si_svuota_alla_scadenza(tmp_path):
     ora.t += 3601.0
     c.lavora_una_volta()
     assert codice not in c._non_prima
+
+
+# -- Retry-After senza fuso (giro 1, QA nota 5) --------------------------------------------------------------------
+
+def test_retry_after_data_senza_fuso_vale_utc(monkeypatch):
+    monkeypatch.setenv("TZ", "Asia/Tokyo")                 # il fuso locale non deve contare
+    time.tzset()
+    adesso = 1_800_000_000.0
+    import datetime
+    tra_90 = datetime.datetime.fromtimestamp(adesso + 90, datetime.timezone.utc).strftime("%d %b %Y %H:%M:%S -0000")
+    # "-0000" e "senza fuso": parsedate_to_datetime restituisce un datetime naive
+    try:
+        assert 85 <= attesa_da("Wed, " + tra_90, adesso) <= 95
+    finally:
+        monkeypatch.undo()
+        time.tzset()

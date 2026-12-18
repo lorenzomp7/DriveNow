@@ -23,6 +23,7 @@ import urllib.request
 import zlib
 from collections import OrderedDict, deque
 from dataclasses import dataclass
+from datetime import timezone
 from email.utils import parsedate_to_datetime
 from typing import Dict, List, Optional, Tuple
 
@@ -400,7 +401,10 @@ def attesa_da(valore: Optional[str], adesso: float) -> float:
         if testo.isdigit():
             secondi = float(int(testo))
         else:
-            secondi = parsedate_to_datetime(testo).timestamp() - adesso
+            quando = parsedate_to_datetime(testo)
+            if quando.tzinfo is None:                       # a date without a zone is UTC, not the local time
+                quando = quando.replace(tzinfo=timezone.utc)
+            secondi = quando.timestamp() - adesso
     except (ValueError, TypeError, OverflowError, IndexError):
         secondi = 60.0
     return min(max(secondi, 1.0), 3600.0)
