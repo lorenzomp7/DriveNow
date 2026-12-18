@@ -295,6 +295,13 @@ class ArchivioViaggi:
                                   (tratto, fascia, tipo_giorno)).fetchone()
         return None if r is None or r[1] <= 0 else r[0] / r[1]
 
+    def traffico_ricavato(self, fascia: str, tipo_giorno: str, n_min: int) -> List[tuple]:
+        """The derived rows of ``traffico`` for a band and kind of day with at least ``n_min`` passages:
+        (tratto, n, somma_m, somma_s, aggiornato). Never reads ``punti`` or ``lotti``."""
+        with self._db:
+            return self.conn.execute("SELECT tratto, n, somma_m, somma_s, aggiornato FROM traffico "
+                                     "WHERE fascia=? AND tipo_giorno=? AND n>=?", (fascia, tipo_giorno, n_min)).fetchall()
+
     # -- the daily job ----------------------------------------------------------------------------------
 
     def pulisci(self) -> int:

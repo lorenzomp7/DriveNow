@@ -143,6 +143,49 @@ def _festivi_da_env(testo: str):
     return ogni_anno, una_volta
 
 
+def _probabilita(righe: Dict[int, list], ciclo: int, giorno: int, eta_max_giorni: int,
+                 campioni_min: int) -> Optional[List[float]]:
+    """P(green) of every second of the cycle from the rows of one key, or None when nothing tells where the green ends."""
+    p = [0.0] * ciclo                    # a second without data is never green
+    dati = False
+    tot_verdi = tot_rossi = 0
+    for secondo, (verdi, rossi, _, g) in righe.items():
+        n = verdi + rossi
+        if giorno - g <= eta_max_giorni and n >= campioni_min:
+            p[secondo] = verdi / n
+            dati = True
+            tot_verdi += verdi
+            tot_rossi += rossi
+    # only greens (or only reds) on a key cannot tell where the green ends: p would be 1.0 (or 0.0) by construction
+    if not dati or tot_verdi == 0 or tot_rossi == 0:
+        return None
+    return p
+
+
+def _classi(p: List[float], s0: int, orizzonte: float) -> List[Tuple[float, float, str]]:
+    """Windows (start, end, "certain" | "probable") from second ``s0`` of the cycle, ``orizzonte`` s ahead."""
+    ciclo = len(p)
+    lo, hi = INCERTO
+    classi: List[Tuple[float, float, str]] = []
+    cur: Optional[str] = None
+    inizio = 0.0
+    for k in range(int(orizzonte) + 1):
+        q = p[(s0 + k) % ciclo]
+        if q >= P_SICURO:
+            c = "certain"
+        elif q >= P_PROBABILE and not lo < q < hi:
+            c = "probable"
+        else:
+            c = None
+        if c != cur:
+            if cur is not None:
+                classi.append((inizio, float(k), cur))
+            cur, inizio = c, float(k)
+    if cur is not None:
+        classi.append((inizio, orizzonte + 1.0, cur))
+    return classi
+
+
 class SignalStore:
     def __init__(self, conn, lock_fh, cartella: str, tz, festivi, cicli_min: int, eta_max_giorni: int,
                  now: Callable[[], float]) -> None:
@@ -366,41 +409,38 @@ class SignalStore:
                     break
             if u is None:
                 return None
-            ciclo = u["ciclo"]
-            p = [0.0] * ciclo                    # a second without data is never green
-            dati = False
-            tot_verdi = tot_rossi = 0
-            for secondo, (verdi, rossi, _, g) in self._righe.get(k5 + (ciclo,), {}).items():
-                n = verdi + rossi
-                if giorno - g <= self.eta_max_giorni and n >= self.campioni_min:
-                    p[secondo] = verdi / n
-                    dati = True
-                    tot_verdi += verdi
-                    tot_rossi += rossi
-        # only greens (or only reds) on a key cannot tell where the green ends: p would be 1.0 (or 0.0) by construction
-        if not dati or tot_verdi == 0 or tot_rossi == 0:
+            p = _probabilita(self._righe.get(k5 + (u["ciclo"],), {}), u["ciclo"], giorno, self.eta_max_giorni,
+                             self.campioni_min)
+        if p is None:
             return None
-        s0 = int(sod) % ciclo
-        lo, hi = INCERTO
-        classi: List[Tuple[float, float, str]] = []
-        cur: Optional[str] = None
-        inizio = 0.0
-        for k in range(int(orizzonte) + 1):
-            q = p[(s0 + k) % ciclo]
-            if q >= P_SICURO:
-                c = "certain"
-            elif q >= P_PROBABILE and not lo < q < hi:
-                c = "probable"
-            else:
-                c = None
-            if c != cur:
-                if cur is not None:
-                    classi.append((inizio, float(k), cur))
-                cur, inizio = c, float(k)
-        if cur is not None:
-            classi.append((inizio, orizzonte + 1.0, cur))
+        ciclo = len(p)
+        classi = _classi(p, int(sod) % ciclo, orizzonte)
         finestre, sicure = merge_classes(classi)
         return finestre, "archivio:" + accesso, True, None, sicure, True
+
+    def profili(self, ovest: float, sud: float, est: float, nord: float, t: float) -> List[dict]:
+        """The lights inside the box with the profile of each approach for the band and kind of day of ``t`` (copies):
+        ``{"id", "lat", "lon", "accessi": [{"accesso", "verso", "ciclo", "classi" | None, "cicli", "fonte", "giorno"}]}``.
+        ``classi`` are the green windows in seconds of the cycle, in [0, cycle); None ("non conosciuto") in the same
+        conditions in which ``finestre`` answers None."""
+        fascia, tipo, giorno, _ = self.classifica(t)
+        with self._mem:
+            nel = {i: (v[0], v[1]) for i, v in self._semafori.items() if sud <= v[0] <= nord and ovest <= v[1] <= est}
+            accessi: Dict[str, list] = {i: [] for i in nel}
+            for (sem, acc, verso, f, tp), u in self._ultime.items():
+                if sem not in nel or f != fascia or tp != tipo:
+                    continue
+                classi = None
+                if u["cicli"] >= self.cicli_min and t - u["t"] <= self.eta_max_giorni * 86400.0:
+                    righe = self._righe.get((sem, acc, verso, f, tp, u["ciclo"]), {})
+                    p = _probabilita(righe, u["ciclo"], giorno, self.eta_max_giorni, self.campioni_min)
+                    if p is not None:
+                        classi = _classi(p, 0, u["ciclo"] - 1)
+                ultimo = max((r[3] for r in self._righe.get((sem, acc, verso, f, tp, u["ciclo"]), {}).values()),
+                             default=giorno)
+                accessi[sem].append({"accesso": acc, "verso": verso, "ciclo": u["ciclo"], "classi": classi,
+                                     "cicli": u["cicli"], "fonte": u["fonte"], "giorno": ultimo})
+            return [{"id": i, "lat": nel[i][0], "lon": nel[i][1], "accessi": accessi[i]} for i in sorted(nel)]
 
     def tempi(self, edge: str, next_edge: Optional[str], t: float):
         """The advisor's ``windows_fn``."""
