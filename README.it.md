@@ -284,7 +284,7 @@ caso le stesse auto (stessi semi e stesso file di rotte) nei due gruppi.
 Con il conteggio precedente la città demo dava 1,34 → 0,59 fermate, 99 → 25 kJ e
 108 → 112 s: le stesse conclusioni, ma su meno auto, perché il 7% circa delle auto
 generate trovava l'ingresso occupato e veniva scartato (1.188 viaggi finiti per
-seme contro 1.306 auto, vedi `docs/benchmarks/demo-conteggio-vecchio.*`).
+seme contro 1.265 auto generate, media dei tre semi senza auto DriveNow, vedi `docs/benchmarks/demo-conteggio-vecchio.*`).
 
 Auto della città demo (voce 9 del Piano): le auto che chiedono di entrare (istante, ingresso,
 percorso) sono ora generate in anticipo da seme e domanda, con un generatore casuale per ingresso e

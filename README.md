@@ -310,7 +310,7 @@ case the same cars (same seeds and same routes file) in the two groups.
 With the previous counting the demo town gave 1.34 → 0.59 stops, 99 → 25 kJ and
 108 → 112 s: the same conclusions, but on fewer cars, because about 7% of the
 generated cars found the entrance occupied and were discarded (1,188 finished
-trips per seed against 1,306 cars, see `docs/benchmarks/demo-conteggio-vecchio.*`).
+trips per seed against 1,265 cars generated, mean of the three seeds without DriveNow cars, see `docs/benchmarks/demo-conteggio-vecchio.*`).
 
 Demo-town cars (Piano item 9): the cars that ask to enter (time, entry, route) are now made in
 advance from seed and demand, with a random stream per entry and 10-minute block, and whether a car
