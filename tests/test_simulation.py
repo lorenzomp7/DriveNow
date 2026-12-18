@@ -1,6 +1,6 @@
 from drivenow.network import BORDER, SIGNAL, Edge, Network, Node
 from drivenow.signals import Phase, SignalPlan
-from drivenow.simulation import SimConfig, Simulation, Vehicle
+from drivenow.simulation import SimConfig, Simulation, Vehicle, static_network
 from drivenow.network import demo_city
 
 
@@ -161,3 +161,88 @@ def test_entry_queue_cap_for_live_server():
     sim.run(300)
     assert _queued(sim) <= 5 and sim.rejected > 0
     assert sim.snapshot()["stats"]["queued"] == _queued(sim)
+
+
+# ---------------------------------------------------------------- controllers (voce 23)
+import pytest  # noqa: E402
+
+from drivenow.signals import AdaptivePlan, two_group_plan  # noqa: E402
+
+
+def _signal_nodes(net):
+    return [n for n in net.nodes.values() if n.kind == SIGNAL and n.plan is not None]
+
+
+def test_default_control_is_fixed_and_the_demo_plans_stay_signal_plans():
+    assert SimConfig().control == "fixed"
+    sim = Simulation(demo_city(), SimConfig(seed=1))
+    nodes = _signal_nodes(sim.net)
+    assert nodes and all(type(n.plan) is SignalPlan for n in nodes)
+
+
+@pytest.mark.parametrize("control", ["maxpressure", "longest"])
+def test_adaptive_control_replaces_the_plans_without_touching_the_network_given(control):
+    net = demo_city()
+    sim = Simulation(net, SimConfig(seed=1, control=control))
+    assert all(isinstance(n.plan, AdaptivePlan) for n in _signal_nodes(sim.net))
+    assert all(type(n.plan) is SignalPlan for n in _signal_nodes(net))      # the caller's network is unchanged
+    assert sim.advisor.net is sim.net
+
+
+def test_unknown_control_is_refused():
+    with pytest.raises(ValueError):
+        Simulation(demo_city(), SimConfig(control="roundrobin"))
+
+
+def _two_roads(bs_stopped):
+    """Approaches a (group A) and b (group B) into J, one exit e; ``bs_stopped`` cars queue on b."""
+    nodes = {
+        "A": Node("A", -400, 0, BORDER, radius=0),
+        "B": Node("B", 0, -400, BORDER, radius=0),
+        "J": Node("J", 0, 0, SIGNAL, radius=0),
+        "E": Node("E", 200, 0, BORDER, radius=0),
+    }
+    edges = {
+        "a": Edge("a", "A", "J", 400, 50 / 3.6, [(-400, 0), (0, 0)], next_edges=["e"]),
+        "b": Edge("b", "B", "J", 400, 50 / 3.6, [(0, -400), (0, 0)], next_edges=["e"]),
+        "e": Edge("e", "J", "E", 200, 50 / 3.6, [(0, 0), (200, 0)]),
+    }
+    nodes["J"].plan = two_group_plan(40, 40, groups=("A", "B"))
+    nodes["J"].group_of = {"a": "A", "b": "B"}
+    return Network(nodes, edges)
+
+
+def test_the_controller_reads_the_stopped_cars_on_the_approaches():
+    # Group B starts red with three cars standing at the line, A has none: at the first decision
+    # allowed (10 s) Max Pressure gives B the green: yellow for A at 10 s, green for B from 13 s.
+    sim = Simulation(_two_roads(3), SimConfig(demand=0, control="maxpressure"))
+    for i, pos in enumerate((395.0, 385.0, 375.0)):
+        sim.vehicles.append(Vehicle(i, ["b", "e"], False, 0.0, pos=pos, v=0.0))
+    plan = sim.net.nodes["J"].plan
+    sim.run(9.8)
+    assert plan.state(sim.t, "A") == "G" and plan.state(sim.t, "B") == "r"
+    sim.run(0.6)
+    assert plan.state(sim.t, "A") == "y"
+    sim.run(3.0)
+    assert plan.state(sim.t, "B") == "G"
+
+
+@pytest.mark.parametrize("control", ["maxpressure", "longest"])
+def test_demo_runs_300_seconds_with_trips_and_is_deterministic(control):
+    outs = []
+    for _ in range(2):
+        sim = Simulation(demo_city(), SimConfig(penetration=0.5, seed=3, control=control))
+        sim.run(300)
+        outs.append((sim.stats[True].summary(), sim.stats[False].summary(), sim.snapshot()["signals"]))
+    assert outs[0] == outs[1]
+    assert outs[0][0]["trips"] + outs[0][1]["trips"] > 0
+    snap = Simulation(demo_city(), SimConfig(control=control))
+    assert all(n["cycle"] is None for n in static_network(snap.net)["nodes"] if n["kind"] == SIGNAL)
+
+
+def test_fixed_control_is_what_it_was():
+    a = Simulation(demo_city(), SimConfig(seed=4))
+    b = Simulation(demo_city(), SimConfig(seed=4, control="fixed"))
+    a.run(120)
+    b.run(120)
+    assert a.stats[False].summary() == b.stats[False].summary() and a.snapshot() == b.snapshot()

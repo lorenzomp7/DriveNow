@@ -21,19 +21,21 @@ obstacle that was never seen moving.
 
 from __future__ import annotations
 
+import copy
 import math
 import random
 from collections import deque
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Deque, Dict, List, Optional, Tuple
 
 from . import autopilot as ap
-from .advisor import Advisor, NextControl, Occupancy
+from .advisor import STOPPED, Advisor, NextControl, Occupancy
 from .perception import Perception, Seen
 from .display import AdviceDisplay, advice_direction
 from .profile_learner import ProfileLearner
 from .glosa import Advice
-from .network import BORDER, PRIORITY, ROUNDABOUT, SIGNAL, Network
+from .network import BORDER, PRIORITY, ROUNDABOUT, SIGNAL, Network, Node
+from .signals import CONTROLS, AdaptivePlan, SignalPlan
 
 # Intelligent Driver Model
 IDM_ACCEL = 1.4
@@ -287,13 +289,46 @@ class SimConfig:
     entry_queue: bool = True
     entry_queue_max: Optional[int] = None   # cars per entry; beyond, dropped and counted in ``rejected``
     generate_until: Optional[float] = None  # s: no new cars from then on
+    # Piano voce 23: who sets the lights. "fixed": the plans of the network (the default, as always);
+    # "maxpressure" / "longest": every light with two or more green phases becomes an AdaptivePlan.
+    control: str = "fixed"
+
+
+def adaptive_network(net: Network, control: str) -> Network:
+    """A copy of ``net`` whose fixed lights (two or more green phases) are adaptive; the network
+    given is not touched. A light that cannot be made adaptive keeps its plan."""
+    out = copy.copy(net)
+    out.nodes = dict(net.nodes)
+    for nid, node in net.nodes.items():
+        if node.kind == SIGNAL and isinstance(node.plan, SignalPlan):
+            try:
+                out.nodes[nid] = replace(node, plan=AdaptivePlan.from_plan(node.plan, control))
+            except ValueError:
+                pass
+    return out
 
 
 class Simulation:
     def __init__(self, net: Network, config: SimConfig = SimConfig(), advisor: Optional[Advisor] = None) -> None:
+        if config.control not in CONTROLS:
+            raise ValueError(f"control is one of {CONTROLS}, not {config.control!r}")
+        if config.control != "fixed":
+            net = adaptive_network(net, config.control)
+            if advisor is not None:
+                advisor.net = net       # the advice reads the same lights the cars obey
         self.net = net
         self.cfg = config
         self.advisor = advisor or Advisor(net)
+        # Adaptive lights: node -> group -> (approach edges, edges downstream), to read their queues
+        self._adaptive: List[Tuple[Node, Dict[str, Tuple[List[str], List[str]]]]] = []
+        for node in net.nodes.values():
+            if isinstance(node.plan, AdaptivePlan):
+                groups: Dict[str, Tuple[List[str], List[str]]] = {}
+                for e, g in node.group_of.items():
+                    ins, outs = groups.setdefault(g, ([], []))
+                    ins.append(e)
+                    outs.extend(x for x in net.edges[e].next_edges if x not in outs)
+                self._adaptive.append((node, groups))
         self.rng = random.Random(config.seed)
         self.t = 0.0
         self.vehicles: List[Vehicle] = []
@@ -416,12 +451,27 @@ class Simulation:
             return None
         return None
 
+    def _control(self, by_edge: Dict[str, List[Vehicle]]) -> None:
+        """The adaptive lights read their sensors: cars standing (slower than ``STOPPED``) on each
+        approach, and the mean of those standing on the roads downstream. The controllers' own
+        sensors: they do not enter the advice (that gets only the certain windows)."""
+        def standing(edge: str) -> int:
+            return sum(1 for v in by_edge.get(edge, ()) if v.v < STOPPED)
+
+        for node, groups in self._adaptive:
+            queues = {}
+            for g, (ins, outs) in groups.items():
+                down = sum(standing(e) for e in outs) / len(outs) if outs else 0.0
+                queues[g] = (float(sum(standing(e) for e in ins)), down)
+            node.plan.update(self.t, queues)
+
     # -- one step ---------------------------------------------------------------
 
     def step(self) -> None:
         dt = self.cfg.dt
         self.t += dt
         by_edge = self._by_edge()
+        self._control(by_edge)
 
         self._advice_clock -= dt
         if self._advice_clock <= 0:
@@ -955,7 +1005,7 @@ def static_network(net: Network) -> Dict:
         nodes.append({
             "id": n.id, "x": n.x, "y": n.y, "kind": n.kind, "r": n.radius, "name": n.name or n.id,
             "groups": n.group_of, "major": sorted(n.major), "entry_kmh": round(n.entry_speed * 3.6),
-            "cycle": round(n.plan.cycle, 1) if n.plan else None,
+            "cycle": round(n.plan.cycle, 1) if n.plan and n.plan.cycle is not None else None,
         })
     edges = [{"id": e.id, "from": e.from_node, "to": e.to_node, "shape": e.shape, "len": round(e.length, 1),
               "kmh": round(e.speed * 3.6), "name": e.name} for e in net.edges.values()]

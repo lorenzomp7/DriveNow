@@ -431,3 +431,60 @@ def test_main_stops_the_demo_without_viewers(monkeypatch):
     server_mod.main([])
     assert runners[-1].ferma_senza_spettatori is True
     assert Runner(Simulation(demo_city(), SimConfig(seed=2))).ferma_senza_spettatori is False
+
+
+def _world_args(**kw):
+    import argparse
+    base = dict(hamburg=None, sumo=False, net=None, demand=600.0, penetration=0.5, seed=1, autopilot=False,
+                sensors="camera+radar", weather="clear", no_light_timing=False, double_parking=0.0,
+                pedestrians=0.0)
+    base.update(kw)
+    return argparse.Namespace(**base)
+
+
+def test_control_defaults_to_fixed_and_the_demo_plans_stay_fixed():
+    from drivenow.server import build_world
+    from drivenow.signals import SignalPlan
+    sim = build_world(_world_args())                     # no ``control`` attribute: the old arguments still work
+    assert sim.cfg.control == "fixed"
+    assert all(type(n.plan) is SignalPlan for n in sim.net.nodes.values() if n.plan is not None)
+
+
+def test_control_option_reaches_the_simulation():
+    import drivenow.server as server_mod
+    from drivenow.signals import AdaptivePlan
+    sim = server_mod.build_world(_world_args(control="longest"))
+    assert sim.cfg.control == "longest"
+    assert any(isinstance(n.plan, AdaptivePlan) for n in sim.net.nodes.values())
+
+
+@pytest.mark.parametrize("argv", [
+    ["--control", "roundrobin"],
+    ["--control", "maxpressure", "--sumo", "--net", "x.net.xml"],
+    ["--control", "longest", "--hamburg"],
+])
+def test_control_is_refused_when_invalid_or_with_another_world(argv, monkeypatch):
+    import drivenow.server as server_mod
+    monkeypatch.setattr(server_mod.Runner, "start", lambda self: None)
+    with pytest.raises(SystemExit) as exc:
+        server_mod.main(argv)
+    assert exc.value.code == 2
+
+
+def test_control_fixed_is_accepted_and_is_the_default(monkeypatch):
+    import drivenow.server as server_mod
+
+    class Stop(Exception):
+        pass
+
+    seen = []
+
+    def fake(args):
+        seen.append(args.control)
+        raise Stop
+
+    monkeypatch.setattr(server_mod, "build_world", fake)
+    for argv in (["--control", "fixed"], []):
+        with pytest.raises(Stop):
+            server_mod.main(argv)
+    assert seen == ["fixed", "fixed"]

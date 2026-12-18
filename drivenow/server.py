@@ -449,7 +449,8 @@ def build_world(args):
     return Simulation(net, SimConfig(demand=args.demand, penetration=args.penetration, seed=args.seed,
                                      autopilot=args.autopilot, sensors=args.sensors, weather=args.weather,
                                      light_timing=not args.no_light_timing, double_parking=args.double_parking,
-                                     pedestrians=args.pedestrians, entry_queue_max=ENTRY_QUEUE_MAX))
+                                     pedestrians=args.pedestrians, entry_queue_max=ENTRY_QUEUE_MAX,
+                                     control=getattr(args, "control", "fixed")))
 
 
 def main(argv=None) -> None:
@@ -485,7 +486,12 @@ def main(argv=None) -> None:
                     help="built-in simulation: N cars an hour stop in the lane for 15-40 s")
     ap.add_argument("--pedestrians", type=float, default=0.0, metavar="N",
                     help="built-in simulation: N people an hour at each zebra crossing (one mid-street)")
+    ap.add_argument("--control", default="fixed", choices=["fixed", "maxpressure", "longest"],
+                    help="built-in simulation: who sets the lights: the fixed plans (default), Max Pressure or "
+                         "the longest queue (every light with two or more greens decides every 5 s)")
     args = ap.parse_args(argv)
+    if args.control != "fixed" and (args.sumo or args.hamburg):
+        ap.error("--control other than fixed is only for the built-in simulation (not with --sumo or --hamburg)")
 
     def factory(penetration: float):
         again = argparse.Namespace(**vars(args))
