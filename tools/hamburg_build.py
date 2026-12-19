@@ -26,6 +26,12 @@ Steps (each one is skipped when its output is already in the cache):
 5. Traffic: candidate routes from SUMO's randomTrips, sampled with SUMO's
    routeSampler to match the vehicle counts of Hamburg's detectors in that
    hour, plus an assumed volume on the main road, which has no detectors.
+6. ``--demand avme`` (optional, needs no SUMO): routes_dtv.rou.xml scaled to the live counts of the
+   cameras at Hamburg's traffic lights (AVME, ``drivenow/sources/hamburg_avme.py``). The counts are of
+   the most recent same weekday and hour (Thursday 17:00 local), so of another day than the recorded
+   lights (14 September 2023); scenario.json says so. The raw answers go in avme.json (small, committed);
+   routes_avme.rou.xml (8 MB) is not committed: it is rebuilt from avme.json and routes_dtv.rou.xml
+   with a fixed seed. Without the network and without avme.json: an error, not a fall-back to DTV.
 
 Lights that OpenStreetMap has but Hamburg's feed does not cover keep SUMO's
 guessed fixed-time programme.
@@ -47,6 +53,7 @@ import re
 import struct
 import subprocess
 import sys
+import time
 import urllib.parse
 import urllib.request
 import xml.etree.ElementTree as ET
@@ -521,9 +528,13 @@ def main():
     ap.add_argument("--cache", required=True, help="folder for downloads and intermediate files")
     ap.add_argument("--start", type=int, default=1694703600, help="test hour start, unix time (default Thu 14 Sep 2023 15:00 UTC)")
     ap.add_argument("--lookback", type=int, default=5400, help="seconds of history kept before the test hour")
-    ap.add_argument("--demand", choices=["assumed", "dtv"], default="assumed",
+    ap.add_argument("--demand", choices=["assumed", "dtv", "avme"], default="assumed",
                     help="dtv: a second traffic file, routes_dtv.rou.xml, with the main roads from Hamburg's 2019 "
-                         "volumes (public_data.json, tools/hamburg_public_data.py): DTV x --peak-share / 2 per direction")
+                         "volumes (public_data.json, tools/hamburg_public_data.py): DTV x --peak-share / 2 per direction; "
+                         "avme: routes_dtv scaled to the live counts of the cameras at the lights (AVME), see the docstring")
+    ap.add_argument("--avme-start", type=int, default=None,
+                    help="avme: start of the hour of the counts, Unix time (default: the most recent hour on the same "
+                         "weekday and local hour as the recorded lights)")
     ap.add_argument("--peak-share", type=float, default=0.09, help="share of the daily volume in the test hour (assumed)")
     ap.add_argument("--main-volume", type=int, default=None,
                     help="assumed vehicles/hour per main-road edge (default: the scenario's own, else 400)")
@@ -535,6 +546,9 @@ def main():
     out = os.path.join(DATA, a.scenario)
     os.makedirs(cache, exist_ok=True)
     os.makedirs(out, exist_ok=True)
+    if a.demand == "avme":
+        avme_or_exit(a, sc, out)
+        return
     sumo_home()
     if a.demand == "dtv":
         build_dtv_demand(a, sc, cache, out)
@@ -591,6 +605,136 @@ def build_dtv_demand(a, sc, cache, out):
                           "other_streets": "target: the traffic of routes.rou.xml (assumed: no open counts there)"}
     json.dump(scen, open(scen_path, "w"), indent=1)
     log("done:", os.path.join(out, "routes_dtv.rou.xml"))
+
+
+def avme_edges(stations, lanes, points, entry_edges):
+    """(used_for, edges): the edges with a station at their end. If a light of the scenario has a station
+    near (``lights_with_station``) the demand is scaled at the junctions ("incroci"); if none has, only the
+    stations at the border of the network count, for the demand at its entrances ("bordi")."""
+    from drivenow.sources import hamburg_avme as av
+    near = {e for s in stations for e in av.station_edges(s["lon"], s["lat"], points)}
+    if av.lights_with_station(stations, lanes):
+        return "incroci", sorted(near)
+    return "bordi", sorted(near & set(entry_edges))
+
+
+def _avme_load(path):
+    from drivenow.sources import hamburg_avme as av
+    saved = json.load(open(path, encoding="utf-8"))
+    raw = av.unpack(saved["counts_gz_b64"])
+    rows = av.parse_datastreams({"value": raw["datastreams"]}, saved["service"], saved["layer"])
+    counts = {int(ds): [c for p in pages for c in av.parse_counts(p)] for ds, pages in raw["observations"].items()}
+    return saved, rows, counts
+
+
+def build_avme_demand(a, sc, out, fetch=None, now=None):
+    """routes_avme.rou.xml (routes_dtv scaled to the AVME counts) and avme.json in ``out``; None, writing
+    nothing, if the counts cannot be had (no network, no observations in the hour). With avme.json already
+    there (and no other ``--avme-start``) nothing is fetched: the routes are rebuilt from it."""
+    import datetime
+    import zoneinfo
+    sys.path.insert(0, ROOT)
+    from drivenow.network import load_sumo_net
+    from drivenow.sources import hamburg_avme as av
+    scen_path = os.path.join(out, "scenario.json")
+    scen = json.load(open(scen_path))
+    points = json.load(open(os.path.join(out, "edge_points.json")))
+    lanes = json.load(open(os.path.join(out, "lanes.json")))
+    dtv = os.path.join(out, "routes_dtv.rou.xml")
+    saved_path = os.path.join(out, "avme.json")
+    want = getattr(a, "avme_start", None)
+    saved, raw_rows, quarters = None, [], {}
+    if os.path.exists(saved_path) and (want is None or want == json.load(open(saved_path))["start"]):
+        saved, rows, quarters = _avme_load(saved_path)
+        start, service, layer, retrieved = saved["start"], saved["service"], saved["layer"], saved["retrieved_utc"]
+        log("avme.json found: no request, hour", start)
+    else:
+        start = want if want is not None else av.latest_same_slot(scen["start"], now if now is not None else time.time())
+        service, layer = av.SERVICE_NAME, av.LAYER_15MIN
+        lon = [p[0] for p in points.values()]
+        lat = [p[1] for p in points.values()]
+        m = 0.003                       # about 200 m around the network
+        bbox = (min(lon) - m, min(lat) - m, max(lon) + m, max(lat) + m)
+        fetch = fetch or av._http_json
+        pages = []
+
+        def rec(url):
+            ans = fetch(url)
+            pages.append(ans)
+            return ans
+        try:
+            rows = av.read_datastreams(service, layer, bbox, fetch=rec)
+            log(len(rows), "AVME datastreams in the box; layers:", av.layers(rows))
+            if layer is None and len(av.layers(rows)) > 1:
+                log("AVME: several layers and no LAYER_15MIN in hamburg_avme.py: set the name of the 15-minute layer")
+                return None
+            obs = {}
+            for r in av.stations(rows):
+                obs[r["id"]] = av.read_counts_raw(r["id"], start, start + 3600, fetch=fetch)
+        except (OSError, ValueError, KeyError, TypeError) as e:
+            log("AVME not readable:", e)
+            return None
+        quarters = {ds: [c for p in ps for c in av.parse_counts(p)] for ds, ps in obs.items()}
+        ids = {r["id"] for r in rows}
+        raw_rows = [d for p in pages if isinstance(p, dict) for d in p.get("value", []) if d.get("@iot.id") in ids]
+        retrieved = datetime.datetime.fromtimestamp(now if now is not None else time.time(),
+                                                    datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    # a station counts with the four quarters of the hour; with fewer there is no hourly figure
+    stations, per_hour = [], {}
+    for s in av.stations(rows):
+        q = {c[0]: c[2] for c in quarters.get(s["id"], []) if start <= c[0] and c[1] <= start + 3600}
+        if len(q) == 4:
+            stations.append(s)
+            per_hour[s["id"]] = sum(q.values())
+    if not stations:
+        log("AVME: no station with the four quarters of the hour", start)
+        return None
+    used, allowed = avme_edges(stations, lanes, points, load_sumo_net(os.path.join(out, "corridor.net.xml")).entry_edges())
+    by_edge = {}
+    for s in stations:
+        for e in av.station_edges(s["lon"], s["lat"], points):
+            if e in allowed:
+                by_edge.setdefault(e, []).append(per_hour[s["id"]])
+    factors = av.edge_factors({e: sum(v) / len(v) for e, v in by_edge.items()}, av.route_counts(dtv))
+    if not factors:
+        log("AVME: no edge with a station and traffic in routes_dtv.rou.xml")
+        return None
+    av.scale_routes(dtv, os.path.join(out, "routes_avme.rou.xml"), factors, seed=7)
+    if saved is None:
+        json.dump({"_nota": "Risposte grezze del servizio AVME (iot.hamburg.de): le righe dei Datastreams nel riquadro e le "
+                            "pagine dei conteggi dell'ora, JSON in gzip e base64. Da qui, con routes_dtv.rou.xml, "
+                            "tools/hamburg_build.py --demand avme rifa routes_avme.rou.xml senza rete.",
+                   "start": start, "service": service, "layer": layer, "retrieved_utc": retrieved,
+                   "source": av.STA, "license": av.LICENSE,
+                   "counts_gz_b64": av.pack({"datastreams": raw_rows,
+                                             "observations": {str(k): v for k, v in obs.items()}})},
+                  open(saved_path, "w", encoding="utf-8"), indent=1)
+    tz = zoneinfo.ZoneInfo("Europe/Berlin")
+    local = datetime.datetime.fromtimestamp(start, tz)
+    lights = datetime.datetime.fromtimestamp(scen["start"], tz)
+    gone = [s["id"] for s in stations]
+    scen["avme"] = {"lights_with_station": av.lights_with_station(stations, lanes), "used_for": used}
+    scen["demand_avme"] = {
+        "file": "routes_avme.rou.xml", "built_from": ["avme.json", "routes_dtv.rou.xml"], "seed": 7,
+        "service": service, "layer": layer, "source": av.STA, "license": av.LICENSE, "retrieved_utc": retrieved,
+        "hour_start_unix": start, "counts_date": local.strftime("%Y-%m-%d"), "hour_local": local.strftime("%H:%M"),
+        "stations": [{"id": s["id"], "lon": s["lon"], "lat": s["lat"], "veh_per_hour": per_hour[s["id"]]} for s in stations],
+        "stations_used": gone, "factors": factors,
+        "note": "giorno diverso dai semafori: i conteggi sono del " + local.strftime("%d/%m/%Y")
+                + " alle " + local.strftime("%H:%M") + " locali, i semafori registrati del " + lights.strftime("%d/%m/%Y")
+                + ": la domanda non e' quella del giorno dei semafori"}
+    json.dump(scen, open(scen_path, "w"), indent=1)
+    log("done:", os.path.join(out, "routes_avme.rou.xml"), "-", used, "-", len(factors), "edges scaled")
+    return scen["demand_avme"]
+
+
+def avme_or_exit(a, sc, out, fetch=None):
+    info = build_avme_demand(a, sc, out, fetch=fetch)
+    if info is None:
+        raise SystemExit("--demand avme: nessun conteggio AVME (rete assente verso iot.hamburg.de o nessun dato per l'ora "
+                         "scelta) e nessun avme.json in " + out + ". Non uso la domanda DTV al suo posto: "
+                         "riprova con la rete o con --avme-start.")
+    return info
 
 
 if __name__ == "__main__":

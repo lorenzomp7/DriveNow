@@ -44,6 +44,20 @@ SCENARIOS = ("gaertnerstrasse", "willy-brandt")
 def scenario_dir(scenario: str) -> str:
     return os.path.join(DATA, scenario)
 
+
+ROUTE_FILES = {"assumed": "routes.rou.xml", "dtv": "routes_dtv.rou.xml", "avme": "routes_avme.rou.xml"}
+
+
+def demand_note(data_dir: str, demand: str) -> Optional[dict]:
+    """What a run with ``--demand avme`` must say about its traffic: the counts are of another day than the
+    recorded lights (``demand_avme`` of scenario.json). None for the other demands."""
+    if demand != "avme":
+        return None
+    d = json.load(open(os.path.join(data_dir, "scenario.json"))).get("demand_avme")
+    if not d:
+        return None
+    return {k: d.get(k) for k in ("counts_date", "hour_local", "hour_start_unix", "note", "license", "service", "layer")}
+
 # Hamburg code -> SUMO signal character. Links without Hamburg data follow SUMO's own programme.
 SUMO_CHAR = {3: "G", 6: "G", 2: "y", 4: "u", 1: "r", 5: "o", 0: "O", 9: "O"}
 UI_CHAR = {3: "G", 6: "G", 2: "y", 4: "y", 1: "r"}
@@ -97,9 +111,15 @@ class HamburgWorld(ProbeReports, SumoWorld):
             tls, idx = key.split("|")
             self._tls_links[tls].append((int(idx), rec))
         self._last_state: Dict[str, str] = {}
+        route_file = os.path.join(data_dir, ROUTE_FILES[demand])
+        if demand == "avme" and not os.path.exists(route_file):
+            raise FileNotFoundError(
+                f"{route_file} manca: la domanda AVME non e' stata costruita (il file non e' nella repo, si rigenera da "
+                f"avme.json). Eseguire: python tools/hamburg_build.py --scenario {scenario} --cache <cartella> --demand avme "
+                f"(serve avme.json oppure la rete verso iot.hamburg.de). Non uso la domanda DTV al suo posto.")
         super().__init__(os.path.join(data_dir, "corridor.net.xml"), penetration=penetration, seed=seed, dt=dt,
                          gui=gui, label=label, teleport=300,
-                         route_file=os.path.join(data_dir, {"assumed": "routes.rou.xml", "dtv": "routes_dtv.rou.xml"}[demand]),
+                         route_file=route_file,
                          scale=scale, baseline=baseline, glosa=glosa, extra_args=extra_args)
         self.net.name = scen.get("title", "Amburgo")
         self._index_movements()

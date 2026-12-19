@@ -234,3 +234,14 @@ def test_celle_sul_volume_esistente():
     assert "DRIVENOW_CELLE" not in render.split("envVars:")[1]            # Render: celle spente
     assert "COPY drivenow ./drivenow" in DOCKERFILE
     assert (ROOT / "drivenow" / "cells.py").is_file() and (ROOT / "drivenow" / "fonti.py").is_file()
+
+
+def test_le_rotte_scalate_avme_non_entrano_nella_repo_ne_nell_immagine():
+    # routes_avme.rou.xml (circa 8 MB) si rigenera da avme.json e routes_dtv.rou.xml (voce 69): non si committa
+    riga = "data/hamburg/*/routes_avme.rou.xml"
+    assert riga in (ROOT / ".gitignore").read_text(encoding="utf-8").splitlines()
+    assert riga in (ROOT / ".dockerignore").read_text(encoding="utf-8").splitlines()
+    assert "routes_avme" not in DOCKERFILE and "routes_avme" not in WORKFLOW
+    # il server non legge la fonte AVME: non e' nel registro delle fonti automatiche
+    for f in ("server.py", "fonti.py", "sources/__init__.py"):
+        assert "hamburg_avme" not in (ROOT / "drivenow" / f).read_text(encoding="utf-8"), f

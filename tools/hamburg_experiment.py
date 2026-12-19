@@ -53,8 +53,10 @@ ap.add_argument("--seed", type=int, default=1)
 ap.add_argument("--scale", type=float, default=1.0, help="share of the hour's traffic to run (1 = all)")
 ap.add_argument("--road-events", choices=["aware", "unaware"], default=None,
                 help="apply the road events read for the scenario (road_events.json); the advice knows them or not")
-ap.add_argument("--demand", choices=["assumed", "dtv"], default="assumed",
-                help="traffic file: the first one, or routes_dtv.rou.xml with the main roads from the 2019 volumes")
+ap.add_argument("--demand", choices=["assumed", "dtv", "avme"], default="assumed",
+                help="traffic file: the first one, routes_dtv.rou.xml with the main roads from the 2019 volumes, or "
+                     "routes_avme.rou.xml (that one scaled to the live counts of the cameras; counts of another day "
+                     "than the lights: see demand_avme)")
 ap.add_argument("--official-limits", action="store_true", help="Hamburg's official speed limits at the recorded hour")
 ap.add_argument("--crossings", action="store_true", help="the advice does not speed up just before zebra crossings")
 ap.add_argument("--warmup", type=float, default=0.0, help="minutes at the start whose trips are not in 'measured'")
@@ -238,6 +240,9 @@ res["measured"] = {"drivenow": w.measured[True].summary() if a.mode != "none" el
                    "others": w.measured[False].summary()}
 res["road_events"] = a.road_events
 res["main_edge_speed_share"] = {e: round(sv / n / w.net.edges[e].speed, 3) for e, (sv, n) in speed_sum.items() if n}
+if a.demand == "avme":
+    from drivenow.hamburg.world import demand_note
+    res["demand_avme"] = demand_note(w._data_dir, "avme")   # says the counts are of another day than the lights
 res.update({"demand": a.demand, "official_limits": a.official_limits, "crossings": a.crossings,
             "official_limit_edges": len(w.official_limits), "crossing_edges": len(w.crossings),
             "loaded_trips": len(w.routes)})

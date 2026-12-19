@@ -16,3 +16,6 @@ node_modules/
 
 # deploy sulla VM: lo scrive il workflow «Deploy backend» con il codice dell'amministratore
 deploy/.env
+
+# voce 69: rotte di Amburgo scalate ai conteggi AVME (8 MB): si rigenerano da avme.json e routes_dtv.rou.xml
+data/hamburg/*/routes_avme.rou.xml
