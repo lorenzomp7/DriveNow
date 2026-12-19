@@ -93,7 +93,7 @@ def test_read_datastreams_segue_nextlink_con_un_fetch_finto():
 
 
 def test_read_datastreams_si_ferma_a_50_pagine():
-    page = {"value": [], "@iot.nextLink": "https://example.invalid/next"}
+    page = {"value": [], "@iot.nextLink": av.STA + "Datastreams?$skip=1000"}
     n = []
     av.read_datastreams(SERVICE, LAYER, fetch=lambda url: n.append(url) or page)
     assert len(n) == 50
@@ -209,7 +209,8 @@ def _stations():
 
 def test_lights_with_station_sul_caso_sintetico():
     lanes = json.load(open(os.path.join(WB, "lanes.json")))
-    # la stazione sintetica sta sul gruppo di impianti 79/467/78 (le geometrie registrate si sfiorano: 0, 9 e 27 m)
+    # la stazione sintetica sta sul gruppo di impianti 79/467/78 (le geometrie registrate si sfiorano: 0, 9 e 27 m):
+    # il piano diceva ["79"], ma entro 60 m le corsie degli impianti vicini sono tutte raggiunte (raggio invariato)
     assert av.lights_with_station(_stations(), lanes) == ["467", "78", "79"]
     assert av.lights_with_station(_stations(), lanes, within=5.0) == ["79"]
     assert av.lights_with_station([s for s in _stations() if s["id"] == 9002], lanes) == []   # la stazione al bordo

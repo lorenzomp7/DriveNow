@@ -151,7 +151,7 @@ def test_avme_json_corrotto_non_scrive_le_rotte(tmp_path):
     build = tool("hamburg_build")
     out = _scenario_copy(tmp_path)
     (out / "avme.json").write_text("{non json", encoding="utf-8")
-    with pytest.raises(Exception):
+    with pytest.raises(SystemExit):
         build.build_avme_demand(_args(None), build.SCENARIOS["willy-brandt"], str(out),
                                 fetch=lambda u: (_ for _ in ()).throw(AssertionError("rete")))
     assert not (out / "routes_avme.rou.xml").exists()

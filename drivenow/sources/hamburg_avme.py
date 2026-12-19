@@ -29,6 +29,7 @@ import gzip
 import json
 import math
 import random
+import sys
 import urllib.parse
 import xml.etree.ElementTree as ET
 from collections import Counter
@@ -96,17 +97,36 @@ def _position(ds: dict) -> Optional[Tuple[float, float]]:
     return None
 
 
+def _rows(data) -> List[dict]:
+    """The rows (dicts) of ``value`` of one answer page; a page or a row of another type is left out."""
+    value = data.get("value") if isinstance(data, dict) else None
+    return [r for r in value if isinstance(r, dict)] if isinstance(value, list) else []
+
+
 def parse_datastreams(data: dict, service: str = SERVICE_NAME, layer: Optional[str] = LAYER_15MIN) -> List[dict]:
     """The datastreams of one answer page that belong to ``service`` (and ``layer`` if given)."""
     out = []
-    for d in (data or {}).get("value") or []:
-        props = d.get("properties") or {}
+    for d in _rows(data):
+        props = d.get("properties")
+        props = props if isinstance(props, dict) else {}
         if props.get("serviceName") != service or (layer and props.get("layerName") != layer):
             continue
         pos = _position(d)
         out.append({"id": d.get("@iot.id"), "name": d.get("name"), "service": props.get("serviceName"),
                     "layer": props.get("layerName"), "lon": pos[0] if pos else None, "lat": pos[1] if pos else None})
     return out
+
+
+def _next_link(page) -> Optional[str]:
+    """``@iot.nextLink`` of a page, only if it points at the service (``STA``): any other link (another host,
+    ``file:``, plain http) stops the paging with a warning, no exception."""
+    link = page.get("@iot.nextLink") if isinstance(page, dict) else None
+    if not link:
+        return None
+    if not isinstance(link, str) or not link.startswith(STA):
+        print("[hamburg_avme] @iot.nextLink fuori dal servizio, non lo seguo:", repr(link)[:80], file=sys.stderr)
+        return None
+    return link
 
 
 def read_datastreams(service: str = SERVICE_NAME, layer: Optional[str] = LAYER_15MIN,
@@ -121,7 +141,7 @@ def read_datastreams(service: str = SERVICE_NAME, layer: Optional[str] = LAYER_1
             break
         page = fetch(url)
         rows += parse_datastreams(page, service, layer)
-        url = page.get("@iot.nextLink") if isinstance(page, dict) else None
+        url = _next_link(page)
     if bbox:
         lo1, la1, lo2, la2 = bbox
         rows = [r for r in rows if r["lon"] is not None and lo1 <= r["lon"] <= lo2 and la1 <= r["lat"] <= la2]
@@ -169,7 +189,7 @@ def _vehicles(result) -> Optional[int]:
 def parse_counts(data: dict) -> List[Count]:
     """[(start, end, vehicles)] of one answer; an observation without an interval or a numeric result is left out."""
     out = []
-    for o in (data or {}).get("value") or []:
+    for o in _rows(data):
         span, n = _span(o.get("phenomenonTime")), _vehicles(o.get("result"))
         if span is not None and n is not None:
             out.append((span[0], span[1], n))
@@ -185,7 +205,7 @@ def read_counts_raw(ds: int, t0: float, t1: float, fetch: Callable[[str], dict] 
             break
         page = fetch(url)
         pages.append(page)
-        url = page.get("@iot.nextLink") if isinstance(page, dict) else None
+        url = _next_link(page)
     return pages
 
 
@@ -267,11 +287,21 @@ def lights_with_station(stations_: Iterable[dict], lanes: Sequence[dict], within
 
 # -- the hour of the counts --------------------------------------------------------------------------------------------
 
+def berlin(tz: str = "Europe/Berlin"):
+    """The time zone, or a RuntimeError that says to install ``tzdata``: Windows has no zone database of its own.
+    ``tzdata`` is a requirement of the tools only, never of the server."""
+    import zoneinfo
+    try:
+        return zoneinfo.ZoneInfo(tz)
+    except (zoneinfo.ZoneInfoNotFoundError, ValueError, OSError) as e:
+        raise RuntimeError(f"fuso orario {tz} non disponibile ({e}): installa il pacchetto tzdata "
+                           "(pip install tzdata), serve solo agli strumenti, non al server") from e
+
+
 def latest_same_slot(reference: float, now: float, tz: str = "Europe/Berlin") -> float:
     """Start (Unix) of the most recent hour, already over at ``now``, that falls on the same weekday and
     local hour as ``reference`` (the recorded hour of the lights: Thursday 17:00 in Hamburg)."""
-    import zoneinfo
-    z = zoneinfo.ZoneInfo(tz)
+    z = berlin(tz)
     ref = _dt.datetime.fromtimestamp(reference, z)
     day = _dt.datetime.fromtimestamp(now, z).date()
     day -= _dt.timedelta(days=(day.weekday() - ref.weekday()) % 7)

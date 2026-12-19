@@ -125,8 +125,9 @@ def test_senza_il_nome_del_livello_e_con_piu_livelli_non_si_sceglie(tmp_path, mo
     out = _scenario_copy(tmp_path)
     before = sorted(os.listdir(out))
     book = pages()
-    assert build.build_avme_demand(_args(), build.SCENARIOS["willy-brandt"], str(out),
-                                   fetch=lambda u: book[0] if "skip" not in u else book[1]) is None
+    with pytest.raises(SystemExit):          # il motivo e' in test_avme_giro1 (m6)
+        build.build_avme_demand(_args(), build.SCENARIOS["willy-brandt"], str(out),
+                                fetch=lambda u: book[0] if "skip" not in u else book[1])
     assert sorted(os.listdir(out)) == before
 
 

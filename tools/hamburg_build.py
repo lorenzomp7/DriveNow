@@ -32,6 +32,12 @@ Steps (each one is skipped when its output is already in the cache):
    lights (14 September 2023); scenario.json says so. The raw answers go in avme.json (small, committed);
    routes_avme.rou.xml (8 MB) is not committed: it is rebuilt from avme.json and routes_dtv.rou.xml
    with a fixed seed. Without the network and without avme.json: an error, not a fall-back to DTV.
+   Assumptions to check live: the factor of an edge is the MEAN of the hourly vehicles of the datastreams
+   whose station is within 30 m of its end (one datastream per camera or lane: the mean under-estimates the
+   edge; one per junction: it over-estimates it); scenario.json ``demand_avme.datastreams_per_edge`` says how
+   many there were. A station with an hourly count of 0 gives factor 0 and ``scale_routes`` drops every
+   vehicle that only crosses that edge (a stopped camera is not a real zero): ``edges_with_zero_count``
+   lists them.
 
 Lights that OpenStreetMap has but Hamburg's feed does not cover keep SUMO's
 guessed fixed-time programme.
@@ -618,12 +624,27 @@ def avme_edges(stations, lanes, points, entry_edges):
     return "bordi", sorted(near & set(entry_edges))
 
 
+def _avme_unreadable(path, why):
+    return SystemExit("avme.json illeggibile o di un'altra versione (" + str(why) + "): " + str(path)
+                      + ": cancellalo o rigeneralo con --demand avme. Non uso la domanda DTV al suo posto.")
+
+
 def _avme_load(path):
+    import binascii
+    import zlib
     from drivenow.sources import hamburg_avme as av
-    saved = json.load(open(path, encoding="utf-8"))
-    raw = av.unpack(saved["counts_gz_b64"])
-    rows = av.parse_datastreams({"value": raw["datastreams"]}, saved["service"], saved["layer"])
-    counts = {int(ds): [c for p in pages for c in av.parse_counts(p)] for ds, pages in raw["observations"].items()}
+    try:
+        saved = json.load(open(path, encoding="utf-8"))
+        start = saved["start"]
+        if isinstance(start, bool) or not isinstance(start, (int, float)):
+            raise TypeError("start")
+        for k in ("service", "layer", "retrieved_utc"):
+            saved[k]
+        raw = av.unpack(saved["counts_gz_b64"])
+        rows = av.parse_datastreams({"value": raw["datastreams"]}, saved["service"], saved["layer"])
+        counts = {int(ds): [c for p in pages for c in av.parse_counts(p)] for ds, pages in raw["observations"].items()}
+    except (OSError, ValueError, KeyError, TypeError, AttributeError, EOFError, binascii.Error, zlib.error) as e:
+        raise _avme_unreadable(path, type(e).__name__) from e
     return saved, rows, counts
 
 
@@ -632,10 +653,13 @@ def build_avme_demand(a, sc, out, fetch=None, now=None):
     nothing, if the counts cannot be had (no network, no observations in the hour). With avme.json already
     there (and no other ``--avme-start``) nothing is fetched: the routes are rebuilt from it."""
     import datetime
-    import zoneinfo
     sys.path.insert(0, ROOT)
     from drivenow.network import load_sumo_net
     from drivenow.sources import hamburg_avme as av
+    try:
+        tz = av.berlin()                # first: nothing is fetched or written if the zone database is missing
+    except RuntimeError as e:
+        raise SystemExit("--demand avme: " + str(e)) from e
     scen_path = os.path.join(out, "scenario.json")
     scen = json.load(open(scen_path))
     points = json.load(open(os.path.join(out, "edge_points.json")))
@@ -644,8 +668,10 @@ def build_avme_demand(a, sc, out, fetch=None, now=None):
     saved_path = os.path.join(out, "avme.json")
     want = getattr(a, "avme_start", None)
     saved, raw_rows, quarters = None, [], {}
-    if os.path.exists(saved_path) and (want is None or want == json.load(open(saved_path))["start"]):
-        saved, rows, quarters = _avme_load(saved_path)
+    if os.path.exists(saved_path):
+        saved_file, rows, quarters = _avme_load(saved_path)      # a broken avme.json is an error, whatever --avme-start
+        saved = saved_file if want is None or want == saved_file["start"] else None
+    if saved is not None:
         start, service, layer, retrieved = saved["start"], saved["service"], saved["layer"], saved["retrieved_utc"]
         log("avme.json found: no request, hour", start)
     else:
@@ -666,8 +692,9 @@ def build_avme_demand(a, sc, out, fetch=None, now=None):
             rows = av.read_datastreams(service, layer, bbox, fetch=rec)
             log(len(rows), "AVME datastreams in the box; layers:", av.layers(rows))
             if layer is None and len(av.layers(rows)) > 1:
-                log("AVME: several layers and no LAYER_15MIN in hamburg_avme.py: set the name of the 15-minute layer")
-                return None
+                raise SystemExit("--demand avme: più livelli trovati: " + str(av.layers(rows)) + "; imposta LAYER_15MIN in "
+                                 "drivenow/sources/hamburg_avme.py (nome del livello a 15 minuti). Non scelgo a caso e non "
+                                 "uso la domanda DTV al suo posto.")
             obs = {}
             for r in av.stations(rows):
                 obs[r["id"]] = av.read_counts_raw(r["id"], start, start + 3600, fetch=fetch)
@@ -709,7 +736,6 @@ def build_avme_demand(a, sc, out, fetch=None, now=None):
                    "counts_gz_b64": av.pack({"datastreams": raw_rows,
                                              "observations": {str(k): v for k, v in obs.items()}})},
                   open(saved_path, "w", encoding="utf-8"), indent=1)
-    tz = zoneinfo.ZoneInfo("Europe/Berlin")
     local = datetime.datetime.fromtimestamp(start, tz)
     lights = datetime.datetime.fromtimestamp(scen["start"], tz)
     gone = [s["id"] for s in stations]
@@ -720,6 +746,12 @@ def build_avme_demand(a, sc, out, fetch=None, now=None):
         "hour_start_unix": start, "counts_date": local.strftime("%Y-%m-%d"), "hour_local": local.strftime("%H:%M"),
         "stations": [{"id": s["id"], "lon": s["lon"], "lat": s["lat"], "veh_per_hour": per_hour[s["id"]]} for s in stations],
         "stations_used": gone, "factors": factors,
+        "datastreams_per_edge": {e: len(by_edge[e]) for e in factors},
+        "datastreams_per_edge_nota": "ipotesi da verificare dal vivo: il fattore di un arco usa la MEDIA dei veicoli/ora dei "
+                                     "Datastreams entro 30 m (uno per telecamera o corsia: sottostima; uno per incrocio: sovrastima)",
+        "edges_with_zero_count": sorted(e for e, f in factors.items() if f == 0),
+        "edges_with_zero_count_nota": "conteggio orario 0 = fattore 0: scale_routes elimina i veicoli che passano solo da quegli "
+                                      "archi (una telecamera ferma non e' uno zero reale)",
         "note": "giorno diverso dai semafori: i conteggi sono del " + local.strftime("%d/%m/%Y")
                 + " alle " + local.strftime("%H:%M") + " locali, i semafori registrati del " + lights.strftime("%d/%m/%Y")
                 + ": la domanda non e' quella del giorno dei semafori"}
