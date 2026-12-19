@@ -153,3 +153,27 @@ def test_demand_note_dice_che_i_conteggi_sono_di_un_altro_giorno(tmp_path):
                                                                 "note": "giorno diverso dai semafori", "factors": {"e": 2.0}}}))
     n = world.demand_note(str(d), "avme")
     assert n["counts_date"] == "2026-12-17" and "giorno diverso" in n["note"]
+
+
+def test_gli_archi_con_conteggi_nel_mondo_sono_solo_agli_impianti_senza_spira(tmp_path):
+    from drivenow.hamburg.world import HamburgWorld
+    from drivenow.network import SIGNAL, load_sumo_net
+    net = load_sumo_net(os.path.join(WB, "corridor.net.xml"))
+    for name in ("edge_points.json",):
+        shutil.copy(os.path.join(WB, name), tmp_path / name)
+    w = object.__new__(HamburgWorld)
+    w._data_dir, w.net = str(tmp_path), net
+    w.edge_ds = {e: 1 for e in net.edges}
+    stations = [{"id": s["id"], "lon": s["lon"], "lat": s["lat"]} for s in _stations()]
+
+    def scenario(used):
+        (tmp_path / "scenario.json").write_text(json.dumps({"avme": {"used_for": used}, "demand_avme": {"stations": stations}}))
+
+    scenario("incroci")
+    assert w._avme_edges(set()) == []                              # senza avme.json: come oggi
+    (tmp_path / "avme.json").write_text("{}")
+    edges = w._avme_edges(set())
+    assert "143726031#0" in edges and all(net.nodes[net.edges[e].to_node].kind == SIGNAL for e in edges)
+    assert w._avme_edges({"143726031#0"}) == [e for e in edges if e != "143726031#0"]   # con una spira: niente conteggio
+    scenario("bordi")
+    assert w._avme_edges(set()) == []                              # stazioni solo ai bordi: nessuna corsia con conteggi

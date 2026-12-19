@@ -304,3 +304,30 @@ def test_stesso_giorno_e_ora_piu_recenti():
     # l'ora deve essere finita
     assert av.latest_same_slot(ref, _utc(2026, 12, 17, 16, 30)) == _utc(2026, 12, 10, 16)
     assert av.latest_same_slot(ref, _utc(2026, 12, 17, 17, 1)) == _utc(2026, 12, 17, 16)
+
+
+# -- emulatore dei conteggi nella simulazione: mai dati futuri ----------------------------------------------------------
+
+def test_count_emulator_usa_il_quarto_d_ora_solo_dopo_la_sua_fine():
+    from drivenow.hamburg.world import CountEmulator
+    em = CountEmulator(["e"], quarter=900.0)
+    t = 0.0
+    while t < 1800.0:
+        # un veicolo ogni 10 s sull'arco "e", fermo sull'arco per due passi da 5 s: va contato una volta
+        em.step(t, [("v%d" % int(t // 10), "e"), ("altro", "x")])
+        assert (em.rate("e", t) is None) == (t < 900.0)
+        t += 5.0
+    assert em.rate("e", 900.0) == pytest.approx(90 / 900.0)
+    assert em.rate("e", 1799.0) == pytest.approx(90 / 900.0)         # del quarto 0: il quarto 1 non e' ancora finito
+    assert em.rate("x", 1000.0) is None                              # arco senza stazione: non contato
+
+
+def test_count_emulator_non_vede_il_quarto_in_corso():
+    from drivenow.hamburg.world import CountEmulator
+    em = CountEmulator(["e"], quarter=900.0)
+    for i in range(10):
+        em.step(i * 10.0, [("a%d" % i, "e")])                          # 10 veicoli nel quarto 0
+    for i in range(500):
+        em.step(900.0 + i, [("b%d" % i, "e")])                          # 500 nel quarto 1, ancora in corso
+    assert em.rate("e", 1399.0) == pytest.approx(10 / 900.0)
+    assert em.rate("e", 1800.0) == pytest.approx(500 / 900.0)

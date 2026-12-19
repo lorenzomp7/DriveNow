@@ -63,6 +63,34 @@ SUMO_CHAR = {3: "G", 6: "G", 2: "y", 4: "u", 1: "r", 5: "o", 0: "O", 9: "O"}
 UI_CHAR = {3: "G", 6: "G", 2: "y", 4: "y", 1: "r"}
 
 
+class CountEmulator:
+    """What a camera at the stop line would count: the simulated vehicles that enter each edge with a station,
+    per quarter of an hour. The rate of quarter k is given only from the end of quarter k on (no datum of the
+    future), so the first quarter has none: the warm-up of an experiment with it must be at least 15 minutes."""
+
+    def __init__(self, edges, quarter: float = 900.0) -> None:
+        self.edges = set(edges)
+        self.quarter = quarter
+        self.counts: Dict[str, Counter] = {e: Counter() for e in self.edges}
+        self._on: Dict[str, str] = {}
+
+    def step(self, t: float, cars) -> None:
+        """``cars``: (vehicle id, edge) of the vehicles now in the network."""
+        here = {vid: e for vid, e in cars if e in self.edges}
+        k = int(t // self.quarter)
+        for vid, e in here.items():
+            if self._on.get(vid) != e:
+                self.counts[e][k] += 1
+        self._on = here
+
+    def rate(self, edge: str, t: float) -> Optional[float]:
+        """Vehicles/s on ``edge`` in the last whole quarter before ``t``; None before the first one is over."""
+        k = int(t // self.quarter)
+        if edge not in self.counts or k < 1:
+            return None
+        return self.counts[edge][k - 1] / self.quarter
+
+
 class HamburgWorld(ProbeReports, SumoWorld):
     def __init__(self, scenario: str = "gaertnerstrasse", penetration: float = 0.5, forecast: str = "predict",
                  seed: int = 1, dt: float = 0.2, gui: bool = False, label: str = "hamburg",
@@ -353,8 +381,13 @@ class HamburgWorld(ProbeReports, SumoWorld):
         lengths = {e.id: e.length for e in self.net.edges.values()}
         self.loops = place_loops(self._data_dir, lengths, self.det_offset)
         self._loop_em = LoopEmulator(self.loops)
+        # AVME (voce 69): the edges with a camera station and no loop become lanes estimated from counts.
+        self.count_edges = self._avme_edges({lp.edge for lp in self.loops})
+        self._count_lanes = {e: self.conn.edge.getLaneNumber(e) for e in self.count_edges}
+        self._count_em = CountEmulator(self.count_edges) if self._avme_on() else None
         self.estimator = QueueEstimator([(lp.edge, lp.lane) for lp in self.loops], lengths, self._upstream,
-                                        car_space=self.advisor.car_space)
+                                        car_space=self.advisor.car_space,
+                                        count_lanes=[(e, i) for e, n in self._count_lanes.items() for i in range(n)])
         # Each approach to a light: its last edge and the edges before it that its queue reaches over.
         self._approaches: Dict[str, List[str]] = {}
         for n in self.net.nodes.values():
@@ -365,6 +398,30 @@ class HamburgWorld(ProbeReports, SumoWorld):
                         chain.append(x)
                         x = self._upstream(x)
                     self._approaches[e] = chain
+
+    def _avme_on(self) -> bool:
+        """The "avme" column of ``queue_errors`` is added only when avme.json is in the scenario's folder."""
+        return os.path.exists(os.path.join(self._data_dir, "avme.json"))
+
+    def _avme_edges(self, loop_edges) -> List[str]:
+        """Edges of an approach to a light (with its recorded colour), no loop on it, that end at a station of
+        the camera counts: only where the stations are at the lights ("incroci" in scenario.json)."""
+        if not self._avme_on():
+            return []
+        scen = json.load(open(os.path.join(self._data_dir, "scenario.json")))
+        stations = (scen.get("demand_avme") or {}).get("stations") or []
+        if (scen.get("avme") or {}).get("used_for") != "incroci" or not stations:
+            return []
+        from ..sources import hamburg_avme as av        # not imported by the server unless avme.json is there
+        points = json.load(open(os.path.join(self._data_dir, "edge_points.json")))
+        out = set()
+        for s in stations:
+            for e in av.station_edges(s["lon"], s["lat"], points):
+                edge = self.net.edges.get(e)
+                if edge is not None and self.net.nodes[edge.to_node].kind == SIGNAL and e in self.edge_ds \
+                        and e not in loop_edges:
+                    out.add(e)
+        return sorted(out)
 
     def _step_loops(self) -> None:
         cars = [(v.edge, v.lane, v.pos) for vid, v in self.vehicles.items() if v.route and vid not in self._internal]
@@ -377,6 +434,17 @@ class HamburgWorld(ProbeReports, SumoWorld):
                 self.estimator.signal(lp.edge, lp.lane, self.t, any(c in GREEN for c in codes))
         for lp, occ in self._loop_em.step(cars):
             self.estimator.event(lp.edge, lp.lane, self.t, occ)
+        if self._count_em is not None:
+            self._count_em.step(self.t, [(vid, v.edge) for vid, v in self.vehicles.items()
+                                         if v.route and vid not in self._internal])
+            for e, n in self._count_lanes.items():
+                code = self.history.code_at(self.edge_ds[e], real)
+                rate = self._count_em.rate(e, self.t)      # of the last quarter that is over: never the future
+                for i in range(n):
+                    if code in (1, 2, 3, 4, 6):
+                        self.estimator.signal(e, i, self.t, code in GREEN)
+                    if rate is not None:
+                        self.estimator.rate(e, i, self.t, rate / n)
         # A DriveNow car driving through close to the line without stopping: no queue left there.
         for vid, v in self.vehicles.items():
             if v.equipped and v.route and v.edge in self.estimator.edges and v.v > 5.0 \
@@ -391,10 +459,13 @@ class HamburgWorld(ProbeReports, SumoWorld):
                     truth[v.edge] += 1
             fleet = self.fleet.occupancy(self.t)
             fused = self.estimator.merge(fleet, self.t)
+            sources = [("fleet", fleet), ("fused", fused)]
+            if self._count_em is not None:
+                sources.append(("avme", self.estimator.merge(fleet, self.t, with_counts=True)))
             for e, chain in self._approaches.items():
                 group = "loops" if e in self.estimator.edges else "others"
                 real = sum(truth[x] for x in chain)
-                for name, occ in (("fleet", fleet), ("fused", fused)):
+                for name, occ in sources:
                     est = sum(1 for x in chain for _, u in occ.get(x, []) if u < 2.0)
                     self.queue_errors.setdefault(group, {}).setdefault(name, []).append((est, real))
                     self.queue_errors.setdefault("all", {}).setdefault(name, []).append((est, real))

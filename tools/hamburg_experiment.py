@@ -217,6 +217,9 @@ if w.queue_errors:
         return {"samples": n, "true_mean": round(sum(b for _, b in xs) / n, 2),
                 "mae": round(sum(abs(e - b) for e, b in xs) / n, 2), "bias": round(sum(e - b for e, b in xs) / n, 2)}
     res["queue_error"] = {g: {k: qerr(v) for k, v in d.items()} for g, d in w.queue_errors.items()}
+    if "avme" in {k for d in w.queue_errors.values() for k in d}:
+        # the counts of a quarter are used only after it is over: the first 15 minutes have no rate (voce 69)
+        res["avme"] = {"count_edges": w.count_edges, "needs_warmup_min": 15, "warmup_ok": a.warmup >= 15}
     res["loops"] = [{"thing": th, "emulated": em, "recorded": rec} for th, em, rec in w.loop_counts()]
 res["unequipped"] = w.stats[False].summary() if a.mode != "none" else None
 res["warmup_min"] = a.warmup
