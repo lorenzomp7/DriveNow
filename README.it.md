@@ -1986,17 +1986,32 @@ Mobilitätswende (nominativo da verificare sul metadato del servizio), licenza
   nell'immagine della VM; lo stesso comando lo rifà da `avme.json` e `routes_dtv.rou.xml`, senza rete e
   identico byte per byte.
 - **Nessun ripiego.** Senza rete e senza `avme.json` il comando si ferma con un errore; non usa DTV al
-  suo posto. Senza `avme.json` tutto il resto funziona come prima.
+  suo posto. Si ferma anche con un `avme.json` rotto (non JSON, chiavi mancanti, base64 o gzip rotti, altra
+  versione), con «avme.json illeggibile o di un'altra versione»: cancellalo o rigeneralo con
+  `--demand avme`. Con più livelli e senza `LAYER_15MIN` si ferma e li elenca. Gli strumenti vogliono il
+  pacchetto `tzdata` dove il sistema non ha il database dei fusi orari (Windows); il server no. Senza
+  `avme.json` tutto il resto funziona come prima.
+- **Ipotesi da verificare dal vivo.** Il fattore di un arco usa la MEDIA dei veicoli/ora dei Datastreams
+  con una stazione entro 30 m dalla sua fine: se il servizio ha un Datastream per telecamera o per
+  corsia la media sottostima l'arco, se ne ha uno per incrocio lo sovrastima. `scenario.json`
+  (`demand_avme.datastreams_per_edge`) dice quanti Datastreams aveva ogni arco. Una stazione con
+  conteggio orario 0 dà fattore 0 e tutti i veicoli che passano solo da quell'arco vengono eliminati
+  (una telecamera ferma non è uno zero reale): `demand_avme.edges_with_zero_count` elenca quegli archi.
+  La paginazione segue `@iot.nextLink` solo se inizia con `https://iot.hamburg.de/v1.1/`.
 - **Quali archi.** Una stazione vale per gli archi che finiscono entro 30 m da lei. Se una stazione sta
   entro 60 m da un impianto dello scenario (`lights_with_station`, deciso offline da `lanes.json`) la
   domanda si scala agli incroci; se nessuna, si usano solo le stazioni al bordo della rete
   (`scenario.json`, `avme.used_for`: `incroci` o `bordi`). Il servizio non dice quale approccio conta una
-  telecamera: una stazione scala tutti gli archi che finiscono lì vicino.
+  telecamera: una stazione scala tutti gli archi che finiscono lì vicino. Nel caso sintetico
+  `lights_with_station` dà `["467", "78", "79"]` e non solo `["79"]`: le corsie degli impianti vicini
+  distano meno di 60 m tra loro (il raggio non cambia).
 - **Stima delle code.** `estimator.CountLane`: dove una corsia ha una stazione ma non la spira, il tasso
   di arrivo viene dal conteggio dell'ultimo quarto d'ora, a quarto finito (mai un dato del futuro: i
   primi 15 minuti non hanno tasso, usare `--warmup 15` o più); sul rosso la coda cresce a quel tasso,
   sul verde si svuota a 0,5 veicoli/s per corsia (ipotesi). `queue_errors` ha una colonna `avme` (accanto
-  a `fleet` e `fused`) solo se esiste `avme.json`. Nella simulazione la «telecamera» conta le auto
+  a `fleet` e `fused`) solo se esiste `avme.json` e almeno una corsia ha una stazione (con `used_for` =
+  `bordi` non ce n'è e non c'è la colonna). I codici di colore 0 e 9 (dato mancante) non cambiano nulla:
+  un verde precedente continua a svuotare la coda. Nella simulazione la «telecamera» conta le auto
   simulate (come le spire emulate): la colonna misura la stima, non le telecamere vere.
 - **Non verificato dal vivo.** Dall'ambiente di sviluppo `iot.hamburg.de` non è raggiungibile: il nome
   del livello a 15 minuti (`LAYER_15MIN` è `None` finché non lo si legge con `layers()` dalla prima

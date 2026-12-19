@@ -2019,17 +2019,32 @@ count the vehicles inside the camera (anonymous counts, no people or number plat
   not in the image of the VM; the same command rebuilds it from `avme.json` and `routes_dtv.rou.xml`
   without the network, byte for byte.
 - **No fall-back.** Without the network and without `avme.json` the command stops with an error; it does
-  not use DTV in its place. Without `avme.json` everything else works as before.
+  not use DTV in its place. A broken `avme.json` (not JSON, missing keys, bad base64 or gzip, another
+  version) stops it too, with "avme.json illeggibile o di un'altra versione": delete it or rebuild it
+  with `--demand avme`. With several layers and no `LAYER_15MIN` it stops and lists them. The tools need
+  the `tzdata` package where the system has no time zone database (Windows); the server does not.
+  Without `avme.json` everything else works as before.
+- **Assumptions to check live.** The factor of an edge is the MEAN of the hourly vehicles of the
+  datastreams with a station within 30 m of its end: if the service has one datastream per camera or
+  lane the mean under-estimates the edge, if it has one per junction it over-estimates it.
+  `scenario.json` (`demand_avme.datastreams_per_edge`) says how many datastreams each edge had. A
+  station with an hourly count of 0 gives factor 0 and every vehicle that only crosses that edge is
+  dropped (a stopped camera is not a real zero): `demand_avme.edges_with_zero_count` lists those edges.
+  The paging follows `@iot.nextLink` only if it starts with `https://iot.hamburg.de/v1.1/`.
 - **Which edges.** A station counts for the edges that end within 30 m of it. If a station is within 60 m
   of a light of the scenario (`lights_with_station`, decided offline from `lanes.json`) the demand is
   scaled at the junctions; if none is, only the stations at the border of the network are used
   (`scenario.json`, `avme.used_for`: `incroci` or `bordi`). The service does not say which approach a
-  camera counts, so a station scales every edge that ends near it.
+  camera counts, so a station scales every edge that ends near it. In the synthetic case
+  `lights_with_station` is `["467", "78", "79"]`, not only `["79"]`: the lanes of neighbouring lights are
+  within 60 m of each other (the radius is unchanged).
 - **Queue estimate.** `estimator.CountLane`: where a lane has a camera station but no loop, the arrival
   rate comes from the count of the last quarter of an hour, once it is over (never a datum of the
   future: the first 15 minutes have no rate, use `--warmup 15` or more); on red the queue grows at that
   rate, on green it drains at 0.5 vehicles/s per lane (an assumption). `queue_errors` gets an `avme`
-  column (next to `fleet` and `fused`) only if `avme.json` exists. In the simulation the "camera" counts
+  column (next to `fleet` and `fused`) only if `avme.json` exists and some lane has a station (with
+  `used_for` = `bordi` there is none and no column). Colour codes 0 and 9 (missing data) change nothing:
+  an earlier green keeps draining the queue. In the simulation the "camera" counts
   the simulated cars (as the emulated loops do), so this column measures the estimate, not the real
   cameras.
 - **Not checked live.** From the development environment `iot.hamburg.de` is not reachable: the name of
