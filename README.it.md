@@ -1007,6 +1007,17 @@ attuale.
   misurato su corse brevi: un candidato da confermare con corse da un'ora,
   non ancora un guadagno chiaro. `forecast_margin` e `likely_margin` restano
   quindi `None` (margine di 1 s come per i piani fissi).
+  **Corse da un'ora (voce 37):** Willy-Brandt-Straße, domanda assunta,
+  penetrazione 100%, 60 min, warm-up 5 min, semi 1–4, margine 7 s contro il
+  default, SUMO 1.29.0 (PyPI), stesse rotte in ogni corsa (`routes_sha256` nel
+  file). Energia nei freni −1,2% in media (per seme −0,0, −2,7, −0,7, −1,4; scarto
+  tra i semi 1,0%), fermate +1,4%, tempo di viaggio di tutte le auto +3,9%, viaggi
+  finiti −2,2%. Il guadagno sta dentro lo scarto: il margine **non** viene
+  attivato. Circa 1.300 auto su 4.103 sono ancora in strada dopo 60 min (la
+  domanda assunta satura il corridoio; le auto non finite sono contate dalla
+  partenza prevista). Numeri: `docs/benchmarks/margine-37-60min.json`. È stato
+  provato solo il margine di 7 s, non 3 e 5 s, e solo il corridoio con
+  penetrazione 100%.
 
 ```bash
 python tools/hamburg_experiment.py predict --scenario willy-brandt --seed 1 --unknown-lights ignore   # o block

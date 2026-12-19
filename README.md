@@ -1034,6 +1034,16 @@ remain those obtained with the old base, to be confirmed with the current code.
   the old base (4.6 kJ) and measured on short runs: a candidate to confirm with
   one-hour runs, not yet a clear gain. `forecast_margin` and `likely_margin`
   therefore stay `None` (margin of 1 s as for fixed plans).
+  **One-hour runs (item 37):** Willy-Brandt-Straße, assumed demand, penetration
+  100%, 60 min, warm-up 5 min, seeds 1–4, margin 7 s against the default, SUMO
+  1.29.0 (PyPI), same routes in every run (`routes_sha256` in the file). Energy
+  in the brakes −1.2% on average (per seed −0.0, −2.7, −0.7, −1.4; spread between
+  seeds 1.0%), stops +1.4%, travel time of all cars +3.9%, finished trips −2.2%.
+  The gain is inside the spread, so the margin is **not** activated. About 1,300
+  of 4,103 cars are still on the road after 60 min (the assumed demand saturates
+  the corridor; unfinished cars are counted from their scheduled departure).
+  Numbers: `docs/benchmarks/margine-37-60min.json`. Only the margin of 7 s was
+  run, not 3 and 5 s, and only the corridor at 100% penetration.
 
 ```bash
 python tools/hamburg_experiment.py predict --scenario willy-brandt --seed 1 --unknown-lights ignore   # or block

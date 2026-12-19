@@ -1,0 +1,189 @@
+{
+ "scenario": "willy-brandt",
+ "mode": "predict",
+ "demand": "assumed",
+ "penetration": 1.0,
+ "minutes": 60,
+ "warmup_min": 5,
+ "seeds": [
+  1,
+  2,
+  3,
+  4
+ ],
+ "unknown_lights": "block",
+ "occupancy": "truth",
+ "sumo": "eclipse-sumo 1.29.0 (PyPI)",
+ "code": "claude/avme 9a9cd83",
+ "commands": [
+  "python tools/hamburg_experiment.py predict --scenario willy-brandt --seed S --minutes 60 --warmup 5 [--forecast-margin 7]"
+ ],
+ "runs": [
+  {
+   "seed": 1,
+   "forecast_margin": null,
+   "trips": 2858,
+   "vehicles_total": 4103,
+   "unfinished": 1245,
+   "travel_time_all": 534.7,
+   "stops": 3.02,
+   "brake_events": 9.56,
+   "brake_energy_kj": 226.9,
+   "collisions": 0,
+   "red_runs": 0,
+   "routes_sha256": "99bd197876205497805676b91d68d75ff70cf9347a1313961a9b4124203f665d"
+  },
+  {
+   "seed": 1,
+   "forecast_margin": 7.0,
+   "trips": 2784,
+   "vehicles_total": 4103,
+   "unfinished": 1319,
+   "travel_time_all": 563.5,
+   "stops": 3.08,
+   "brake_events": 9.51,
+   "brake_energy_kj": 226.8,
+   "collisions": 0,
+   "red_runs": 0,
+   "routes_sha256": "99bd197876205497805676b91d68d75ff70cf9347a1313961a9b4124203f665d"
+  },
+  {
+   "seed": 2,
+   "forecast_margin": null,
+   "trips": 2828,
+   "vehicles_total": 4103,
+   "unfinished": 1275,
+   "travel_time_all": 540.7,
+   "stops": 3.02,
+   "brake_events": 9.76,
+   "brake_energy_kj": 233.1,
+   "collisions": 0,
+   "red_runs": 0,
+   "routes_sha256": "99bd197876205497805676b91d68d75ff70cf9347a1313961a9b4124203f665d"
+  },
+  {
+   "seed": 2,
+   "forecast_margin": 7.0,
+   "trips": 2772,
+   "vehicles_total": 4103,
+   "unfinished": 1331,
+   "travel_time_all": 560.9,
+   "stops": 3.01,
+   "brake_events": 9.63,
+   "brake_energy_kj": 226.9,
+   "collisions": 0,
+   "red_runs": 0,
+   "routes_sha256": "99bd197876205497805676b91d68d75ff70cf9347a1313961a9b4124203f665d"
+  },
+  {
+   "seed": 3,
+   "forecast_margin": null,
+   "trips": 2788,
+   "vehicles_total": 4103,
+   "unfinished": 1315,
+   "travel_time_all": 556.8,
+   "stops": 2.96,
+   "brake_events": 9.6,
+   "brake_energy_kj": 230.1,
+   "collisions": 0,
+   "red_runs": 0,
+   "routes_sha256": "99bd197876205497805676b91d68d75ff70cf9347a1313961a9b4124203f665d"
+  },
+  {
+   "seed": 3,
+   "forecast_margin": 7.0,
+   "trips": 2665,
+   "vehicles_total": 4103,
+   "unfinished": 1438,
+   "travel_time_all": 586.3,
+   "stops": 3.04,
+   "brake_events": 9.63,
+   "brake_energy_kj": 228.6,
+   "collisions": 0,
+   "red_runs": 0,
+   "routes_sha256": "99bd197876205497805676b91d68d75ff70cf9347a1313961a9b4124203f665d"
+  },
+  {
+   "seed": 4,
+   "forecast_margin": null,
+   "trips": 2802,
+   "vehicles_total": 4103,
+   "unfinished": 1301,
+   "travel_time_all": 538.2,
+   "stops": 3.01,
+   "brake_events": 9.7,
+   "brake_energy_kj": 230.1,
+   "collisions": 0,
+   "red_runs": 0,
+   "routes_sha256": "99bd197876205497805676b91d68d75ff70cf9347a1313961a9b4124203f665d"
+  },
+  {
+   "seed": 4,
+   "forecast_margin": 7.0,
+   "trips": 2802,
+   "vehicles_total": 4103,
+   "unfinished": 1301,
+   "travel_time_all": 545.3,
+   "stops": 3.05,
+   "brake_events": 9.7,
+   "brake_energy_kj": 226.9,
+   "collisions": 0,
+   "red_runs": 0,
+   "routes_sha256": "99bd197876205497805676b91d68d75ff70cf9347a1313961a9b4124203f665d"
+  }
+ ],
+ "delta_margin7_vs_default": {
+  "stops": {
+   "per_seed_pct": [
+    2.0,
+    -0.3,
+    2.7,
+    1.3
+   ],
+   "mean_pct": 1.4,
+   "sd_pct": 1.1
+  },
+  "brake_events": {
+   "per_seed_pct": [
+    -0.5,
+    -1.3,
+    0.3,
+    0.0
+   ],
+   "mean_pct": -0.4,
+   "sd_pct": 0.6
+  },
+  "brake_energy_kj": {
+   "per_seed_pct": [
+    -0.0,
+    -2.7,
+    -0.7,
+    -1.4
+   ],
+   "mean_pct": -1.2,
+   "sd_pct": 1.0
+  },
+  "travel_time_all": {
+   "per_seed_pct": [
+    5.4,
+    3.7,
+    5.3,
+    1.3
+   ],
+   "mean_pct": 3.9,
+   "sd_pct": 1.6
+  },
+  "trips": {
+   "per_seed_pct": [
+    -2.6,
+    -2.0,
+    -4.4,
+    0.0
+   ],
+   "mean_pct": -2.2,
+   "sd_pct": 1.6
+  }
+ },
+ "decision": "not activated: energy in the brakes -1.2% (sd between seeds 1.0%), stops +1.4%, travel time of all cars +3.9%: no gain beyond the seed spread",
+ "note": "about 1,300 of 4,103 cars are still on the road after 60 min (assumed demand saturates the corridor): unfinished cars are counted from their scheduled departure"
+}
