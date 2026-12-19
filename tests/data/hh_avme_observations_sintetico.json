@@ -1,0 +1,35 @@
+{
+ "_nota": "SINTETICO, scritto secondo OGC SensorThings v1.1, non è una risposta del server",
+ "@iot.count": 5,
+ "value": [
+  {
+   "@iot.id": 7010,
+   "phenomenonTime": "2026-12-17T16:00:00Z/2026-12-17T16:15:00Z",
+   "resultTime": "2026-12-17T16:15:00Z",
+   "result": 101
+  },
+  {
+   "@iot.id": 7011,
+   "phenomenonTime": "2026-12-17T16:15:00Z/2026-12-17T16:30:00Z",
+   "resultTime": "2026-12-17T16:30:00Z",
+   "result": 98
+  },
+  {
+   "@iot.id": 7012,
+   "phenomenonTime": "2026-12-17T16:30:00Z/2026-12-17T16:45:00Z",
+   "resultTime": "2026-12-17T16:45:00Z",
+   "result": "n/a"
+  },
+  {
+   "@iot.id": 7013,
+   "phenomenonTime": "2026-12-17T16:45:00Z/2026-12-17T17:00:00Z",
+   "resultTime": "2026-12-17T17:00:00Z",
+   "result": 120
+  },
+  {
+   "@iot.id": 7019,
+   "phenomenonTime": "2026-12-17T17:00:00Z/2026-12-17T17:15:00Z",
+   "result": null
+  }
+ ]
+}

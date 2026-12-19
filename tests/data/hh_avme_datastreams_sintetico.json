@@ -1,0 +1,138 @@
+{
+ "pages": [
+  {
+   "_nota": "SINTETICO, scritto secondo OGC SensorThings v1.1, non è una risposta del server",
+   "value": [
+    {
+     "@iot.id": 9001,
+     "name": "stazione vicino all'impianto 79, 15 min",
+     "unitOfMeasurement": {
+      "name": "vehicles",
+      "symbol": "veh"
+     },
+     "properties": {
+      "serviceName": "HH_STA_Automated Traffic Volume Recording",
+      "layerName": "SYNTH_15min"
+     },
+     "Thing": {
+      "@iot.id": 9101,
+      "name": "Stazione sintetica 9001",
+      "Locations": [
+       {
+        "@iot.id": 9201,
+        "encodingType": "application/geo+json",
+        "location": {
+         "type": "Point",
+         "coordinates": [
+          10.0018,
+          53.55012
+         ]
+        }
+       }
+      ]
+     }
+    },
+    {
+     "@iot.id": 9003,
+     "name": "stessa stazione, 1 h",
+     "unitOfMeasurement": {
+      "name": "vehicles",
+      "symbol": "veh"
+     },
+     "properties": {
+      "serviceName": "HH_STA_Automated Traffic Volume Recording",
+      "layerName": "SYNTH_1h"
+     },
+     "Thing": {
+      "@iot.id": 9103,
+      "name": "Stazione sintetica 9003",
+      "Locations": [
+       {
+        "@iot.id": 9203,
+        "encodingType": "application/geo+json",
+        "location": {
+         "type": "Point",
+         "coordinates": [
+          10.0018,
+          53.55012
+         ]
+        }
+       }
+      ]
+     }
+    }
+   ],
+   "@iot.nextLink": "https://iot.hamburg.de/v1.1/Datastreams?$filter=properties/serviceName eq 'X'&$skip=2"
+  },
+  {
+   "_nota": "SINTETICO, scritto secondo OGC SensorThings v1.1, non è una risposta del server",
+   "value": [
+    {
+     "@iot.id": 9002,
+     "name": "stazione al bordo (senza Locations: FeatureOfInterest)",
+     "unitOfMeasurement": {
+      "name": "vehicles",
+      "symbol": "veh"
+     },
+     "properties": {
+      "serviceName": "HH_STA_Automated Traffic Volume Recording",
+      "layerName": "SYNTH_15min"
+     },
+     "Thing": {
+      "@iot.id": 9102,
+      "name": "Stazione sintetica 9002",
+      "Locations": []
+     },
+     "Observations": [
+      {
+       "@iot.id": 14002,
+       "FeatureOfInterest": {
+        "@iot.id": 9302,
+        "encodingType": "application/geo+json",
+        "feature": {
+         "type": "Feature",
+         "geometry": {
+          "type": "Point",
+          "coordinates": [
+           9.99488,
+           53.54942
+          ]
+         }
+        }
+       }
+      }
+     ]
+    },
+    {
+     "@iot.id": 9004,
+     "name": "altro servizio",
+     "unitOfMeasurement": {
+      "name": "vehicles",
+      "symbol": "veh"
+     },
+     "properties": {
+      "serviceName": "ALTRO_SERVIZIO",
+      "layerName": "SYNTH_15min"
+     },
+     "Thing": {
+      "@iot.id": 9104,
+      "name": "Stazione sintetica 9004",
+      "Locations": [
+       {
+        "@iot.id": 9204,
+        "encodingType": "application/geo+json",
+        "location": {
+         "type": "Point",
+         "coordinates": [
+          10.0018,
+          53.55012
+         ]
+        }
+       }
+      ]
+     }
+    }
+   ]
+  }
+ ]
+}
