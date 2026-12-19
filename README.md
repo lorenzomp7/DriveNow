@@ -920,8 +920,12 @@ Accuracy of the Hamburg signal forecast with the feed delayed and with the impos
 Gärtnerstraße) and the 30 s table moves very little (profile 88.1/0.5/11.4 → 88.1/0.6/11.3 correct/promised
 green but red/green not forecast). With the feed late by 0, 2, 5, 10 s the profile is right 88.1, 84.4, 80.8,
 88.1 % of the time at 30 s: up to 5 s the windows are not shifted, beyond they are (and are uncertain, so
-`certain_only` has no windows). The SUMO experiments (stops, energy, finished trips with a late feed, remembered
-timings) have NOT been run.
+`certain_only` has no windows). The SUMO experiment with remembered timings has NOT been run; the late feed and the dropouts were run on SUMO 1.29.0
+(Willy-Brandt-Straße, assumed demand, 100%, 30 min, warm-up 5, seeds 1 and 2, same routes; two seeds are not proof;
+`docs/benchmarks/feed-eta-30min.json`): delay 0 → 5 s: stops 2.82 → 2.91 and 2.89 → 2.87, energy in the brakes
+233 → 236 and 236 → 233 kJ (inside the spread); delay 10 s: every forecast is uncertain and the advice has no
+sure windows: stops 3.08 and 3.11, energy 256 and 255 kJ (about +9%), but 4% more finished trips and 4–5% less
+travel time; dropouts of 6 s: no clear change (stops 2.86 and 2.86, energy 237 and 233 kJ).
 
 Compared with no advice (table further above), at Willy-Brandt-Straße DriveNow
 now removes 8% of stops and 36% of the energy in the brakes, for 6% more time.

@@ -893,8 +893,13 @@ Precisione della previsione dei semafori di Amburgo con il feed in ritardo e sen
 Gärtnerstraße) e la tabella a 30 s cambia pochissimo (profilo 88,1/0,5/11,4 → 88,1/0,6/11,3 giusto/verde
 promesso ma rosso/verde non previsto). Con il feed in ritardo di 0, 2, 5, 10 s il profilo è giusto nell'88,1,
 84,4, 80,8, 88,1 % dei casi a 30 s: fino a 5 s le finestre non si spostano, oltre sì (e sono incerte, quindi
-`certain_only` non ha finestre). Gli esperimenti con SUMO (fermate, energia, viaggi finiti con il ritardo del
-feed, orari ricordati) NON sono stati eseguiti.
+`certain_only` non ha finestre). L'esperimento con SUMO sugli orari ricordati NON è stato eseguito; il feed in
+ritardo e i buchi sono stati provati con SUMO 1.29.0 (Willy-Brandt-Straße, domanda assunta, 100%, 30 min, warm-up 5,
+semi 1 e 2, stesse rotte; due semi non sono una prova; `docs/benchmarks/feed-eta-30min.json`): ritardo 0 → 5 s:
+fermate 2,82 → 2,91 e 2,89 → 2,87, energia nei freni 233 → 236 e 236 → 233 kJ (dentro lo scarto); ritardo 10 s:
+ogni previsione è incerta e il consiglio non ha finestre certe: fermate 3,08 e 3,11, energia 256 e 255 kJ (circa
++9%), ma 4% di viaggi finiti in più e 4–5% di tempo di viaggio in meno; buchi di 6 s: nessun cambiamento chiaro
+(fermate 2,86 e 2,86, energia 237 e 233 kJ).
 
 Rispetto a nessun consiglio (tabella più sopra), a Willy-Brandt-Straße
 DriveNow ora toglie l'8% delle fermate e il 36% dell'energia nei freni, per

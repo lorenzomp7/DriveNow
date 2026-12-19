@@ -1,0 +1,172 @@
+{
+ "scenario": "willy-brandt",
+ "mode": "predict",
+ "demand": "assumed",
+ "penetration": 1.0,
+ "minutes": 30,
+ "warmup_min": 5,
+ "seeds": [
+  1,
+  2
+ ],
+ "sumo": "eclipse-sumo 1.29.0 (PyPI)",
+ "code": "claude/margini-37",
+ "commands": [
+  "python tools/hamburg_experiment.py predict --scenario willy-brandt --seed S --minutes 30 --warmup 5 [--feed-delay D | --feed-dropout 6]"
+ ],
+ "runs": [
+  {
+   "seed": 1,
+   "feed_delay": 0,
+   "feed_dropout": 0,
+   "trips": 1435,
+   "vehicles_total": 1999,
+   "unfinished": 564,
+   "travel_time_all": 315.5,
+   "stops": 2.82,
+   "brake_events": 9.54,
+   "brake_energy_kj": 233.4,
+   "collisions": 0,
+   "red_runs": 0,
+   "forecast_calls": {
+    "certain": 307005,
+    "uncertain": 82642
+   },
+   "routes_sha256": "99bd197876205497805676b91d68d75ff70cf9347a1313961a9b4124203f665d"
+  },
+  {
+   "seed": 1,
+   "feed_delay": 5,
+   "feed_dropout": 0,
+   "trips": 1435,
+   "vehicles_total": 1999,
+   "unfinished": 564,
+   "travel_time_all": 317.7,
+   "stops": 2.91,
+   "brake_events": 9.47,
+   "brake_energy_kj": 235.7,
+   "collisions": 0,
+   "red_runs": 0,
+   "forecast_calls": {
+    "certain": 316998,
+    "uncertain": 86012
+   },
+   "routes_sha256": "99bd197876205497805676b91d68d75ff70cf9347a1313961a9b4124203f665d"
+  },
+  {
+   "seed": 1,
+   "feed_delay": 10,
+   "feed_dropout": 0,
+   "trips": 1498,
+   "vehicles_total": 1999,
+   "unfinished": 501,
+   "travel_time_all": 301.5,
+   "stops": 3.08,
+   "brake_events": 10.05,
+   "brake_energy_kj": 255.9,
+   "collisions": 0,
+   "red_runs": 0,
+   "forecast_calls": {
+    "uncertain": 389214
+   },
+   "routes_sha256": "99bd197876205497805676b91d68d75ff70cf9347a1313961a9b4124203f665d"
+  },
+  {
+   "seed": 1,
+   "feed_delay": 0,
+   "feed_dropout": 6,
+   "trips": 1425,
+   "vehicles_total": 1999,
+   "unfinished": 574,
+   "travel_time_all": 317.3,
+   "stops": 2.86,
+   "brake_events": 9.47,
+   "brake_energy_kj": 237.2,
+   "collisions": 0,
+   "red_runs": 0,
+   "forecast_calls": {
+    "certain": 292138,
+    "uncertain": 98521,
+    "too_old": 7255
+   },
+   "routes_sha256": "99bd197876205497805676b91d68d75ff70cf9347a1313961a9b4124203f665d"
+  },
+  {
+   "seed": 2,
+   "feed_delay": 0,
+   "feed_dropout": 0,
+   "trips": 1428,
+   "vehicles_total": 1999,
+   "unfinished": 571,
+   "travel_time_all": 318.3,
+   "stops": 2.89,
+   "brake_events": 9.64,
+   "brake_energy_kj": 235.7,
+   "collisions": 0,
+   "red_runs": 0,
+   "forecast_calls": {
+    "certain": 299241,
+    "uncertain": 81960
+   },
+   "routes_sha256": "99bd197876205497805676b91d68d75ff70cf9347a1313961a9b4124203f665d"
+  },
+  {
+   "seed": 2,
+   "feed_delay": 5,
+   "feed_dropout": 0,
+   "trips": 1427,
+   "vehicles_total": 1999,
+   "unfinished": 572,
+   "travel_time_all": 316.2,
+   "stops": 2.87,
+   "brake_events": 9.55,
+   "brake_energy_kj": 233.4,
+   "collisions": 0,
+   "red_runs": 0,
+   "forecast_calls": {
+    "certain": 302774,
+    "uncertain": 84176
+   },
+   "routes_sha256": "99bd197876205497805676b91d68d75ff70cf9347a1313961a9b4124203f665d"
+  },
+  {
+   "seed": 2,
+   "feed_delay": 10,
+   "feed_dropout": 0,
+   "trips": 1492,
+   "vehicles_total": 1999,
+   "unfinished": 507,
+   "travel_time_all": 303.0,
+   "stops": 3.11,
+   "brake_events": 10.18,
+   "brake_energy_kj": 255.2,
+   "collisions": 0,
+   "red_runs": 0,
+   "forecast_calls": {
+    "uncertain": 383089
+   },
+   "routes_sha256": "99bd197876205497805676b91d68d75ff70cf9347a1313961a9b4124203f665d"
+  },
+  {
+   "seed": 2,
+   "feed_delay": 0,
+   "feed_dropout": 6,
+   "trips": 1424,
+   "vehicles_total": 1999,
+   "unfinished": 575,
+   "travel_time_all": 317.7,
+   "stops": 2.86,
+   "brake_events": 9.61,
+   "brake_energy_kj": 232.9,
+   "collisions": 0,
+   "red_runs": 0,
+   "forecast_calls": {
+    "certain": 283298,
+    "uncertain": 82193,
+    "too_old": 3367
+   },
+   "routes_sha256": "99bd197876205497805676b91d68d75ff70cf9347a1313961a9b4124203f665d"
+  }
+ ],
+ "note": "two seeds are not proof; with a 10 s delay every forecast is 'uncertain' (age over 5 s), so no sure windows reach the advice"
+}
