@@ -703,7 +703,7 @@ def build_avme_demand(a, sc, out, fetch=None, now=None):
             return None
         quarters = {ds: [c for p in ps for c in av.parse_counts(p)] for ds, ps in obs.items()}
         ids = {r["id"] for r in rows}
-        raw_rows = [d for p in pages if isinstance(p, dict) for d in p.get("value", []) if d.get("@iot.id") in ids]
+        raw_rows = [d for p in pages for d in av._rows(p) if d.get("@iot.id") in ids]
         retrieved = datetime.datetime.fromtimestamp(now if now is not None else time.time(),
                                                     datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     # a station counts with the four quarters of the hour; with fewer there is no hourly figure

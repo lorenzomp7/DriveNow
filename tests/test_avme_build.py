@@ -178,3 +178,21 @@ def test_gli_archi_con_conteggi_nel_mondo_sono_solo_agli_impianti_senza_spira(tm
     assert w._avme_edges({"143726031#0"}) == [e for e in edges if e != "143726031#0"]   # con una spira: niente conteggio
     scenario("bordi")
     assert w._avme_edges(set()) == []                              # stazioni solo ai bordi: nessuna corsia con conteggi
+
+
+def test_una_riga_non_dict_nella_pagina_viva_non_fa_un_traceback(tmp_path):
+    """Giro 2 (m-a): una riga che non è un dict in una pagina non rompe la lettura con la rete."""
+    build = tool("hamburg_build")
+    out = _scenario_copy(tmp_path)
+    book = pages()
+    sporca = dict(book[0], value=list(book[0]["value"]) + [7, "x", None])
+
+    def fetch(url):
+        if "/Observations" in url:
+            ds = int(url.split("Datastreams(")[1].split(")")[0])
+            return _quarters({9001: [300, 300, 300, 300], 9002: [50, 50, 50, 50]}[ds])
+        return sporca if "skip" not in url else book[1]
+
+    info = build.build_avme_demand(_args(), build.SCENARIOS["willy-brandt"], str(out), fetch=fetch)
+    assert info is not None
+    assert (out / "avme.json").is_file()
