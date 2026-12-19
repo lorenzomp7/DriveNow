@@ -1,0 +1,45 @@
+{
+ "scenario": "willy-brandt",
+ "mode": "predict",
+ "demand": "assumed",
+ "penetration": 1.0,
+ "minutes": 30,
+ "warmup_min": 5,
+ "seed": 1,
+ "learner": "check",
+ "sumo": "eclipse-sumo 1.29.0 (PyPI)",
+ "code": "claude/margini-37",
+ "commands": [
+  "python tools/hamburg_experiment.py predict --scenario willy-brandt --seed 1 --minutes 30 --warmup 5 --orari-salva FILE",
+  "python tools/hamburg_experiment.py predict --scenario willy-brandt --seed 1 --minutes 30 --warmup 5 --orari-carica FILE"
+ ],
+ "runs": {
+  "save": {
+   "trips": 1435,
+   "unfinished": 564,
+   "travel_time_all": 315.5,
+   "stops": 2.82,
+   "brake_events": 9.54,
+   "brake_energy_kj": 233.4,
+   "collisions": 0,
+   "red_runs": 0,
+   "orari_loaded": 0,
+   "orari_saved": 44,
+   "routes_sha256": "99bd197876205497805676b91d68d75ff70cf9347a1313961a9b4124203f665d"
+  },
+  "load": {
+   "trips": 1389,
+   "unfinished": 610,
+   "travel_time_all": 323.3,
+   "stops": 2.8,
+   "brake_events": 9.4,
+   "brake_energy_kj": 231.5,
+   "collisions": 0,
+   "red_runs": 0,
+   "orari_loaded": 44,
+   "orari_saved": 0,
+   "routes_sha256": "99bd197876205497805676b91d68d75ff70cf9347a1313961a9b4124203f665d"
+  }
+ },
+ "note": "one seed, the second run starts from the 44 timings saved by the first (same seed and routes): a smoke test of the mechanism, not a measure of the gain"
+}

@@ -884,8 +884,12 @@ Per misurarlo gli esperimenti possono ricordare gli orari imparati: `--orari-sal
 della sua fascia e del suo giorno, come orari sospetti che le prime auto confermano o scartano
 (`tools/probe_accuracy.py`, `tools/hamburg_experiment.py`; con `--learner levels` agiscono prima di essere
 confermati). Solo per esperimenti: il server non li salva. Se FILE contiene già un'altra `versione`, il salvataggio si ferma con un errore e
-lascia il file com'era (usa un altro file); un file mancante o rovinato si riparte da capo. Queste corse
-richiedono SUMO e non sono ancora state fatte.
+lascia il file com'era (usa un altro file); un file mancante o rovinato si riparte da capo. Una coppia di
+corse con SUMO 1.29.0 (Willy-Brandt-Straße, domanda assunta, 100%, 30 min, warm-up 5, seme 1, stesse rotte; prima
+si salva, poi si caricano i 44 orari salvati; `docs/benchmarks/orari-ricordati-30min.json`) mostra che il
+meccanismo funziona ma non un guadagno: fermate 2,82 → 2,80, energia nei freni 233 → 232 kJ, tempo di viaggio
+316 → 323 s, viaggi finiti 1.435 → 1.389, tutto dentro lo scarto di un solo seme. Servono più semi prima di dire
+qualcosa sul beneficio.
 
 Precisione della previsione dei semafori di Amburgo con il feed in ritardo e senza i cicli impossibili
 (`tools/forecast_accuracy.py`, senza SUMO, 60 minuti registrati, un'origine ogni 5 s, deterministico; risultati in

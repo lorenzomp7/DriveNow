@@ -911,8 +911,11 @@ To measure that, the experiments can keep the learned timings: `--orari-salva FI
 and day, as suspected timings that the first cars confirm or drop (`tools/probe_accuracy.py`,
 `tools/hamburg_experiment.py`; with `--learner levels` they act before being confirmed). It is for experiments
 only: the server does not save them. If FILE already holds a different `versione`, saving stops with an
-error and leaves the file as it was (use another file); a missing or damaged file is started again. These runs
-need SUMO and have not been done yet.
+error and leaves the file as it was (use another file); a missing or damaged file is started again. One pair of
+runs on SUMO 1.29.0 (Willy-Brandt-Straße, assumed demand, 100%, 30 min, warm-up 5, seed 1, same routes; save, then
+load the 44 saved timings; `docs/benchmarks/orari-ricordati-30min.json`) shows that the mechanism works but not a
+gain: stops 2.82 → 2.80, energy in the brakes 233 → 232 kJ, travel time 316 → 323 s, finished trips 1,435 → 1,389,
+all inside the spread of one seed. More seeds are needed before saying anything about the benefit.
 
 Accuracy of the Hamburg signal forecast with the feed delayed and with the impossible cycles left out
 (`tools/forecast_accuracy.py`, no SUMO, 60 recorded minutes, one origin every 5 s, deterministic; results in
