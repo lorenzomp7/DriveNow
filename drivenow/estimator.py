@@ -177,7 +177,11 @@ class LaneQueue:
 
 
 class CountLane:
-    """Queue of a lane with no loop, from the arrival rate counted by a camera and the colour of the light."""
+    """Queue of a lane with no loop, from the arrival rate counted by a camera and the colour of the light.
+
+    Colour codes 0 and 9 (missing data) are not passed to ``signal``: the last known colour stays, so an
+    earlier green keeps draining the queue (as for the loops: unknown changes nothing).
+    """
 
     def __init__(self, max_cars: int, sat: float = SAT) -> None:
         self.max_cars = max_cars

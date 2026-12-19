@@ -384,7 +384,7 @@ class HamburgWorld(ProbeReports, SumoWorld):
         # AVME (voce 69): the edges with a camera station and no loop become lanes estimated from counts.
         self.count_edges = self._avme_edges({lp.edge for lp in self.loops})
         self._count_lanes = {e: self.conn.edge.getLaneNumber(e) for e in self.count_edges}
-        self._count_em = CountEmulator(self.count_edges) if self._avme_on() else None
+        self._count_em = CountEmulator(self.count_edges) if self.count_edges else None   # no lane to estimate: no "avme" column
         self.estimator = QueueEstimator([(lp.edge, lp.lane) for lp in self.loops], lengths, self._upstream,
                                         car_space=self.advisor.car_space,
                                         count_lanes=[(e, i) for e, n in self._count_lanes.items() for i in range(n)])
