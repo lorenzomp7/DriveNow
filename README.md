@@ -1668,7 +1668,7 @@ very road used to bypass the roadwork would be closed.
   advice and, if requested, also to the SUMO lanes, so that all the simulated cars
   comply with them.
 
-**The catalogue:** `data/traffic_sources.json` collects 158 sources in 25
+**The catalogue:** `data/traffic_sources.json` collects 159 sources in 25
 countries, built with `tools/build_sources_catalog.py`:
 - from the links of `graphhopper/open-traffic-collection`;
 - from the USDOT registry of roadworks (43 feeds);
@@ -1997,6 +1997,57 @@ Willy-Brandt-Straße:
 
 Results per condition: `data/hamburg/open_data_results_2026-11-24.json` (with the setup of
 the runs).
+
+### AVME: live counts of the cameras at the lights (optional, `--demand avme`)
+
+Hamburg's automatic traffic volume recording (AVME): about 1,100 thermal cameras at about 220 lights
+count the vehicles inside the camera (anonymous counts, no people or number plates). Service
+`HH_STA_Automated Traffic Volume Recording` on the Urban Data Platform (SensorThings, also MQTT at
+`iot.hamburg.de`). Source: Freie und Hansestadt Hamburg, Behörde für Verkehr und Mobilitätswende
+(name to be checked on the service metadata), licence
+[DL-DE BY 2.0](https://www.govdata.de/dl-de/by-2-0). Reader: `drivenow/sources/hamburg_avme.py`
+(optional: the server does not import it and it is not in the source registry).
+
+- **Demand.** `python tools/hamburg_build.py --scenario willy-brandt --cache /tmp/hh --demand avme`
+  scales `routes_dtv.rou.xml` to the counts of the hour of the four quarters of an hour (a vehicle is
+  kept or duplicated, with a fixed seed, by the mean factor of the edges with a station on its route).
+  The hour is the most recent one on the same weekday and local hour as the recorded lights (Thursday
+  17:00); `--avme-start` (Unix time) picks another. **The counts are of another day than the lights
+  (14 September 2023)**: `scenario.json` (`demand_avme`) and the experiment's results say so.
+- **Files.** Only the raw answers, small, are committed: `data/hamburg/<scenario>/avme.json`
+  (gzip + base64). `routes_avme.rou.xml` (about 8 MB) is in `.gitignore` and `.dockerignore`, so it is
+  not in the image of the VM; the same command rebuilds it from `avme.json` and `routes_dtv.rou.xml`
+  without the network, byte for byte.
+- **No fall-back.** Without the network and without `avme.json` the command stops with an error; it does
+  not use DTV in its place. Without `avme.json` everything else works as before.
+- **Which edges.** A station counts for the edges that end within 30 m of it. If a station is within 60 m
+  of a light of the scenario (`lights_with_station`, decided offline from `lanes.json`) the demand is
+  scaled at the junctions; if none is, only the stations at the border of the network are used
+  (`scenario.json`, `avme.used_for`: `incroci` or `bordi`). The service does not say which approach a
+  camera counts, so a station scales every edge that ends near it.
+- **Queue estimate.** `estimator.CountLane`: where a lane has a camera station but no loop, the arrival
+  rate comes from the count of the last quarter of an hour, once it is over (never a datum of the
+  future: the first 15 minutes have no rate, use `--warmup 15` or more); on red the queue grows at that
+  rate, on green it drains at 0.5 vehicles/s per lane (an assumption). `queue_errors` gets an `avme`
+  column (next to `fleet` and `fused`) only if `avme.json` exists. In the simulation the "camera" counts
+  the simulated cars (as the emulated loops do), so this column measures the estimate, not the real
+  cameras.
+- **Not checked live.** From the development environment `iot.hamburg.de` is not reachable: the name of
+  the 15-minute layer (`LAYER_15MIN` is `None` until it is read with `layers()` from the first answer),
+  the property names and the position of a station are to be checked live. The recorded answers in
+  `tests/data/hh_avme_*_sintetico.json` are SYNTHETIC, written to the SensorThings standard, not
+  responses of the server. To run, with the network and SUMO (**not run so far**):
+
+```bash
+python tools/hamburg_build.py --scenario willy-brandt --cache /tmp/hh --demand avme
+for d in dtv avme; do for s in 1 2; do
+  python tools/hamburg_experiment.py --scenario willy-brandt --minutes 60 --warmup 15 \
+    --occupancy fused --demand $d --seed $s --out /tmp/wb_${d}_${s}.json
+done; done
+```
+
+Report for each run: seed, scenario, demand, penetration, duration, warm-up, completed trips,
+`routes_sha256` and the `queue_error` of `fleet`, `fused` and `avme`; two seeds are not a proof.
 
 ### US roadworks (WZDx) in simulation
 
@@ -2425,7 +2476,7 @@ render.yaml       fallback of the demo on Render (Free plan)
 data/sumo/        1×1–4×4 grid networks (from the old Traffc_light_control)
 data/hamburg/     real Hamburg scenario (network, recorded traffic lights, traffic, lon/lat of the stretches)
 data/wzdx/        three scenarios around real US roadworks (OSM network, assumed traffic, roadworks read from the feed)
-data/traffic_sources.json  catalogue of the traffic data sources found (158 in 25 countries)
+data/traffic_sources.json  catalogue of the traffic data sources found (159 in 25 countries)
 tools/            construction of the Hamburg scenarios and of the US roadworks (wzdx_build.py), experiments (also sensors and weather:
                   perception_experiment.py), accuracy of the forecasts learned from the
                   cars, page recording, PPO agent (ppo_train.py, ppo_bench.py),

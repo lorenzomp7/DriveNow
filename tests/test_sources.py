@@ -334,3 +334,16 @@ def test_hamburg_traffic_volumes_and_zebra_crossings():
     cr = hamburg_crossings.parse(raw("hh_crossings.xml"))
     assert [c["street"] for c in cr] == ["Kornträgergang", "Düsternstraße"]
     assert cr[0]["lon"] == pytest.approx(9.983057) and cr[0]["lat"] == pytest.approx(53.552042)
+
+
+def test_the_catalogue_has_the_avme_counts_with_their_adapter_and_licence():
+    # voce 69: conteggi delle telecamere ai semafori di Amburgo; fonte facoltativa, non nel REGISTRO del server
+    cat = json.load(open(os.path.join(os.path.dirname(DATA), "..", "data", "traffic_sources.json"), encoding="utf-8"))
+    avme = [s for s in cat["sources"] if s.get("adapter") == "hamburg_avme"]
+    assert len(avme) == 1
+    s = avme[0]
+    assert s["url"].startswith("https://iot.hamburg.de/") and "counts" in s["kinds"] and s["access"] == "open"
+    assert "DL-DE BY 2.0" in s["notes"] and "SensorThings" in s["format"]
+    from drivenow.sources import REGISTRO, hamburg_avme
+    assert hamburg_avme.SERVICE_NAME in s["notes"]
+    assert not any(f.modulo == "hamburg_avme" for f in REGISTRO)

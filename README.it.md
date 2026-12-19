@@ -1646,7 +1646,7 @@ altrimenti si chiuderebbe proprio la strada per aggirare il cantiere.
   consulenza e, se richiesto, anche alle corsie di SUMO, così vi si attengono
   tutte le auto simulate.
 
-**Il catalogo:** `data/traffic_sources.json` raccoglie 158 fonti in 25 paesi,
+**Il catalogo:** `data/traffic_sources.json` raccoglie 159 fonti in 25 paesi,
 costruito con `tools/build_sources_catalog.py`:
 - dai link di `graphhopper/open-traffic-collection`;
 - dal registro USDOT dei cantieri (43 feed);
@@ -1963,6 +1963,58 @@ Willy-Brandt-Straße:
 - **Niente pedoni:** la regola delle strisce non si può valutare per la sicurezza.
 
 Risultati per condizione: `data/hamburg/open_data_results_2026-11-24.json` (con l'impostazione delle esecuzioni).
+
+### AVME: conteggi dal vivo delle telecamere ai semafori (facoltativo, `--demand avme`)
+
+Rilevamento automatico dei volumi di traffico di Amburgo (AVME): circa 1.100 telecamere termiche a circa
+220 incroci con semaforo contano i veicoli dentro la telecamera (conteggi anonimi, senza persone né
+targhe). Servizio `HH_STA_Automated Traffic Volume Recording` della Urban Data Platform (SensorThings,
+anche MQTT su `iot.hamburg.de`). Fonte: Freie und Hansestadt Hamburg, Behörde für Verkehr und
+Mobilitätswende (nominativo da verificare sul metadato del servizio), licenza
+[DL-DE BY 2.0](https://www.govdata.de/dl-de/by-2-0). Lettore: `drivenow/sources/hamburg_avme.py`
+(facoltativo: il server non lo importa e non è nel registro delle fonti).
+
+- **Domanda.** `python tools/hamburg_build.py --scenario willy-brandt --cache /tmp/hh --demand avme`
+  scala `routes_dtv.rou.xml` ai conteggi dei quattro quarti d'ora dell'ora scelta (un veicolo è tenuto o
+  duplicato, con seme fisso, secondo la media dei fattori degli archi con stazione sul suo percorso).
+  L'ora è la più recente con lo stesso giorno della settimana e la stessa ora locale dei semafori
+  registrati (giovedì 17:00); `--avme-start` (tempo Unix) ne sceglie un'altra. **I conteggi sono di un
+  giorno diverso dai semafori (14 settembre 2023)**: lo dicono `scenario.json` (`demand_avme`) e i
+  risultati dell'esperimento.
+- **File.** Si committano solo le risposte grezze, piccole: `data/hamburg/<scenario>/avme.json`
+  (gzip + base64). `routes_avme.rou.xml` (circa 8 MB) è in `.gitignore` e `.dockerignore`, quindi non è
+  nell'immagine della VM; lo stesso comando lo rifà da `avme.json` e `routes_dtv.rou.xml`, senza rete e
+  identico byte per byte.
+- **Nessun ripiego.** Senza rete e senza `avme.json` il comando si ferma con un errore; non usa DTV al
+  suo posto. Senza `avme.json` tutto il resto funziona come prima.
+- **Quali archi.** Una stazione vale per gli archi che finiscono entro 30 m da lei. Se una stazione sta
+  entro 60 m da un impianto dello scenario (`lights_with_station`, deciso offline da `lanes.json`) la
+  domanda si scala agli incroci; se nessuna, si usano solo le stazioni al bordo della rete
+  (`scenario.json`, `avme.used_for`: `incroci` o `bordi`). Il servizio non dice quale approccio conta una
+  telecamera: una stazione scala tutti gli archi che finiscono lì vicino.
+- **Stima delle code.** `estimator.CountLane`: dove una corsia ha una stazione ma non la spira, il tasso
+  di arrivo viene dal conteggio dell'ultimo quarto d'ora, a quarto finito (mai un dato del futuro: i
+  primi 15 minuti non hanno tasso, usare `--warmup 15` o più); sul rosso la coda cresce a quel tasso,
+  sul verde si svuota a 0,5 veicoli/s per corsia (ipotesi). `queue_errors` ha una colonna `avme` (accanto
+  a `fleet` e `fused`) solo se esiste `avme.json`. Nella simulazione la «telecamera» conta le auto
+  simulate (come le spire emulate): la colonna misura la stima, non le telecamere vere.
+- **Non verificato dal vivo.** Dall'ambiente di sviluppo `iot.hamburg.de` non è raggiungibile: il nome
+  del livello a 15 minuti (`LAYER_15MIN` è `None` finché non lo si legge con `layers()` dalla prima
+  risposta), i nomi delle proprietà e la posizione di una stazione sono da verificare dal vivo. Le
+  risposte registrate in `tests/data/hh_avme_*_sintetico.json` sono SINTETICHE, scritte secondo lo
+  standard SensorThings, non risposte del server. Per eseguire, con rete e SUMO (**non ancora
+  eseguito**):
+
+```bash
+python tools/hamburg_build.py --scenario willy-brandt --cache /tmp/hh --demand avme
+for d in dtv avme; do for s in 1 2; do
+  python tools/hamburg_experiment.py --scenario willy-brandt --minutes 60 --warmup 15 \
+    --occupancy fused --demand $d --seed $s --out /tmp/wb_${d}_${s}.json
+done; done
+```
+
+Per ogni corsa riportare seme, scenario, domanda, penetrazione, durata, warm-up, viaggi completati,
+`routes_sha256` e il `queue_error` di `fleet`, `fused` e `avme`; due semi non bastano come prova.
 
 ### Cantieri USA (WZDx) in simulazione
 
@@ -2410,7 +2462,7 @@ render.yaml       riserva della demo su Render (piano Free)
 data/sumo/        reti a griglia 1×1–4×4 (dalla vecchia Traffc_light_control)
 data/hamburg/     scenario reale di Amburgo (rete, semafori registrati, traffico, lon/lat dei tratti)
 data/wzdx/        tre scenari intorno a cantieri USA reali (rete OSM, traffico ipotizzato, cantieri letti dal feed)
-data/traffic_sources.json  catalogo delle fonti di dati di traffico trovate (158 in 25 paesi)
+data/traffic_sources.json  catalogo delle fonti di dati di traffico trovate (159 in 25 paesi)
 tools/            costruzione degli scenari di Amburgo e dei cantieri USA (wzdx_build.py), esperimenti (anche sensori e meteo:
                   perception_experiment.py), accuratezza delle previsioni imparate dalle
                   auto, registrazione delle pagine, agente PPO (ppo_train.py, ppo_bench.py),

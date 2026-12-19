@@ -771,6 +771,20 @@
    }
   },
   {
+   "name": "Hamburg automatic traffic volume recording (AVME, camera counts at the lights)",
+   "area": "Hamburg",
+   "region": "Germany",
+   "url": "https://iot.hamburg.de/v1.1/",
+   "kinds": [
+    "counts"
+   ],
+   "format": "SensorThings + MQTT",
+   "access": "open",
+   "adapter": "hamburg_avme",
+   "notes": "Service HH_STA_Automated Traffic Volume Recording: anonymous counts of about 1,100 thermal cameras at about 220 lights, layers of 15 min, 1 h, 1 day, 1 week; also MQTT (iot.hamburg.de/mqtt). DL-DE BY 2.0. Optional source for the Hamburg experiments, not in the server's REGISTRO; names to be checked live; not reachable from the development environment, so not checked.",
+   "from": "checked by hand"
+  },
+  {
    "name": "Hamburg official speed limits (Zulässige Höchstgeschwindigkeiten, WFS)",
    "area": "Hamburg",
    "region": "Germany",

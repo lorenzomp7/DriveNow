@@ -21,6 +21,8 @@ In ogni cartella:
 | `routes.rou.xml` | un'ora di traffico (1.507 viaggi a Gärtnerstraße, 4.103 a Willy-Brandt-Straße) | conteggi reali dei rilevatori di Amburgo dove esistono, più un volume ipotizzato sull'asse principale dove mancano |
 | `scenario.json` | inizio dell'ora di prova, storico, impianti, ipotesi di traffico | |
 | `routes_dtv.rou.xml` | variante tarata: asse principale a DTV × 9% ÷ 2 per senso (49.037 viaggi a Willy-Brandt-Straße, 9.780 a Gärtnerstraße) | volumi 2019 della città più i conteggi dei rilevatori |
+| `avme.json` | (solo se costruito con `--demand avme`) risposte grezze dei conteggi AVME dell'ora scelta, in gzip e base64; l'ora è di un giorno diverso dai semafori, vedi `scenario.json` (`demand_avme`) | servizio SensorThings AVME di `iot.hamburg.de` (dl-de/by-2-0) |
+| `routes_avme.rou.xml` | NON nella repo (8 MB, in `.gitignore`): `routes_dtv.rou.xml` scalata ai conteggi; si rifà con `python tools/hamburg_build.py --scenario ... --demand avme` da `avme.json` | derivato |
 | `public_data.json` | risposte grezze di limiti ufficiali, volumi 2019 e strisce pedonali, con l'ora di lettura | WFS di `geodienste.hamburg.de` |
 | `verkehrslage.json` | una lettura dello stato del traffico, con l'ora di Amburgo | WFS Verkehrslage di `geodienste.hamburg.de` |
 
@@ -61,5 +63,7 @@ python tools/hamburg_build.py --scenario willy-brandt --cache /tmp/hamburg-cache
   Behörde für Verkehr und Mobilitätswende, servizi WFS *Verkehrsmengen*, *Zulässige
   Höchstgeschwindigkeiten*, *Fußgängerüberwege* e *Verkehrslage*,
   [dl-de/by-2-0](https://www.govdata.de/dl-de/by-2-0).
+- **Conteggi delle telecamere (AVME, facoltativi).** Freie und Hansestadt Hamburg, Behörde für Verkehr und Mobilitätswende (nominativo da verificare sul metadato del servizio), servizio *HH_STA_Automated Traffic Volume Recording*,
+  [dl-de/by-2-0](https://www.govdata.de/dl-de/by-2-0). Non sono dello stesso giorno dei semafori.
 - **Mappa.** © i contributori di [OpenStreetMap](https://www.openstreetmap.org/copyright),
   licenza [ODbL](https://opendatacommons.org/licenses/odbl/).

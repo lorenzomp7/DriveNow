@@ -19,7 +19,7 @@ Solo libreria standard, 0 €. Senza `DRIVENOW_CELLE` non parte nulla.
 | `ndw` | `datex2` | 50,75 3,35 53,56 7,23 | licenza da verificare | 300 s | sì |
 | `here` | `here` | mondo | commerciale, serve una chiave | 300 s | **no** |
 
-TomTom e Waze (chiave o accordo con il partner) e Mobilithek (certificato) non sono nel registro: non sono fonti gratuite senza chiave. HERE è
+TomTom e Waze (chiave o accordo con il partner) e Mobilithek (certificato) non sono nel registro: non sono fonti gratuite senza chiave. Non è nel registro nemmeno AVME (`hamburg_avme`, conteggi delle telecamere ai semafori di Amburgo, DL-DE BY 2.0, Behörde für Verkehr und Mobilitätswende): è una fonte facoltativa usata dagli esperimenti di Amburgo (`--demand avme`), il server non la legge; vedi il README. HERE è
 nel registro solo per dire che è escluso (`automatica=False`: `fonti_per_riquadro` non lo dà mai). Copertura attesa: Torino `[torino]`, Brescia `[]`,
 Amburgo `[autobahn, hamburg-polizei, hamburg-baustellen, hamburg-verkehrslage]`, Monaco `[autobahn]`, Helsinki `[digitraffic]`,
 Amsterdam `[ndw]`. I riquadri sono rettangoli: una cella di confine può scegliere una fonte del paese vicino (gli eventi fuori cella sono scartati).
