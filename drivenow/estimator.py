@@ -27,6 +27,12 @@ On the road the colours and the loop states come live from the city's feed
 (see ``hamburg/live.py``); in the Hamburg simulation from the recording that
 drives SUMO's lights.
 
+Where a lane has no loop but a camera counts the cars that arrive (AVME, ``sources/hamburg_avme.py``),
+``CountLane`` takes the arrival rate from the count of the last quarter of an hour: on red the queue grows
+at that rate, on green it drains at the saturation flow ``SAT`` (an assumption: 0.5 vehicles per second per
+lane) less the arrivals. A rate is only ever used after the quarter it counts has ended; no rate or no
+colour means no estimate, never a free road.
+
 Fused with the phones (``FleetDB.occupancy``): the standing cars the phones show
 or reveal stay; the estimate adds the standing cars it implies and the phones do
 not show, from the line backwards (over the edges before it, when the queue is
@@ -40,6 +46,7 @@ from collections import deque
 from typing import Callable, Deque, Dict, List, Optional, Sequence, Tuple
 
 STOPPED = 2.0  # m/s, as in advisor.py
+SAT = 0.5      # vehicles/s per lane leaving a queue on green: an assumption, not a measurement
 
 Occupancy = Dict[str, List[Tuple[float, float]]]
 
@@ -169,11 +176,47 @@ class LaneQueue:
         return int(round(self._estimate(t)))
 
 
+class CountLane:
+    """Queue of a lane with no loop, from the arrival rate counted by a camera and the colour of the light."""
+
+    def __init__(self, max_cars: int, sat: float = SAT) -> None:
+        self.max_cars = max_cars
+        self.sat = sat
+        self.green: Optional[bool] = None
+        self._rate: Optional[float] = None   # vehicles/s on this lane, None until a counted quarter is over
+        self._q = 0.0
+        self._t: Optional[float] = None
+
+    def _advance(self, t: float) -> None:
+        if self._t is not None and t > self._t and self.green is not None:
+            r = self._rate or 0.0
+            q = self._q + ((r - self.sat) if self.green else r) * (t - self._t)
+            self._q = min(max(q, 0.0), float(self.max_cars))
+        if self._t is None or t > self._t:
+            self._t = t
+
+    def signal(self, t: float, green: bool) -> None:
+        """The light of this lane shows green (True) or not (False) from ``t``."""
+        self._advance(t)
+        self.green = green
+
+    def set_rate(self, t: float, veh_s: float) -> None:
+        """Arrivals per second on this lane from ``t`` on (the last counted quarter of an hour, once it is over)."""
+        self._advance(t)
+        self._rate = max(float(veh_s), 0.0)
+
+    def cars(self, t: float) -> int:
+        self._advance(t)
+        return int(round(self._q)) if self.green is not None else 0
+
+
 class QueueEstimator:
     def __init__(self, lanes: Sequence[Tuple[str, int]], lengths: Dict[str, float],
-                 upstream: Callable[[str], Optional[str]], car_space: float = 7.5, hold: float = 3.0) -> None:
+                 upstream: Callable[[str], Optional[str]], car_space: float = 7.5, hold: float = 3.0,
+                 count_lanes: Sequence[Tuple[str, int]] = ()) -> None:
         """``lanes``: (edge, lane index) with a loop at the line; ``upstream(edge)``: the edge
-        before it that its queue reaches back over, or None."""
+        before it that its queue reaches back over, or None. ``count_lanes``: (edge, lane index) with
+        no loop but a camera that counts the arrivals (``CountLane``, used by ``merge(with_counts=True)``)."""
         self.lengths = lengths
         self.upstream = upstream
         self.car_space = car_space
@@ -185,6 +228,15 @@ class QueueEstimator:
                 e, n = upstream(e), n + 1
             self.lanes[(edge, lane)] = LaneQueue(max(int(reach / car_space), 1), hold=hold)
         self.edges = {e for e, _ in self.lanes}
+        self.count_lanes: Dict[Tuple[str, int], CountLane] = {}
+        for edge, lane in count_lanes:
+            if (edge, lane) in self.lanes:
+                continue                 # a loop is there: it is better than a count
+            reach, e, n = 0.0, edge, 0
+            while e is not None and n < 6:
+                reach += lengths.get(e, 0.0)
+                e, n = upstream(e), n + 1
+            self.count_lanes[(edge, lane)] = CountLane(max(int(reach / car_space), 1))
 
     def event(self, edge: str, lane: int, t: float, occupied: bool) -> None:
         q = self.lanes.get((edge, lane))
@@ -195,6 +247,15 @@ class QueueEstimator:
         q = self.lanes.get((edge, lane))
         if q is not None:
             q.signal(t, green)
+        c = self.count_lanes.get((edge, lane))
+        if c is not None:
+            c.signal(t, green)
+
+    def rate(self, edge: str, lane: int, t: float, veh_s: float) -> None:
+        """The arrival rate counted for a lane without a loop (vehicles/s), from ``t`` on."""
+        c = self.count_lanes.get((edge, lane))
+        if c is not None:
+            c.set_rate(t, veh_s)
 
     def drove_through(self, edge: str) -> None:
         for (e, _), q in self.lanes.items():
@@ -208,8 +269,9 @@ class QueueEstimator:
             out[edge] = out.get(edge, 0) + q.cars(t)
         return out
 
-    def merge(self, occ: Occupancy, t: float) -> Occupancy:
-        """``occ`` with the standing cars the loops imply and it does not show.
+    def merge(self, occ: Occupancy, t: float, with_counts: bool = False) -> Occupancy:
+        """``occ`` with the standing cars the loops imply and it does not show (and, with ``with_counts``,
+        those the counted arrival rate implies on the lanes without a loop).
 
         An edge's queue (all its lanes with a loop) fills it from the line backwards, one row
         of cars every ``car_space`` metres, then the edges before it; the cars already shown
@@ -220,6 +282,10 @@ class QueueEstimator:
         for (edge, _), q in self.lanes.items():
             n, k = per_edge.get(edge, (0, 0))
             per_edge[edge] = (n + q.cars(t), k + 1)
+        if with_counts:
+            for (edge, _), c in self.count_lanes.items():
+                n, k = per_edge.get(edge, (0, 0))
+                per_edge[edge] = (n + c.cars(t), k + 1)
         for edge, (left, k) in per_edge.items():
             e, hops = edge, 0
             while left > 0 and e is not None and hops < 6:

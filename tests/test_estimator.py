@@ -1,4 +1,4 @@
-from drivenow.estimator import LaneQueue, QueueEstimator
+from drivenow.estimator import CountLane, LaneQueue, QueueEstimator
 from drivenow.hamburg.detectors import Loop, LoopEmulator
 
 
@@ -120,3 +120,70 @@ def test_estimator_passes_the_light_to_its_lanes():
     est.signal("a", 0, t, False)
     est.event("a", 0, t + 5.0, True)
     assert est.standing(t + 25.0) == {"a": 3}
+
+
+# -- voce 69: tasso di arrivo dai conteggi AVME dove la spira manca ------------------------------------------------
+
+def test_count_lane_two_cars_on_a_ten_second_red():
+    q = CountLane(max_cars=40)
+    q.signal(0.0, True)
+    q.set_rate(0.0, 0.2)                     # 0,2 veic/s per corsia
+    q.signal(5.0, False)                     # rosso: la coda e' vuota
+    assert q.cars(5.0) == 0
+    assert q.cars(15.0) == 2                 # 0,2 x 10 s
+
+
+def test_count_lane_never_exceeds_the_road():
+    q = CountLane(max_cars=3)
+    q.signal(0.0, False)
+    q.set_rate(0.0, 0.2)
+    assert q.cars(1000.0) == 3
+
+
+def test_count_lane_drains_at_saturation_on_green():
+    q = CountLane(max_cars=40)
+    q.signal(0.0, False)
+    q.set_rate(0.0, 0.2)
+    assert q.cars(50.0) == 10
+    q.signal(50.0, True)                     # si svuota a SAT (0,5) meno il tasso (0,2): 0,3 veic/s
+    assert q.cars(60.0) == 7
+    assert q.cars(100.0) == 0                # mai sotto zero
+    assert q.cars(200.0) == 0
+
+
+def test_count_lane_without_a_rate_or_a_colour_estimates_nothing():
+    q = CountLane(max_cars=40)
+    q.signal(0.0, False)
+    assert q.cars(100.0) == 0                # nessun tasso: 0
+    q = CountLane(max_cars=40)
+    q.set_rate(0.0, 0.5)
+    assert q.cars(100.0) == 0                # colore ignoto: non si stima (mai un verde sicuro)
+
+
+def test_a_rate_change_does_not_rewrite_the_past():
+    q = CountLane(max_cars=100)
+    q.signal(0.0, False)
+    q.set_rate(0.0, 0.1)
+    q.set_rate(10.0, 0.3)                    # 1 auto dopo 10 s, poi 0,3/s
+    assert q.cars(20.0) == 4
+
+
+def test_merge_with_counts_adds_the_count_lanes_and_without_is_as_before():
+    lengths = {"a": 100.0, "b": 100.0}
+    up = lambda e: None
+    plain = QueueEstimator([("a", 0)], lengths, up)
+    est = QueueEstimator([("a", 0)], lengths, up, count_lanes=[("b", 0), ("b", 1)])
+    for e in (plain, est):
+        e.signal("a", 0, 0.0, False)
+    est.signal("b", 0, 0.0, False)
+    est.signal("b", 1, 0.0, False)
+    est.rate("b", 0, 0.0, 0.1)
+    est.rate("b", 1, 0.0, 0.1)
+    occ = {"a": [(50.0, 0.0)]}
+    assert est.merge(occ, 20.0) == plain.merge(occ, 20.0)                      # with_counts=False: identico
+    assert est.merge(occ, 20.0, with_counts=False) == plain.merge(occ, 20.0)
+    with_c = est.merge(occ, 20.0, with_counts=True)
+    assert len(with_c["b"]) == 4                                               # 2 corsie x 0,1 x 20 s
+    assert with_c["a"] == plain.merge(occ, 20.0)["a"]
+    assert est.standing(20.0) == plain.standing(20.0)                          # solo le spire
+    assert est.edges == plain.edges
